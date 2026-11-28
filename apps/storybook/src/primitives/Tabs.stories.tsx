@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@fluent.xyz/connect/internal/ui/tabs";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
 function ExampleTabs({
   variant = "default",
@@ -44,7 +44,18 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Tabs",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<typeof ExampleTabs> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: { variant: "default", orientation: "horizontal", disableActivity: false },
+  argTypes: {
+    variant: { control: "inline-radio", options: ["default", "line"] },
+    orientation: { control: "inline-radio", options: ["horizontal", "vertical"] },
+  },
+  render: (args) => <ExampleTabs {...args} />,
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

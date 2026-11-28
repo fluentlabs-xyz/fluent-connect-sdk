@@ -8,7 +8,7 @@ import {
 } from "@fluent.xyz/connect/internal/ui/field";
 import { Switch } from "@fluent.xyz/connect/internal/ui/switch";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
 const inputClass =
   "h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none aria-invalid:border-destructive disabled:opacity-50";
@@ -52,7 +52,40 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Field",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<{
+  label: string;
+  description: string;
+  invalid: boolean;
+  disabled: boolean;
+}> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: {
+    label: "Recipient",
+    description: "An address on Fluent.",
+    invalid: false,
+    disabled: false,
+  },
+  render: ({ label, description, invalid, disabled }) => (
+    <Field data-invalid={invalid || undefined} data-disabled={disabled || undefined}>
+      <FieldLabel htmlFor="field-playground">{label}</FieldLabel>
+      <input
+        id="field-playground"
+        className={inputClass}
+        placeholder="0x…"
+        aria-invalid={invalid || undefined}
+        disabled={disabled}
+      />
+      {invalid ? (
+        <FieldError errors={[{ message: "Not an address" }]} />
+      ) : (
+        <FieldDescription>{description}</FieldDescription>
+      )}
+    </Field>
+  ),
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

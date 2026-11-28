@@ -5,8 +5,10 @@
  * Storybook's portable stories with the project annotations of `.storybook/preview.tsx`: it
  * mounts, logs no `console.error`, requests only what it stubs, sets the viewport its name
  * promises, and each primitive's `AllStates` story shows one panel per state holding an `iframe` of
- * that state's `· Desktop` story and one of its `· Mobile` story. jsdom loads no iframe document,
- * so the frames are read by their `src`, label and width, not their content.
+ * that state's `· Desktop` story and one of its `· Mobile` story, with the Controls and Actions
+ * panels turned off; each primitive's `Playground` story sets props through its `args`. jsdom
+ * loads no iframe document, so the frames are read by their `src`, label and width, not their
+ * content.
  *
  * Fakes: the network, a `fetch` and an `XMLHttpRequest` that answer only from the story's
  * `parameters.stubs` (`{ url, status?, body? }`, `url` matched as a prefix of the requested URL).
@@ -40,6 +42,10 @@ const PRIMITIVES = [
   "Tooltip",
 ];
 
+// Long enough for the timers and animations a render schedules to fire, so an error they raise
+// counts against the story.
+const SETTLE_MS = 1000;
+
 const VIEWPORT_WIDTHS = { Desktop: "1280px", Mobile: "390px" } as const;
 const FRAME_LABELS = { Desktop: "Desktop 1280", Mobile: "Mobile 390" } as const;
 
@@ -48,6 +54,7 @@ type Stub = { url: string; status?: number; body?: unknown };
 type ComposedStory = ComponentType & {
   id: string;
   storyName: string;
+  args: Record<string, unknown>;
   parameters: Record<string, unknown>;
 };
 
@@ -74,6 +81,10 @@ type Rendered = {
   exportName: string;
   name: string;
   file: string;
+  /** The story's composed args: the props its Controls panel edits. */
+  args: Record<string, unknown>;
+  /** The story's composed parameters: preview, meta and story merged. */
+  parameters: Record<string, unknown>;
   thrown: unknown;
   /** Whether the render and the macrotask after it finished without throwing. */
   completed: boolean;
@@ -89,6 +100,10 @@ type Rendered = {
   viewportWidth: string | undefined;
   text: string;
   panels: Array<{ state: string | null; heading: string | null; frames: Frame[] }>;
+  /** The text of every heading the story drew, inside a state panel or not. */
+  headings: string[];
+  /** The `iframe`s the story drew outside any state panel. */
+  strayFrames: number;
 };
 
 const rendered: Rendered[] = [];
@@ -283,6 +298,8 @@ beforeAll(async () => {
       let drawn = 0;
       let text = "";
       let panels: Rendered["panels"] = [];
+      let headings: string[] = [];
+      let strayFrames = 0;
       try {
         const { container } = rtl.render(react.createElement(Story));
         // One macrotask lets effects, stubbed responses and portals settle.
@@ -303,6 +320,15 @@ beforeAll(async () => {
             };
           }),
         }));
+        headings = Array.from(document.body.querySelectorAll("h1, h2, h3, h4, h5, h6")).map(
+          (heading) => heading.textContent ?? "",
+        );
+        strayFrames = Array.from(document.body.querySelectorAll("iframe")).filter(
+          (frame) => !frame.closest("[data-state-panel]"),
+        ).length;
+        await rtl.act(async () => {
+          await vi.advanceTimersByTimeAsync(SETTLE_MS);
+        });
         completed = true;
       } catch (error) {
         thrown = error;
@@ -320,6 +346,8 @@ beforeAll(async () => {
         exportName,
         name: String(record(module[exportName]).name ?? Story.storyName),
         file: path.relative(APP_DIR, file),
+        args: record(Story.args),
+        parameters: Story.parameters,
         thrown,
         completed,
         uncaught,
@@ -329,6 +357,8 @@ beforeAll(async () => {
         viewportWidth: viewportWidth(module[exportName], meta, preview, Story.parameters),
         text,
         panels,
+        headings,
+        strayFrames,
       });
     }
   }
@@ -405,9 +435,15 @@ describe("the stories under apps/storybook", () => {
           panel.state === panel.heading ? panel.state : `${panel.state} ≠ ${panel.heading}`,
         )
         .sort();
-      return states.length > 0 && JSON.stringify(panels) === JSON.stringify(states)
+      // A heading or a frame outside the state panels would be a panel the test does not count.
+      const headings = [...(allStates?.headings ?? [])].sort();
+      const strayFrames = allStates?.strayFrames ?? 0;
+      return states.length > 0 &&
+        JSON.stringify(panels) === JSON.stringify(states) &&
+        JSON.stringify(headings) === JSON.stringify(states) &&
+        strayFrames === 0
         ? []
-        : [{ component, states, panels }];
+        : [{ component, states, panels, headings, strayFrames }];
     });
 
     expect(mismatches).toEqual([]);
@@ -503,6 +539,36 @@ describe("the stories under apps/storybook", () => {
     });
 
     expect(wrong.map((story) => `${label(story)}: ${story.viewportWidth}`)).toEqual([]);
+  });
+
+  it("give every primitive a Playground story whose args set at least one prop", () => {
+    const missing = PRIMITIVES.flatMap((component) => {
+      const playground = rendered.find(
+        (story) => story.title === `Primitives/${component}` && story.name === "Playground",
+      );
+      if (!playground) return [`${component}: no Playground story`];
+      return Object.keys(playground.args).length > 0
+        ? []
+        : [`${component}: Playground has no args`];
+    });
+
+    expect(missing).toEqual([]);
+  });
+
+  it("turn off the Controls and Actions panels on every AllStates gallery", () => {
+    const wrong = PRIMITIVES.flatMap((component) => {
+      const gallery = rendered.find(
+        (story) => story.title === `Primitives/${component}` && story.exportName === "AllStates",
+      );
+      if (!gallery) return [`${component}: no AllStates story`];
+      return (["controls", "actions"] as const).flatMap((panel) =>
+        record(gallery.parameters[panel]).disable === true
+          ? []
+          : [`${component}: ${panel} not disabled`],
+      );
+    });
+
+    expect(wrong).toEqual([]);
   });
 
   it("render a story file written under the app after the test, with its stubbed request answered", () => {

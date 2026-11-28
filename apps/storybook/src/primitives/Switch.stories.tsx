@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Switch } from "@fluent.xyz/connect/internal/ui/switch";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
 const states = {
   Off: () => <Switch aria-label="Quick sign" />,
@@ -17,7 +17,15 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Switch",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<typeof Switch> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: { "aria-label": "Quick sign", size: "default", disabled: false },
+  argTypes: { size: { control: "inline-radio", options: ["default", "sm"] } },
+  render: (args) => <Switch {...args} />,
 };
 export const OffDesktop: Story = { name: "Off · Desktop", ...DESKTOP, render: states.Off };
 export const OffMobile: Story = { name: "Off · Mobile", ...MOBILE, render: states.Off };

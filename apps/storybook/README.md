@@ -26,22 +26,29 @@ where they do inside `<FluentWidget>`.
   component its name. The primitives of `packages/connect/src/components/ui/` are under
   `Primitives/`, for example `Primitives/Button`.
 - **AllStates.** Each component has one story exported as `AllStates` (its id ends in
-  `--all-states`) and named after the component (`name: "Button"`), so the sidebar shows the
-  component as one entry. It is a gallery: one panel per state, headed by the state's name and
+  `--all-states`) and named after the component (`name: "Button"`), the component's first entry in
+  the sidebar. It is a gallery: one panel per state, headed by the state's name and
   holding two `iframe`s side by side, `Desktop 1280` and `Mobile 390`, each opening that state's
   `· Desktop` or `· Mobile` story (`iframe.html?id=<story id>&viewMode=story`). Each frame lays the
   story out at its full width, so media queries follow the frame and not the window, then draws it
   at half size, cropped to what the story drew, with a link that opens the story at full size.
   `StatePanels` in `src/states.tsx` draws it from the story's `title`, passed from the story
   context, and the same `states` record the other stories render:
-  `render: (_args, { title }) => <StatePanels title={title} states={states} />`.
+  `render: (_args, { title }) => <StatePanels title={title} states={states} />`. The story spreads
+  `GALLERY` from `src/states.tsx`, which turns off its Controls and Actions panels: the frames take
+  no args and fire no actions, so both panels would be empty.
+- **Playground.** Each component has one story named `Playground`, its second entry in the
+  sidebar, whose `args` set the component's props, so the Controls panel edits them live. Its
+  `argTypes` give a select or a radio to a prop that takes one of a few values. A prop the
+  component reads only on mount, such as `defaultOpen`, is left out: changing it would show
+  nothing.
 - **· Desktop and · Mobile.** Every other story shows one state at one width and comes in a pair:
   `<State> · Desktop` at 1280 px and `<State> · Mobile` at 390 px, the name set in the story's
   `name` field. Spread `DESKTOP` or `MOBILE` from `src/states.tsx` into the story to set its
   viewport.
-- **Sidebar tags.** The meta sets `tags: ["!dev"]` and the `AllStates` story `tags: ["dev"]`, so
-  the sidebar lists only `AllStates` while the render test and direct links still reach every
-  state story. Write both tags literally: Storybook reads them from the source and does not follow
+- **Sidebar tags.** The meta sets `tags: ["!dev"]`, and the `AllStates` and `Playground` stories
+  `tags: ["dev"]`, so the sidebar lists only those two while the render test and direct links still
+  reach every state story. Write both tags literally: Storybook reads them from the source and does not follow
   a spread.
 - **Network stubs.** A story that requests a URL declares the answer in `parameters.stubs`, a list
   of `{ url, status?, body? }`, where `url` is a prefix of the requested URL and `body` is sent as
@@ -56,12 +63,34 @@ where they do inside `<FluentWidget>`.
   };
   ```
 
+## A quiet UI
+
+`.storybook/main.ts` turns off what Storybook shows a first-time user:
+`core.disableWhatsNewNotifications` hides the "What's new" notification, and
+`features.sidebarOnboardingChecklist` and `features.menuOnboardingChecklist` hide the onboarding
+checklist in the sidebar and its guide page in the menu.
+
+## The MCP server
+
+`@storybook/addon-mcp` serves an MCP server at `http://localhost:6006/mcp`, through which an agent
+lists the stories and reads their docs. The MCP server runs only while the dev server runs, so
+start `pnpm app:storybook` first, then connect the agent:
+
+```bash
+claude mcp add --transport http storybook http://localhost:6006/mcp
+```
+
+`sh test/mcp-tools.sh` starts the dev server, asks the MCP server for its tools, prints their names
+and exits 0 when `docs-list` is among them. It refuses to run while another server holds the port;
+`STORYBOOK_PORT=<port>` runs it on another one.
+
 ## The render test
 
 `test/stories.test.ts` finds every `*.stories.tsx` file under this app at run time, so a new
 story file needs no edit to the test. It renders each story in jsdom with the project annotations
 of `.storybook/preview.tsx` and checks that the story mounts, logs no `console.error`, requests
-only URLs its stubs answer, sets the viewport its name promises, and that each `AllStates` story
-has one panel per `· Desktop` state holding a `Desktop 1280` and a `Mobile 390` frame of that
+only URLs its stubs answer, sets the viewport its name promises, that each `Playground` story has
+args, and that each `AllStates` story turns off Controls and Actions and has one panel per
+`· Desktop` state holding a `Desktop 1280` and a `Mobile 390` frame of that
 state's stories, 1280 px and 390 px wide. jsdom loads no frame's document, so the test reads each
 frame's `src`, label and width, not what it shows.

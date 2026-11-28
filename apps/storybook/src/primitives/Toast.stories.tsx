@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useState } from "react";
 import { Toaster, createToastManager } from "@fluent.xyz/connect/internal/ui/toast";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
 type ToastOptions = Parameters<ReturnType<typeof createToastManager>["add"]>[0];
 
@@ -47,7 +47,17 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Toast",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<ToastOptions> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: { type: "success", title: "Sent", description: "The transfer is confirmed." },
+  argTypes: {
+    type: { control: "select", options: ["success", "info", "warning", "error", "loading"] },
+  },
+  render: (args) => <ToastStory options={args} />,
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

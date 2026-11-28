@@ -7,6 +7,12 @@ export const DESKTOP = { globals: { viewport: { value: "desktop", isRotated: fal
 /** The story fields that show a state at the Mobile width, 390 px. */
 export const MOBILE = { globals: { viewport: { value: "mobile", isRotated: false } } };
 
+/**
+ * The story fields of an `AllStates` gallery: its frames take no args and fire no actions, so the
+ * Controls and Actions panels are turned off rather than shown empty.
+ */
+export const GALLERY = { parameters: { controls: { disable: true }, actions: { disable: true } } };
+
 /** The size each frame lays its story out at, the viewports of `.storybook/preview.tsx`. */
 const FRAMES = {
   Desktop: { width: 1280, height: 800 },

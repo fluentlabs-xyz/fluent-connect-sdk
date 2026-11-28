@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Label } from "@fluent.xyz/connect/internal/ui/label";
 import { Switch } from "@fluent.xyz/connect/internal/ui/switch";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
 const states = {
   Default: () => <Label>Amount</Label>,
@@ -27,7 +27,14 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Label",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<typeof Label> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: { children: "Amount" },
+  render: (args) => <Label {...args} />,
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

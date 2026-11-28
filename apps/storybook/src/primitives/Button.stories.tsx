@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
 const states = {
   Default: () => <Button>Continue</Button>,
@@ -19,7 +19,21 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Button",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<typeof Button> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: { children: "Continue", variant: "default", size: "default", disabled: false },
+  argTypes: {
+    variant: {
+      control: "select",
+      options: ["default", "outline", "secondary", "ghost", "destructive", "link"],
+    },
+    size: { control: "select", options: ["default", "xs", "sm", "lg"] },
+  },
+  render: (args) => <Button {...args} />,
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

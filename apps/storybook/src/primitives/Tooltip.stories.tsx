@@ -2,13 +2,21 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@fluent.xyz/connect/internal/ui/tooltip";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
-function ExampleTooltip({ open = false }: { open?: boolean }) {
+function ExampleTooltip({
+  open = false,
+  content = "Copies the address to the clipboard",
+  side = "top",
+}: {
+  open?: boolean;
+  content?: string;
+  side?: "top" | "right" | "bottom" | "left";
+}) {
   return (
     <Tooltip defaultOpen={open}>
       <TooltipTrigger render={<Button variant="outline" size="sm" />}>Copy address</TooltipTrigger>
-      <TooltipContent>Copies the address to the clipboard</TooltipContent>
+      <TooltipContent side={side}>{content}</TooltipContent>
     </Tooltip>
   );
 }
@@ -25,7 +33,15 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Tooltip",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<typeof ExampleTooltip> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: { content: "Copies the address to the clipboard", side: "top" },
+  argTypes: { side: { control: "inline-radio", options: ["top", "right", "bottom", "left"] } },
+  render: (args) => <ExampleTooltip {...args} />,
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

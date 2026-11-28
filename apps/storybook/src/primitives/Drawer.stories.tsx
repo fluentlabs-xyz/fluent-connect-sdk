@@ -11,16 +11,26 @@ import {
   DrawerTrigger,
 } from "@fluent.xyz/connect/internal/ui/drawer";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
-function ExampleDrawer({ open = false }: { open?: boolean }) {
+function ExampleDrawer({
+  open = false,
+  title = "Account",
+  description = "Tokens and activity of this account.",
+  showSwipeHandle = true,
+}: {
+  open?: boolean;
+  title?: string;
+  description?: string;
+  showSwipeHandle?: boolean;
+}) {
   return (
-    <Drawer defaultOpen={open} showSwipeHandle>
+    <Drawer defaultOpen={open} showSwipeHandle={showSwipeHandle}>
       <DrawerTrigger render={<Button variant="outline" />}>Open account</DrawerTrigger>
       <DrawerContent>
         <DrawerHeader>
-          <DrawerTitle>Account</DrawerTitle>
-          <DrawerDescription>Tokens and activity of this account.</DrawerDescription>
+          <DrawerTitle>{title}</DrawerTitle>
+          <DrawerDescription>{description}</DrawerDescription>
         </DrawerHeader>
         <DrawerFooter>
           <DrawerClose render={<Button variant="outline" />}>Close</DrawerClose>
@@ -42,7 +52,18 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Drawer",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<typeof ExampleDrawer> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: {
+    title: "Account",
+    description: "Tokens and activity of this account.",
+    showSwipeHandle: true,
+  },
+  render: (args) => <ExampleDrawer {...args} />,
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

@@ -9,7 +9,7 @@ import {
   SelectValue,
 } from "@fluent.xyz/connect/internal/ui/select";
 
-import { DESKTOP, MOBILE, StatePanels } from "../states";
+import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
 
 const networks = [
   { value: "testnet", label: "Testnet" },
@@ -49,7 +49,14 @@ type Story = StoryObj;
 export const AllStates: Story = {
   name: "Select",
   tags: ["dev"],
+  ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const Playground: StoryObj<typeof ExampleSelect> = {
+  name: "Playground",
+  tags: ["dev"],
+  args: { disabled: false },
+  render: (args) => <ExampleSelect {...args} />,
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };
