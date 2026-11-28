@@ -1,0 +1,67 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@fluent.xyz/connect/internal/ui/select";
+
+import { DESKTOP, MOBILE, StatePanels } from "../states";
+
+const networks = [
+  { value: "testnet", label: "Testnet" },
+  { value: "mainnet", label: "Mainnet" },
+];
+
+function ExampleSelect({ open = false, disabled = false }: { open?: boolean; disabled?: boolean }) {
+  return (
+    <Select items={networks} defaultValue="testnet" defaultOpen={open} disabled={disabled}>
+      <SelectTrigger className="w-40" aria-label="Network">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          <SelectLabel>Network</SelectLabel>
+          {networks.map((network) => (
+            <SelectItem key={network.value} value={network.value}>
+              {network.label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
+const states = {
+  Closed: () => <ExampleSelect />,
+  Open: () => <ExampleSelect open />,
+  Disabled: () => <ExampleSelect disabled />,
+};
+
+const meta: Meta = { title: "Primitives/Select", tags: ["!dev"] };
+export default meta;
+type Story = StoryObj;
+
+export const AllStates: Story = {
+  name: "Select",
+  tags: ["dev"],
+  render: (_args, { title }) => <StatePanels title={title} states={states} />,
+};
+export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
+export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };
+export const OpenDesktop: Story = { name: "Open · Desktop", ...DESKTOP, render: states.Open };
+export const OpenMobile: Story = { name: "Open · Mobile", ...MOBILE, render: states.Open };
+export const DisabledDesktop: Story = {
+  name: "Disabled · Desktop",
+  ...DESKTOP,
+  render: states.Disabled,
+};
+export const DisabledMobile: Story = {
+  name: "Disabled · Mobile",
+  ...MOBILE,
+  render: states.Disabled,
+};

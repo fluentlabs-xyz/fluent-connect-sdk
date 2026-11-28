@@ -12,6 +12,7 @@
     "clean": "turbo run clean && rm -rf node_modules",
     "app:chess": "pnpm --filter app-chess dev",
     "app:sdk-showcase": "pnpm --filter app-sdk-showcase dev",
+    "app:storybook": "pnpm --filter app-storybook dev",
     "app:widget-preview": "pnpm --filter app-widget-preview dev",
     "config:run": "node ./scripts/with-config.mjs",
     "dev:chess:local": "node ./scripts/with-config.mjs local -- pnpm --filter app-chess dev --host 0.0.0.0 --port 5173",
