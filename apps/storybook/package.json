@@ -13,6 +13,8 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@storybook/addon-a11y": "10.6.9",
+    "@storybook/addon-docs": "10.6.9",
     "@storybook/addon-mcp": "10.6.9",
     "@storybook/react-vite": "10.6.9",
     "@tailwindcss/vite": "^4.3.2",
@@ -22,6 +24,7 @@
     "@types/react": "^18.3.23",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.5.2",
+    "axe-core": "^4.14.1",
     "jsdom": "^30",
     "storybook": "10.6.9",
     "tailwindcss": "^4.3.2",

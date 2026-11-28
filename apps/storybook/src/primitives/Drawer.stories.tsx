@@ -51,13 +51,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Drawer",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof ExampleDrawer> = {
   name: "Playground",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   args: {
     title: "Account",
     description: "Tokens and activity of this account.",

@@ -43,13 +43,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Tabs",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof ExampleTabs> = {
   name: "Playground",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   args: { variant: "default", orientation: "horizontal", disableActivity: false },
   argTypes: {
     variant: { control: "inline-radio", options: ["default", "line"] },

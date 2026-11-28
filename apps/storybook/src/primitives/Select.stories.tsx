@@ -48,13 +48,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Select",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof ExampleSelect> = {
   name: "Playground",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   args: { disabled: false },
   render: (args) => <ExampleSelect {...args} />,
 };

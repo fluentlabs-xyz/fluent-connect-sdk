@@ -3,8 +3,14 @@ import type { StorybookConfig } from "@storybook/react-vite";
 /** The Storybook of the widget's components; Vite reads `../vite.config.ts` for its aliases. */
 const config: StorybookConfig = {
   stories: ["../src/**/*.stories.tsx"],
-  // Serves the MCP server at `/mcp` while the dev server runs.
-  addons: ["@storybook/addon-mcp"],
+  addons: [
+    // Serves the MCP server at `/mcp` while the dev server runs.
+    "@storybook/addon-mcp",
+    // The Accessibility panel: axe-core over the open story in the browser.
+    "@storybook/addon-a11y",
+    // The Docs page of each component whose stories carry the `autodocs` tag.
+    "@storybook/addon-docs",
+  ],
   framework: "@storybook/react-vite",
   core: { disableTelemetry: true, disableWhatsNewNotifications: true },
   features: { sidebarOnboardingChecklist: false, menuOnboardingChecklist: false },

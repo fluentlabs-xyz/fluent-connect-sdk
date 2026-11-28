@@ -16,13 +16,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Switch",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof Switch> = {
   name: "Playground",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   args: { "aria-label": "Quick sign", size: "default", disabled: false },
   argTypes: { size: { control: "inline-radio", options: ["default", "sm"] } },
   render: (args) => <Switch {...args} />,

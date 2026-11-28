@@ -8,6 +8,8 @@
 #   sh test/index-json.sh pairs        each primitive has at least one Desktop and Mobile pair
 #   sh test/index-json.sh unpaired     every story but the gallery and Playground is in a pair
 #   sh test/index-json.sh playground   each primitive has a story named Playground
+#   sh test/index-json.sh docs         each primitive has a Docs page
+#   sh test/index-json.sh autodocs     the gallery and Playground carry `autodocs`, no state story does
 set -eu
 
 INDEX="$(dirname "$0")/../storybook-static/index.json"
@@ -55,8 +57,21 @@ playground)
     | select(any(.entries[]; .type == "story" and .title == $t and .name == "Playground") | not)
     | "no Playground story: \($t)"'
   ;;
+docs)
+  filter='$titles[] as $t
+    | select(any(.entries[]; .type == "docs" and .title == $t) | not)
+    | "no Docs page: \($t)"'
+  ;;
+autodocs)
+  filter='[.entries[] | select(.type == "story" and (.title | IN($titles[])))]
+    | (.[] | select((.name | test(" · (Desktop|Mobile)$")) and (.tags | index("autodocs")))
+        | "state story tagged autodocs: \(.id)"),
+      (.[] | select(((.id | endswith("--all-states")) or .name == "Playground")
+          and ((.tags | index("autodocs")) | not))
+        | "not on the Docs page: \(.id)")'
+  ;;
 *)
-  echo "usage: $0 all-states|tags|pairs|unpaired|playground" >&2
+  echo "usage: $0 all-states|tags|pairs|unpaired|playground|docs|autodocs" >&2
   exit 2
   ;;
 esac

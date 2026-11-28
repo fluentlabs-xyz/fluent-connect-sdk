@@ -47,9 +47,28 @@ where they do inside `<FluentWidget>`.
   `name` field. Spread `DESKTOP` or `MOBILE` from `src/states.tsx` into the story to set its
   viewport.
 - **Sidebar tags.** The meta sets `tags: ["!dev"]`, and the `AllStates` and `Playground` stories
-  `tags: ["dev"]`, so the sidebar lists only those two while the render test and direct links still
-  reach every state story. Write both tags literally: Storybook reads them from the source and does not follow
-  a spread.
+  `tags: ["dev", "autodocs"]`, so the sidebar lists only those two while the render test and direct
+  links still reach every state story. Write the tags literally: Storybook reads them from the
+  source and does not follow a spread.
+- **Docs page.** The `autodocs` tag on the `AllStates` and `Playground` stories gives the component
+  a Docs page (`@storybook/addon-docs`, id `<group>-<component>--docs`), which shows those two
+  stories. The state stories do not carry the tag, so the
+  Docs page leaves them out: the gallery already shows every state. Do not put `autodocs` on the
+  meta, where every state story would inherit it.
+- **Accessibility rules.** A story that must break an axe-core rule disables it in
+  `parameters.a11y.config.rules`, with a comment giving the reason beside the rule's id, for
+  example:
+
+  ```ts
+  parameters: {
+    a11y: {
+      config: {
+        // The trigger is a bare icon; its label comes from the surrounding row.
+        rules: [{ id: "button-name", enabled: false }],
+      },
+    },
+  },
+  ```
 - **Network stubs.** A story that requests a URL declares the answer in `parameters.stubs`, a list
   of `{ url, status?, body? }`, where `url` is a prefix of the requested URL and `body` is sent as
   JSON:
@@ -84,6 +103,11 @@ claude mcp add --transport http storybook http://localhost:6006/mcp
 and exits 0 when `docs-list` is among them. It refuses to run while another server holds the port;
 `STORYBOOK_PORT=<port>` runs it on another one.
 
+## Accessibility
+
+`@storybook/addon-a11y` adds the Accessibility panel, which runs axe-core over the open story in the
+browser. The render test runs the same axe-core over every story in jsdom, as described below.
+
 ## The render test
 
 `test/stories.test.ts` finds every `*.stories.tsx` file under this app at run time, so a new
@@ -94,3 +118,10 @@ args, and that each `AllStates` story turns off Controls and Actions and has one
 `· Desktop` state holding a `Desktop 1280` and a `Mobile 390` frame of that
 state's stories, 1280 px and 390 px wide. jsdom loads no frame's document, so the test reads each
 frame's `src`, label and width, not what it shows.
+
+After each story renders, the test runs axe-core over the page with the WCAG 2.0 and 2.1 level A
+and AA rules and fails on any violation. It skips `color-contrast`, because jsdom computes no
+layout and no painted colour, and the rules the story disables in `parameters.a11y.config.rules`.
+It fails a disabled rule with no comment beside its id. Probe stories that the test writes check
+that the audit is live: an image with no alt text is reported, and passes only when its rule is
+disabled beside a reason.

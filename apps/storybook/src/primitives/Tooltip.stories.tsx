@@ -32,13 +32,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Tooltip",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof ExampleTooltip> = {
   name: "Playground",
-  tags: ["dev"],
+  tags: ["dev", "autodocs"],
   args: { content: "Copies the address to the clipboard", side: "top" },
   argTypes: { side: { control: "inline-radio", options: ["top", "right", "bottom", "left"] } },
   render: (args) => <ExampleTooltip {...args} />,

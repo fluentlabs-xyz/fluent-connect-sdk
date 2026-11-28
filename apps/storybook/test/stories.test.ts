@@ -6,14 +6,15 @@
  * mounts, logs no `console.error`, requests only what it stubs, sets the viewport its name
  * promises, and each primitive's `AllStates` story shows one panel per state holding an `iframe` of
  * that state's `· Desktop` story and one of its `· Mobile` story, with the Controls and Actions
- * panels turned off; each primitive's `Playground` story sets props through its `args`. jsdom
- * loads no iframe document, so the frames are read by their `src`, label and width, not their
- * content.
+ * panels turned off; each primitive's `Playground` story sets props through its `args`; and axe-core
+ * finds no WCAG 2.1 A or AA violation in what it drew, but for the rules its
+ * `parameters.a11y.config.rules` disables, each beside a comment giving the reason. jsdom loads no
+ * iframe document, so the frames are read by their `src`, label and width, not their content.
  *
  * Fakes: the network, a `fetch` and an `XMLHttpRequest` that answer only from the story's
  * `parameters.stubs` (`{ url, status?, body? }`, `url` matched as a prefix of the requested URL).
  */
-import { existsSync, globSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
@@ -25,6 +26,9 @@ const PREVIEW = path.join(APP_DIR, ".storybook", "preview.tsx");
 const PROBE_DIR = path.join(APP_DIR, "tmp", "render-test");
 const PROBE_TITLE = "Render test/Probe";
 const PROBE_URL = "https://probe.invalid/answer";
+// The probe stories that show the axe-core audit is live: each draws an image with no alt text.
+const AXE_PROBE_TITLE = "Render test/Axe probe";
+const UNEXPLAINED_PROBE_TITLE = "Render test/Unexplained axe probe";
 
 /** The components of `packages/connect/src/components/ui/`, by their story titles. */
 const PRIMITIVES = [
@@ -46,6 +50,11 @@ const PRIMITIVES = [
 // counts against the story.
 const SETTLE_MS = 1000;
 
+// The axe-core tags of the WCAG 2.0 and 2.1 success criteria at levels A and AA.
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+// jsdom computes no layout and no painted colour, so axe-core cannot judge contrast here.
+const JSDOM_BLIND_RULES = ["color-contrast"];
+
 const VIEWPORT_WIDTHS = { Desktop: "1280px", Mobile: "390px" } as const;
 const FRAME_LABELS = { Desktop: "Desktop 1280", Mobile: "Mobile 390" } as const;
 
@@ -57,6 +66,11 @@ type ComposedStory = ComponentType & {
   args: Record<string, unknown>;
   parameters: Record<string, unknown>;
 };
+
+type AxeResults = { violations: Array<{ id: string; nodes: Array<{ target: unknown[] }> }> };
+
+/** The part of axe-core's API the test calls. */
+type Axe = { run: (context: Element, options: Record<string, unknown>) => Promise<AxeResults> };
 
 type PortableStories = {
   setProjectAnnotations: (annotations: unknown) => unknown;
@@ -104,9 +118,18 @@ type Rendered = {
   headings: string[];
   /** The `iframe`s the story drew outside any state panel. */
   strayFrames: number;
+  /** Whether axe-core ran over what the story drew. */
+  audited: boolean;
+  /** axe-core's violations, `<rule> (<targets>)`, or the error its run threw. */
+  violations: string[];
+  /** The rules the story disables with no comment beside the rule's id in its file. */
+  unexplained: string[];
 };
 
 const rendered: Rendered[] = [];
+
+/** Whether `axe-core` resolved from this app when the suite ran. */
+let axeLoaded = false;
 
 /** Each story file's named exports, by its meta title: every one of them is a story in CSF. */
 const exported = new Map<string, string[]>();
@@ -138,6 +161,30 @@ function viewportWidth(
   const option = record(record(record(parameters.viewport).options)[key]);
   const width = record(option.styles).width;
   return typeof width === "string" ? width : undefined;
+}
+
+/** The axe-core rules a story disables in `parameters.a11y.config.rules`, by id. */
+function disabledRules(parameters: Record<string, unknown>): string[] {
+  const rules = record(record(parameters.a11y).config).rules;
+  return Array.isArray(rules)
+    ? rules.flatMap((rule) => {
+        const { id, enabled } = record(rule);
+        return typeof id === "string" && enabled === false ? [id] : [];
+      })
+    : [];
+}
+
+/** The rules whose quoted id has no `//` comment on its line or the line above it in `source`. */
+function rulesWithoutReason(source: string, rules: string[]): string[] {
+  const lines = source.split("\n");
+  return rules.filter(
+    (rule) =>
+      !lines.some(
+        (line, index) =>
+          (line.includes(`"${rule}"`) || line.includes(`'${rule}'`)) &&
+          (line.includes("//") || (lines[index - 1] ?? "").trim().startsWith("//")),
+      ),
+  );
 }
 
 function stubsOf(parameters: Record<string, unknown>): Stub[] {
@@ -207,7 +254,12 @@ function fakeNetwork(stubs: Stub[]): string[] {
   return unanswered;
 }
 
-/** A story file the glob must find with no edit to this test: one story whose request is stubbed. */
+/**
+ * The story files the glob must find with no edit to this test: one story whose request is
+ * stubbed, and the axe-core probes, which draw an image with no alt text (axe-core's `image-alt`,
+ * WCAG 1.1.1, level A) once with the rule on, once disabled beside a reason and once disabled with
+ * none, each disabling probe in its own file because the reason is looked up per file.
+ */
 function writeProbe() {
   mkdirSync(PROBE_DIR, { recursive: true });
   writeFileSync(
@@ -228,6 +280,41 @@ export const Probe = {
   name: "Probe",
   parameters: { stubs: [{ url: ${JSON.stringify(PROBE_URL)}, status: 203, body: {} }] },
   render: () => createElement(ProbeView),
+};
+`,
+  );
+  writeFileSync(
+    path.join(PROBE_DIR, "AxeProbe.stories.tsx"),
+    `import { createElement } from "react";
+
+export default { title: ${JSON.stringify(AXE_PROBE_TITLE)} };
+
+export const Violation = { name: "Violation", render: () => createElement("img") };
+
+export const DisabledWithReason = {
+  name: "Disabled with reason",
+  parameters: {
+    a11y: {
+      config: {
+        // The probe draws an image with no alt text on purpose.
+        rules: [{ id: "image-alt", enabled: false }],
+      },
+    },
+  },
+  render: () => createElement("img"),
+};
+`,
+  );
+  writeFileSync(
+    path.join(PROBE_DIR, "UnexplainedAxeProbe.stories.tsx"),
+    `import { createElement } from "react";
+
+export default { title: ${JSON.stringify(UNEXPLAINED_PROBE_TITLE)} };
+
+export const DisabledWithoutReason = {
+  name: "Disabled without reason",
+  parameters: { a11y: { config: { rules: [{ id: "image-alt", enabled: false }] } } },
+  render: () => createElement("img"),
 };
 `,
   );
@@ -258,6 +345,11 @@ beforeAll(async () => {
   const react = (await load("react")) as typeof import("react");
   const rtl = (await load("@testing-library/react")) as typeof import("@testing-library/react");
   const preview = record(await import(/* @vite-ignore */ PREVIEW)).default;
+  // Loaded like the packages above, so a missing axe-core fails its assertion, not every test.
+  const axeModule = record(await load("axe-core").catch(() => undefined));
+  const axeCandidate = record(axeModule.default ?? axeModule);
+  const axe = typeof axeCandidate.run === "function" ? (axeCandidate as unknown as Axe) : undefined;
+  axeLoaded = axe !== undefined;
   portable.setProjectAnnotations(preview);
   vi.useFakeTimers();
 
@@ -277,6 +369,7 @@ beforeAll(async () => {
   document.body.innerHTML = "";
 
   for (const file of findStoryFiles()) {
+    const source = readFileSync(file, "utf8");
     const module = record(await import(/* @vite-ignore */ file));
     const meta = module.default;
     const title = String(record(meta).title);
@@ -300,6 +393,9 @@ beforeAll(async () => {
       let panels: Rendered["panels"] = [];
       let headings: string[] = [];
       let strayFrames = 0;
+      let audited = false;
+      let violations: string[] = [];
+      const disabled = disabledRules(Story.parameters);
       try {
         const { container } = rtl.render(react.createElement(Story));
         // One macrotask lets effects, stubbed responses and portals settle.
@@ -330,6 +426,30 @@ beforeAll(async () => {
           await vi.advanceTimersByTimeAsync(SETTLE_MS);
         });
         completed = true;
+        if (axe) {
+          // axe-core schedules its checks on timers the fake clock would hold back.
+          vi.useRealTimers();
+          try {
+            const results = await axe.run(document.body, {
+              runOnly: { type: "tag", values: WCAG_TAGS },
+              // jsdom loads no frame document, and axe-core would wait for each frame to answer.
+              iframes: false,
+              resultTypes: ["violations"],
+              rules: Object.fromEntries(
+                [...JSDOM_BLIND_RULES, ...disabled].map((rule) => [rule, { enabled: false }]),
+              ),
+            });
+            violations = results.violations.map(
+              (violation) =>
+                `${violation.id} (${violation.nodes.map((node) => node.target.join(" ")).join(", ")})`,
+            );
+            audited = true;
+          } catch (error) {
+            violations = [`axe-core threw ${String(error)}`];
+          } finally {
+            vi.useFakeTimers();
+          }
+        }
       } catch (error) {
         thrown = error;
       }
@@ -359,6 +479,9 @@ beforeAll(async () => {
         panels,
         headings,
         strayFrames,
+        audited,
+        violations,
+        unexplained: rulesWithoutReason(source, disabled),
       });
     }
   }
@@ -569,6 +692,38 @@ describe("the stories under apps/storybook", () => {
     });
 
     expect(wrong).toEqual([]);
+  });
+
+  it("show axe-core no WCAG 2.1 A or AA violation outside the rules they disable with a reason", () => {
+    expect(axeLoaded, "axe-core resolves from apps/storybook").toBe(true);
+    expect(primitivesNotRendered()).toEqual([]);
+    // The probes draw their violations on purpose; the test below reads them.
+    const stories = rendered.filter((story) => !story.title.startsWith("Render test/"));
+    const failing = stories.flatMap((story) => {
+      const problems = [
+        ...(story.audited || story.violations.length > 0 ? [] : ["axe-core did not run"]),
+        ...story.violations,
+        ...story.unexplained.map((rule) => `${rule} disabled with no reason beside it`),
+      ];
+      return problems.length > 0 ? [`${label(story)}: ${problems.join("; ")}`] : [];
+    });
+
+    expect(failing).toEqual([]);
+  });
+
+  it("let axe-core report a violation a probe draws, and pass a disabled rule only beside its reason", () => {
+    const probe = (title: string, name: string) =>
+      rendered.find((story) => story.title === title && story.name === name);
+    const violation = probe(AXE_PROBE_TITLE, "Violation");
+    const withReason = probe(AXE_PROBE_TITLE, "Disabled with reason");
+    const withoutReason = probe(UNEXPLAINED_PROBE_TITLE, "Disabled without reason");
+
+    expect(violation?.audited, "axe-core ran over the Violation probe").toBe(true);
+    expect(violation?.violations.map((found) => found.split(" ")[0])).toEqual(["image-alt"]);
+    expect(
+      withReason && [withReason.audited, withReason.violations, withReason.unexplained],
+    ).toEqual([true, [], []]);
+    expect(withoutReason?.unexplained).toEqual(["image-alt"]);
   });
 
   it("render a story file written under the app after the test, with its stubbed request answered", () => {
