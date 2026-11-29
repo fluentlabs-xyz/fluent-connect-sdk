@@ -163,8 +163,9 @@ account drawer once one is.
 To draw your own button in that place, pass `renderConnectButton`. It receives a
 `FluentWidgetConnectButtonRenderContext`: `connected`, `pending` (true while a Fluent ID's
 account is being prepared), `addressLabel` (once connected, the shortened
-address, or `"Connected"`), `userAvatarUrl`, `userXDisplayName` and `userGoogleName` (the same
-values as the render context's, see [Account name](#account-name)), `onClick` (what the default
+address, or `"Connected"`), `userAvatarUrl`, `userXDisplayName`, `userXHandle` and
+`userGoogleName` (the same values as the render context's, see [Account name](#account-name)),
+`onClick` (what the default
 button does on click),
 `openConnect`, `openAccount`, and `DefaultButton`, which renders the widget's own button. When
 `renderConnectButton` returns `null` or `undefined`, the widget falls back to the button
@@ -309,10 +310,17 @@ The render context, `useFluentWidget()` and the context `renderConnectButton` re
 names the person is known by: `userXDisplayName`, the display name of their linked X account (the
 name X shows above the handle, not the handle), and `userGoogleName`, the name on the Google
 account linked to their Direct login. Each is `undefined` when no such account is linked or it
-reports no name, and while an External wallet is connected without a Fluent ID.
+reports no name, while an External wallet is connected without a Fluent ID, and while `session`
+is still another person's than the one signing in, so a value read beside a `session` belongs
+to that session's person.
 `avatar.forceDefault` hides the Account avatar's picture only and leaves both names in place.
 Neither is a fallback for the other: a person with Google linked and no X account has no X
 display name, so pick your own order.
+
+`userXHandle` is the handle of the same linked X account, without the leading `@`, and is
+`undefined` under the same conditions as `userXDisplayName`. A person can change both their X
+display name and their handle, so neither identifies them for good; the Fluent ID's address,
+`session.account.address`, does.
 
 ```tsx
 import { useFluentWidget } from "@fluent.xyz/connect";
@@ -321,6 +329,24 @@ export function Greeting() {
   const { userXDisplayName, userGoogleName } = useFluentWidget();
   const name = userXDisplayName ?? userGoogleName;
   return <span>{name ? `Hi, ${name}` : "Hi"}</span>;
+}
+```
+
+To attach the handle to your analytics profile of the person:
+
+```tsx
+import { useFluentWidget } from "@fluent.xyz/connect";
+import { useEffect } from "react";
+
+declare const analytics: { identify(id: string, traits: Record<string, string>): void };
+
+export function IdentifyPerson() {
+  const { session, userXHandle } = useFluentWidget();
+  const address = session?.account.address;
+  useEffect(() => {
+    if (address && userXHandle) analytics.identify(address, { xHandle: userXHandle });
+  }, [address, userXHandle]);
+  return null;
 }
 ```
 

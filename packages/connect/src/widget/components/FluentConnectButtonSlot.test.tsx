@@ -37,6 +37,7 @@ function baseProps(): SlotProps {
     connectButton: "fixed",
     userAvatarUrl: PICTURE,
     userXDisplayName: "Rook",
+    userXHandle: "rookrift",
     userGoogleName: undefined,
     defaultLogoUrl: null,
   };
@@ -74,6 +75,7 @@ describe("FluentConnectButtonSlot with renderConnectButton", () => {
       addressLabel: "0x092A...334A",
       userAvatarUrl: PICTURE,
       userXDisplayName: "Rook",
+      userXHandle: "rookrift",
       userGoogleName: undefined,
       onClick: props.onTopConnectClick,
       openConnect: props.openConnect,

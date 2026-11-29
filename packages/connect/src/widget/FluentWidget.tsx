@@ -58,18 +58,30 @@ export type FluentWidgetRenderContext = {
    * clears it; read the connected account from `widget.account`.
    */
   session: FluentWidgetSession | null;
-  /** The Account avatar's linked X picture; absent for an External wallet or `forceDefault`. */
+  /**
+   * The Account avatar's linked X picture. Absent for an External wallet or `forceDefault`, and
+   * while `session` is still another person's than the one signing in.
+   */
   userAvatarUrl?: string;
   /**
    * The display name of the person's linked X account, the name X shows above the handle, not
-   * the handle. Absent when no X account is linked or X reports no name for it, and while an
-   * External wallet is connected without a Fluent ID. `avatar.forceDefault` does not hide it.
+   * the handle. Absent when no X account is linked or X reports no name for it, while an
+   * External wallet is connected without a Fluent ID, and while `session` is still another
+   * person's than the one signing in. `avatar.forceDefault` does not hide it.
    */
   userXDisplayName?: string;
   /**
+   * The handle of the person's linked X account, without the leading `@`. Absent when no X
+   * account is linked or X reports no handle for it, while an External wallet is connected
+   * without a Fluent ID, and while `session` is still another person's than the one signing in.
+   * `avatar.forceDefault` does not hide it.
+   */
+  userXHandle?: string;
+  /**
    * The name on the Google account linked to the person's Direct login. Absent when none is
-   * linked or Google reports no name for it, and while an External wallet is connected without a
-   * Fluent ID. `avatar.forceDefault` does not hide it.
+   * linked or Google reports no name for it, while an External wallet is connected without a
+   * Fluent ID, and while `session` is still another person's than the one signing in.
+   * `avatar.forceDefault` does not hide it.
    */
   userGoogleName?: string;
   /**
@@ -198,10 +210,12 @@ export type FluentWidgetConnectButtonRenderContext = {
    * absent while no Widget account is connected.
    */
   addressLabel?: string;
-  /** The Account avatar's linked X picture; absent for an External wallet or `forceDefault`. */
+  /** The Account avatar's linked X picture, the render context's `userAvatarUrl`. */
   userAvatarUrl?: string;
   /** The person's X display name, the render context's `userXDisplayName`. */
   userXDisplayName?: string;
+  /** The person's X handle, the render context's `userXHandle`. */
+  userXHandle?: string;
   /** The person's Google name, the render context's `userGoogleName`. */
   userGoogleName?: string;
   /** What the widget's own button does on a click: toggles the drawer or opens sign-in. */
