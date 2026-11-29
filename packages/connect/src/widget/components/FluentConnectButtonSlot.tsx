@@ -28,6 +28,7 @@ interface FluentConnectButtonSlotProps {
   connectButton: "fixed" | "inline" | false;
   userAvatarUrl?: string | null;
   userXDisplayName?: string;
+  userXHandle?: string;
   userGoogleName?: string;
   defaultLogoUrl?: string | null;
 }
@@ -50,6 +51,7 @@ export function FluentConnectButtonSlot({
   connectButton,
   userAvatarUrl,
   userXDisplayName,
+  userXHandle,
   userGoogleName,
   defaultLogoUrl,
 }: FluentConnectButtonSlotProps): ReactNode {
@@ -80,6 +82,7 @@ export function FluentConnectButtonSlot({
     addressLabel: connectAddressLabel,
     userAvatarUrl: userAvatarUrl || undefined,
     userXDisplayName,
+    userXHandle,
     userGoogleName,
     onClick: onTopConnectClick,
     openConnect,

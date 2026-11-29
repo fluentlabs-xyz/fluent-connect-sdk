@@ -67,6 +67,12 @@ export type FluentWidgetRenderContext = {
    */
   userXDisplayName?: string;
   /**
+   * The handle of the person's linked X account, without the leading `@`. Absent when no X
+   * account is linked or X reports no handle for it, and while an External wallet is connected
+   * without a Fluent ID. `avatar.forceDefault` does not hide it.
+   */
+  userXHandle?: string;
+  /**
    * The name on the Google account linked to the person's Direct login. Absent when none is
    * linked or Google reports no name for it, and while an External wallet is connected without a
    * Fluent ID. `avatar.forceDefault` does not hide it.
@@ -202,6 +208,8 @@ export type FluentWidgetConnectButtonRenderContext = {
   userAvatarUrl?: string;
   /** The person's X display name, the render context's `userXDisplayName`. */
   userXDisplayName?: string;
+  /** The person's X handle, the render context's `userXHandle`. */
+  userXHandle?: string;
   /** The person's Google name, the render context's `userGoogleName`. */
   userGoogleName?: string;
   /** What the widget's own button does on a click: toggles the drawer or opens sign-in. */

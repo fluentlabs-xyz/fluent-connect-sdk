@@ -1154,12 +1154,13 @@ function AvatarFromHook() {
 /** The X and Google display names, `none` for one Privy does not give. */
 const names = (x?: string, google?: string) => `${x ?? "none"}/${google ?? "none"}`;
 
-/** The names and avatar as `useFluentWidget()` returns them inside the widget. */
+/** The names, X handle and avatar as `useFluentWidget()` returns them inside the widget. */
 function NamesFromHook() {
-  const { userXDisplayName, userGoogleName, userAvatarUrl } = useFluentWidget();
+  const { userXDisplayName, userXHandle, userGoogleName, userAvatarUrl } = useFluentWidget();
   return (
     <>
       <span data-testid="hook-names">{names(userXDisplayName, userGoogleName)}</span>
+      <span data-testid="hook-handle">{userXHandle ?? "none"}</span>
       {/* The avatar reads the Privy user through the same gate the names do. */}
       <span data-testid="hook-avatar">{userAvatarUrl ?? "none"}</span>
     </>
@@ -1258,12 +1259,16 @@ describe("the names the signed-in person is known by", () => {
         config={config}
         mode="page"
         connectButton={false}
-        renderConnectButton={({ userXDisplayName, userGoogleName }) => (
-          <span data-testid="button-names">{names(userXDisplayName, userGoogleName)}</span>
+        renderConnectButton={({ userXDisplayName, userXHandle, userGoogleName }) => (
+          <>
+            <span data-testid="button-names">{names(userXDisplayName, userGoogleName)}</span>
+            <span data-testid="button-handle">{userXHandle ?? "none"}</span>
+          </>
         )}
-        renderPage={({ userXDisplayName, userGoogleName }) => (
+        renderPage={({ userXDisplayName, userXHandle, userGoogleName }) => (
           <>
             <span data-testid="page-names">{names(userXDisplayName, userGoogleName)}</span>
+            <span data-testid="page-handle">{userXHandle ?? "none"}</span>
             <NamesFromHook />
             {/* The widget account, so the External wallet case can say which one is displayed. */}
             <ContextProbe />
@@ -1275,6 +1280,12 @@ describe("the names the signed-in person is known by", () => {
 
   function readNames(): string[] {
     return ["button-names", "page-names", "hook-names"].map(
+      (id) => screen.getByTestId(id).textContent ?? "",
+    );
+  }
+
+  function readHandles(): string[] {
+    return ["button-handle", "page-handle", "hook-handle"].map(
       (id) => screen.getByTestId(id).textContent ?? "",
     );
   }
@@ -1299,6 +1310,38 @@ describe("the names the signed-in person is known by", () => {
     renderNames();
 
     expect(readNames()).toEqual(["Fluent/none", "Fluent/none", "Fluent/none"]);
+  });
+
+  it("exports the X handle to renderPage, the hook and the custom button", () => {
+    seedSession();
+    fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }];
+    fixture.privy.twitterName = "Fluent";
+    fixture.privy.twitterHandle = "fluentxyz";
+
+    renderNames();
+
+    expect(readHandles()).toEqual(["fluentxyz", "fluentxyz", "fluentxyz"]);
+  });
+
+  it("leaves the X handle absent when X reports a name and no handle", () => {
+    seedSession();
+    fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }];
+    fixture.privy.twitterName = "Fluent";
+
+    renderNames();
+
+    expect(readHandles()).toEqual(["none", "none", "none"]);
+  });
+
+  it("keeps the X handle when the App forces its default logo", () => {
+    seedSession();
+    fixture.privy.twitterHandle = "fluentxyz";
+    fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
+
+    renderNames({ ...CONFIG, avatar: { forceDefault: true, defaultLogoUrl: "/logo.svg" } });
+
+    expect(readHandles()).toEqual(["fluentxyz", "fluentxyz", "fluentxyz"]);
+    expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
   });
 
   it("leaves both absent when X reports no name and no Google account is linked", () => {
@@ -1336,12 +1379,13 @@ describe("the names the signed-in person is known by", () => {
     expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
   });
 
-  it("omits both, and the avatar with them, while an External wallet is the displayed account", async () => {
+  it("omits the names, and the X handle and the avatar with them, while an External wallet is the displayed account", async () => {
     // Connecting a wallet signs nobody out of Privy: the user this page holds still carries
-    // the names and the picture, and the header shows the wallet's address — so without the
-    // displayed-account gate all three would describe somebody else.
+    // the names, the handle and the picture, and the header shows the wallet's address — so
+    // without the displayed-account gate all of them would describe somebody else.
     connectWallet();
     fixture.privy.twitterName = "Fluent";
+    fixture.privy.twitterHandle = "fluentxyz";
     fixture.privy.googleName = "Fluent Labs";
     fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
 
@@ -1350,6 +1394,7 @@ describe("the names the signed-in person is known by", () => {
 
     expect(probe.account?.type).toBe("eoa");
     expect(readNames()).toEqual(["none/none", "none/none", "none/none"]);
+    expect(readHandles()).toEqual(["none", "none", "none"]);
     expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
   });
 });

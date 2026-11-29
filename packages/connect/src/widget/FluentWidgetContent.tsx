@@ -1810,8 +1810,8 @@ export function FluentWidgetContent({
   }, [user?.linkedAccounts]);
 
   // The Privy user, only while the account menu shows its account: connecting an External wallet
-  // does not clear Privy's user, and an avatar or a name read off it beside a wallet address
-  // would describe somebody else.
+  // does not clear Privy's user, and an avatar, a name or a handle read off it beside a wallet
+  // address would describe somebody else.
   const displayedPrivyUser = accountMenuIsExternalWallet ? undefined : user;
 
   const userAvatarUrl = resolvedConfig.avatar.forceDefault
@@ -1819,9 +1819,10 @@ export function FluentWidgetContent({
     : getHighResTwitterAvatar(displayedPrivyUser?.twitter?.profilePictureUrl) || undefined;
   const defaultLogoUrl = resolvedConfig.avatar.defaultLogoUrl;
 
-  // `avatar.forceDefault` is about the picture alone and leaves the names be, so an App that
-  // ships its own logo can still greet the person by name.
+  // `avatar.forceDefault` is about the picture alone and leaves the names and the handle be, so
+  // an App that ships its own logo can still greet the person by name.
   const userXDisplayName = displayedPrivyUser?.twitter?.name || undefined;
+  const userXHandle = displayedPrivyUser?.twitter?.username || undefined;
   const userGoogleName = displayedPrivyUser?.google?.name || undefined;
 
   // The one projection the App receives: the stored session is not reachable through the API.
@@ -1842,6 +1843,7 @@ export function FluentWidgetContent({
       session: hostSession,
       userAvatarUrl,
       userXDisplayName,
+      userXHandle,
       userGoogleName,
       wallet: activeWallet,
       widget: appWidgetApi,
@@ -1878,6 +1880,7 @@ export function FluentWidgetContent({
       hostSession,
       userAvatarUrl,
       userXDisplayName,
+      userXHandle,
       userGoogleName,
       activeWallet,
       appWidgetApi,
@@ -1948,6 +1951,7 @@ export function FluentWidgetContent({
                 connectButton={connectButton}
                 userAvatarUrl={userAvatarUrl}
                 userXDisplayName={userXDisplayName}
+                userXHandle={userXHandle}
                 userGoogleName={userGoogleName}
                 defaultLogoUrl={defaultLogoUrl}
               />
