@@ -124,10 +124,10 @@ export type FluentWidgetRenderContext = {
 | Member | Type | Optional | Experimental | Description |
 |---|---|---|---|---|
 | `session` | `FluentWidgetSession \| null` | no | no | Who is signed in, or `null`: a `FluentWidgetSession`. Once `onSessionChange` has fired on this page, equal to (not the same object as) the last value it received; a session restored from storage is here before any callback. Connecting an External wallet neither writes nor clears it; read the connected account from `widget.account`. |
-| `userAvatarUrl` | `string` | yes | no | The Account avatar's linked X picture; absent for an External wallet or `forceDefault`. |
-| `userXDisplayName` | `string` | yes | no | The display name of the person's linked X account, the name X shows above the handle, not the handle. Absent when no X account is linked or X reports no name for it, and while an External wallet is connected without a Fluent ID. `avatar.forceDefault` does not hide it. |
-| `userXHandle` | `string` | yes | no | The handle of the person's linked X account, without the leading `@`. Absent when no X account is linked or X reports no handle for it, and while an External wallet is connected without a Fluent ID. `avatar.forceDefault` does not hide it. |
-| `userGoogleName` | `string` | yes | no | The name on the Google account linked to the person's Direct login. Absent when none is linked or Google reports no name for it, and while an External wallet is connected without a Fluent ID. `avatar.forceDefault` does not hide it. |
+| `userAvatarUrl` | `string` | yes | no | The Account avatar's linked X picture. Absent for an External wallet or `forceDefault`, and while `session` is still another person's than the one signing in. |
+| `userXDisplayName` | `string` | yes | no | The display name of the person's linked X account, the name X shows above the handle, not the handle. Absent when no X account is linked or X reports no name for it, while an External wallet is connected without a Fluent ID, and while `session` is still another person's than the one signing in. `avatar.forceDefault` does not hide it. |
+| `userXHandle` | `string` | yes | no | The handle of the person's linked X account, without the leading `@`. Absent when no X account is linked or X reports no handle for it, while an External wallet is connected without a Fluent ID, and while `session` is still another person's than the one signing in. `avatar.forceDefault` does not hide it. |
+| `userGoogleName` | `string` | yes | no | The name on the Google account linked to the person's Direct login. Absent when none is linked or Google reports no name for it, while an External wallet is connected without a Fluent ID, and while `session` is still another person's than the one signing in. `avatar.forceDefault` does not hide it. |
 | `wallet` | `FluentExternalWalletState \| null` | no | **yes** | The External wallet as the widget sees it, a `FluentExternalWalletState` whose inline choices are `FluentWalletChoice`s, or `null`. **Experimental.** May change or be removed in a minor release: an App that brings its own wallet connection is not a 0.6.0 commitment. |
 | `widget` | `FluentBatchApi` | no | no | The Widget API: the account, Batch operations, signatures and the current Gas payment. |
 | `openConnect` | `() => void` | no | no | Opens the sign-in dialog, the same one the connect button opens. A click event passed to it is ignored, so it can be handed straight to `onClick`. |
@@ -167,7 +167,7 @@ export type FluentWidgetConnectButtonRenderContext = {
 | `connected` | `boolean` | no | no | Whether a Widget account is connected, the render context's `hasConnectedAccount`. |
 | `pending` | `boolean` | no | no | `true` while a Fluent ID is signed in and its smart account is still being prepared. |
 | `addressLabel` | `string` | yes | no | The connected account's shortened address, or `"Connected"` while the address is not known; absent while no Widget account is connected. |
-| `userAvatarUrl` | `string` | yes | no | The Account avatar's linked X picture; absent for an External wallet or `forceDefault`. |
+| `userAvatarUrl` | `string` | yes | no | The Account avatar's linked X picture, the render context's `userAvatarUrl`. |
 | `userXDisplayName` | `string` | yes | no | The person's X display name, the render context's `userXDisplayName`. |
 | `userXHandle` | `string` | yes | no | The person's X handle, the render context's `userXHandle`. |
 | `userGoogleName` | `string` | yes | no | The person's Google name, the render context's `userGoogleName`. |

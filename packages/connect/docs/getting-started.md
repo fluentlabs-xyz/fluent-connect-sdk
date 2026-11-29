@@ -310,7 +310,9 @@ The render context, `useFluentWidget()` and the context `renderConnectButton` re
 names the person is known by: `userXDisplayName`, the display name of their linked X account (the
 name X shows above the handle, not the handle), and `userGoogleName`, the name on the Google
 account linked to their Direct login. Each is `undefined` when no such account is linked or it
-reports no name, and while an External wallet is connected without a Fluent ID.
+reports no name, while an External wallet is connected without a Fluent ID, and while `session`
+is still another person's than the one signing in, so a value read beside a `session` belongs
+to that session's person.
 `avatar.forceDefault` hides the Account avatar's picture only and leaves both names in place.
 Neither is a fallback for the other: a person with Google linked and no X account has no X
 display name, so pick your own order.

@@ -1811,8 +1811,10 @@ export function FluentWidgetContent({
 
   // The Privy user, only while the account menu shows its account: connecting an External wallet
   // does not clear Privy's user, and an avatar, a name or a handle read off it beside a wallet
-  // address would describe somebody else.
-  const displayedPrivyUser = accountMenuIsExternalWallet ? undefined : user;
+  // address would describe somebody else. So would one read beside a stored session of another
+  // person, which stays until the new person's Direct login has replaced it.
+  const displayedPrivyUser =
+    accountMenuIsExternalWallet || (session && !fluentSessionNamesPrivyUser) ? undefined : user;
 
   const userAvatarUrl = resolvedConfig.avatar.forceDefault
     ? undefined

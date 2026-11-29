@@ -1397,6 +1397,48 @@ describe("the names the signed-in person is known by", () => {
     expect(readHandles()).toEqual(["none", "none", "none"]);
     expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
   });
+
+  it("omits them while the stored session is another person's than the Privy user", async () => {
+    // A login as another person on a page that still stores the last one's session: Privy
+    // reports the new user before their Signer is loaded, the session is replaced only after
+    // it, and until then `session.account.address` is the last person's.
+    seedSession(OTHER_PRIVY_USER);
+    fixture.smartAccountReady = false;
+    fixture.embeddedWalletCount = 0;
+    fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }, { type: "google_oauth" }];
+    fixture.privy.twitterName = "Fluent";
+    fixture.privy.twitterHandle = "fluentxyz";
+    fixture.privy.googleName = "Fluent Labs";
+    fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
+
+    render(
+      <FluentWidget
+        config={CONFIG}
+        mode="page"
+        connectButton={false}
+        renderConnectButton={({ userXDisplayName, userXHandle, userGoogleName }) => (
+          <>
+            <span data-testid="button-names">{names(userXDisplayName, userGoogleName)}</span>
+            <span data-testid="button-handle">{userXHandle ?? "none"}</span>
+          </>
+        )}
+        renderPage={({ session, userXDisplayName, userXHandle, userGoogleName }) => (
+          <>
+            <span data-testid="page-session">{session?.account.address ?? "none"}</span>
+            <span data-testid="page-names">{names(userXDisplayName, userGoogleName)}</span>
+            <span data-testid="page-handle">{userXHandle ?? "none"}</span>
+            <NamesFromHook />
+          </>
+        )}
+      />,
+    );
+    await flush();
+
+    expect(screen.getByTestId("page-session").textContent).toBe(SMART_ACCOUNT);
+    expect(readNames()).toEqual(["none/none", "none/none", "none/none"]);
+    expect(readHandles()).toEqual(["none", "none", "none"]);
+    expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
+  });
 });
 
 describe("linkX(): the hop", () => {
