@@ -34,6 +34,8 @@ const preview: Preview = {
   parameters: {
     layout: "fullscreen",
     viewport: { options: VIEWPORTS },
+    // An axe-core violation fails the story's browser test, not only shows in the panel.
+    a11y: { test: "error" },
   },
 };
 

@@ -10,6 +10,8 @@ const config: StorybookConfig = {
     "@storybook/addon-a11y",
     // The Docs page of each component whose stories carry the `autodocs` tag.
     "@storybook/addon-docs",
+    // Runs each story as a Vitest test in headless Chromium: `vitest.stories.config.ts`.
+    "@storybook/addon-vitest",
   ],
   framework: "@storybook/react-vite",
   core: { disableTelemetry: true, disableWhatsNewNotifications: true },

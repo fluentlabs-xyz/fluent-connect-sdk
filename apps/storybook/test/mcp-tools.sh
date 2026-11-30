@@ -1,12 +1,14 @@
 #!/bin/sh
-# Starts the Storybook dev server, on port 6006 or STORYBOOK_PORT, asks its MCP endpoint for its
-# tools with `tools/list`, prints their names and exits 0 when `docs-list` is among them. Stops the
-# server on exit. Refuses to run when something already listens on the port, since its answer
-# would not be this app's.
+# Starts the Storybook dev server on a free port it picks, or on STORYBOOK_PORT, asks its MCP
+# endpoint for its tools with `tools/list`, prints their names and exits 0 when `docs-list` is
+# among them. Stops the server on exit. A developer's Storybook on 6006 does not get in the way.
+# Refuses to run when something already listens on STORYBOOK_PORT, since its answer would not be
+# this app's.
 set -eu
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-PORT="${STORYBOOK_PORT:-6006}"
+# Port 0 asks the system for a free port; the server below takes it once this probe has closed.
+PORT="${STORYBOOK_PORT:-$(node -e 'const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')}"
 ORIGIN="http://localhost:$PORT"
 MCP="$ORIGIN/mcp"
 WORK=$(mktemp -d)

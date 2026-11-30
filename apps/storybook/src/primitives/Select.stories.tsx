@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, screen, waitFor } from "storybook/test";
 import {
   Select,
   SelectContent,
@@ -57,6 +58,14 @@ export const Playground: StoryObj<typeof ExampleSelect> = {
   tags: ["dev", "autodocs"],
   args: { disabled: false },
   render: (args) => <ExampleSelect {...args} />,
+  play: async ({ canvas, userEvent }) => {
+    const trigger = canvas.getByRole("combobox", { name: "Network" });
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole("option", { name: "Mainnet" }));
+    await waitFor(() => expect(trigger).toHaveTextContent("Mainnet"));
+    // The accessibility check runs after this function: let the list finish closing first.
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+  },
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

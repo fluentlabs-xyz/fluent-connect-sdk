@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect } from "storybook/test";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@fluent.xyz/connect/internal/ui/tabs";
 
 import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
@@ -56,6 +57,12 @@ export const Playground: StoryObj<typeof ExampleTabs> = {
     orientation: { control: "inline-radio", options: ["horizontal", "vertical"] },
   },
   render: (args) => <ExampleTabs {...args} />,
+  play: async ({ canvas, userEvent }) => {
+    const activity = canvas.getByRole("tab", { name: "Activity" });
+    await userEvent.click(activity);
+    await expect(activity).toHaveAttribute("aria-selected", "true");
+    await expect(canvas.getByText("Your activity.")).toBeVisible();
+  },
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

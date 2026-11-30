@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, screen, waitFor } from "storybook/test";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@fluent.xyz/connect/internal/ui/tooltip";
 
@@ -42,6 +43,12 @@ export const Playground: StoryObj<typeof ExampleTooltip> = {
   args: { content: "Copies the address to the clipboard", side: "top" },
   argTypes: { side: { control: "inline-radio", options: ["top", "right", "bottom", "left"] } },
   render: (args) => <ExampleTooltip {...args} />,
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.hover(canvas.getByRole("button", { name: "Copy address" }));
+    const content = await screen.findByText(args.content ?? "");
+    // The tooltip fades in, so it is visible once its animation has started.
+    await waitFor(() => expect(content).toBeVisible());
+  },
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

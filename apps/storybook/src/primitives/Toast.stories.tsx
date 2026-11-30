@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, screen, waitFor } from "storybook/test";
 import { useEffect, useState } from "react";
 import { Toaster, createToastManager } from "@fluent.xyz/connect/internal/ui/toast";
 
@@ -58,6 +59,13 @@ export const Playground: StoryObj<ToastOptions> = {
     type: { control: "select", options: ["success", "info", "warning", "error", "loading"] },
   },
   render: (args) => <ToastStory options={args} />,
+  play: async ({ args, userEvent }) => {
+    const title = String(args.title ?? "Sent");
+    // The close button is hidden from assistive technology until the pointer is over the toast.
+    await userEvent.hover(await screen.findByText(title));
+    await userEvent.click(await screen.findByRole("button", { name: "Close toast" }));
+    await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
+  },
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

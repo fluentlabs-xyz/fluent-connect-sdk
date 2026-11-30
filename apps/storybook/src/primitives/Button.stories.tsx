@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn } from "storybook/test";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 
 import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
@@ -25,7 +26,13 @@ export const AllStates: Story = {
 export const Playground: StoryObj<typeof Button> = {
   name: "Playground",
   tags: ["dev", "autodocs"],
-  args: { children: "Continue", variant: "default", size: "default", disabled: false },
+  args: {
+    children: "Continue",
+    variant: "default",
+    size: "default",
+    disabled: false,
+    onClick: fn(),
+  },
   argTypes: {
     variant: {
       control: "select",
@@ -34,6 +41,10 @@ export const Playground: StoryObj<typeof Button> = {
     size: { control: "select", options: ["default", "xs", "sm", "lg"] },
   },
   render: (args) => <Button {...args} />,
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Continue" }));
+    await expect(args.onClick).toHaveBeenCalledOnce();
+  },
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

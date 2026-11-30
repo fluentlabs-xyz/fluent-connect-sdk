@@ -7,6 +7,7 @@ Widget account and no `fluent-connect-service`.
 pnpm app:storybook                          # dev server on http://localhost:6006
 pnpm --filter app-storybook build           # static Storybook in storybook-static/
 pnpm --filter app-storybook test            # the render test
+pnpm --filter app-storybook run test:stories # the stories as browser tests
 ```
 
 ## How a story reaches a component
@@ -99,9 +100,10 @@ start `pnpm app:storybook` first, then connect the agent:
 claude mcp add --transport http storybook http://localhost:6006/mcp
 ```
 
-`sh test/mcp-tools.sh` starts the dev server, asks the MCP server for its tools, prints their names
-and exits 0 when `docs-list` is among them. It refuses to run while another server holds the port;
-`STORYBOOK_PORT=<port>` runs it on another one.
+`sh test/mcp-tools.sh` starts the dev server on a free port it picks, asks the MCP server for its
+tools, prints their names and exits 0 when `docs-list` is among them, so it runs while
+`pnpm app:storybook` holds 6006. `STORYBOOK_PORT=<port>` runs it on that port instead, and it
+refuses to run while another server holds it.
 
 ## Accessibility
 
@@ -125,3 +127,39 @@ layout and no painted colour, and the rules the story disables in `parameters.a1
 It fails a disabled rule with no comment beside its id. Probe stories that the test writes check
 that the audit is live: an image with no alt text is reported, and passes only when its rule is
 disabled beside a reason.
+
+## The stories as browser tests
+
+`@storybook/addon-vitest` runs every story as a Vitest test in headless Chromium, through
+`vitest.stories.config.ts` and the Playwright provider (`@vitest/browser-playwright`). Each test
+renders the story with the project annotations of `.storybook/preview.tsx`, runs its `play`
+function, then the Accessibility addon's axe-core check. The preview sets
+`parameters.a11y.test` to `"error"`, so any violation fails the test, `color-contrast` included,
+which the jsdom render test cannot check.
+
+Run it locally once Chromium is installed:
+
+```bash
+pnpm --filter app-storybook exec playwright install chromium
+pnpm --filter app-storybook run test:stories
+pnpm --filter app-storybook run test:stories -- --coverage   # also writes coverage/
+```
+
+`--coverage` writes `coverage/coverage-summary.json` and an HTML report for the primitives of
+`packages/connect/src/components/ui/` and this app's `src/`. The `test:stories` script drops the
+`--` pnpm passes on, so Vitest reads the flags after it.
+
+CI runs it on Node 24 only, in `.github/workflows/ci.yml` before the release tests:
+`pnpm --filter app-storybook exec playwright install --with-deps chromium`, then
+`pnpm --filter app-storybook run test:stories -- --coverage`. `pnpm exec turbo run test` stays the
+jsdom render test and starts no browser.
+
+- **Interactions.** The `Playground` story of each interactive primitive (Button, Dialog, Drawer,
+  Select, Switch, Tabs, Toast, Tooltip) has a `play` function that acts as a user would, with the
+  `userEvent` of its context, and asserts the result with `expect` from `storybook/test`. The
+  Interactions panel shows its steps. Overlays portal outside the story's canvas, so a `play`
+  function finds them with `screen`, and a dialog by its name: the widget's top layer is a native
+  `<dialog>` as well. A `play` function that opens or closes an overlay waits until it has
+  finished, because the accessibility check runs right after it.
+- **Rules disabled for the widget.** No story disables an axe-core rule for a violation the
+  widget's own components cause. A rule disabled for that reason is listed here, with its story.

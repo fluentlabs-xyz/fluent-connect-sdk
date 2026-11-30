@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, screen, waitFor } from "storybook/test";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 import {
   Drawer,
@@ -64,6 +65,16 @@ export const Playground: StoryObj<typeof ExampleDrawer> = {
     showSwipeHandle: true,
   },
   render: (args) => <ExampleDrawer {...args} />,
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Open account" }));
+    // By name: the widget's top layer is a native `<dialog>` too.
+    const name = args.title ?? "Account";
+    const popup = await screen.findByRole("dialog", { name });
+    // The popup fades in, so it is visible once its animation has started.
+    await waitFor(() => expect(popup).toBeVisible());
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name })).not.toBeInTheDocument());
+  },
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };
