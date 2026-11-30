@@ -21,13 +21,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Spinner",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof Spinner> = {
   name: "Playground",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   args: { className: "size-6", strokeWidth: 2 },
   render: (args) => <Spinner {...args} />,
 };

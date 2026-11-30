@@ -19,13 +19,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Button",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof Button> = {
   name: "Playground",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   args: {
     children: "Continue",
     variant: "default",

@@ -4,12 +4,13 @@
 # there is one; exits 2 when the index is missing.
 #
 #   sh test/index-json.sh all-states   each primitive has one entry: id --all-states, named after it
-#   sh test/index-json.sh tags         no state story carries `dev`, every --all-states entry does
+#   sh test/index-json.sh tags         no state story carries `dev`
 #   sh test/index-json.sh pairs        each primitive has at least one Desktop and Mobile pair
 #   sh test/index-json.sh unpaired     every story but the gallery and Playground is in a pair
 #   sh test/index-json.sh playground   each primitive has a story named Playground
 #   sh test/index-json.sh docs         each primitive has a Docs page
 #   sh test/index-json.sh autodocs     the gallery and Playground carry `autodocs`, no state story does
+#   sh test/index-json.sh sidebar      each primitive has exactly one entry the sidebar shows
 set -eu
 
 INDEX="$(dirname "$0")/../storybook-static/index.json"
@@ -25,11 +26,9 @@ all-states)
     | "no one-entry gallery: \($t)"'
   ;;
 tags)
-  filter='[.entries[] | select(.type == "story" and (.title | IN($titles[])))]
-    | (.[] | select((.name | test(" · (Desktop|Mobile)$")) and (.tags | index("dev")))
-        | "state story tagged dev: \(.id)"),
-      (.[] | select((.id | endswith("--all-states")) and ((.tags | index("dev")) | not))
-        | "gallery without dev: \(.id)")'
+  filter='.entries[] | select(.type == "story" and (.title | IN($titles[])))
+    | select((.name | test(" · (Desktop|Mobile)$")) and (.tags | index("dev")))
+    | "state story tagged dev: \(.id)"'
   ;;
 pairs)
   filter='$titles[] as $t
@@ -70,8 +69,16 @@ autodocs)
           and ((.tags | index("autodocs")) | not))
         | "not on the Docs page: \(.id)")'
   ;;
+sidebar)
+  # The sidebar lists an entry that carries `dev`; a docs entry counts whatever its tags, so a
+  # component left with a Docs page and a story beside it is still two entries.
+  filter='$titles[] as $t
+    | [.entries[] | select(.title == $t and (.type == "docs" or (.tags | index("dev"))))] as $shown
+    | select($shown | length != 1)
+    | "\($shown | length) sidebar entries, not 1: \($t) (\([$shown[].id] | join(", ")))"'
+  ;;
 *)
-  echo "usage: $0 all-states|tags|pairs|unpaired|playground|docs|autodocs" >&2
+  echo "usage: $0 all-states|tags|pairs|unpaired|playground|docs|autodocs|sidebar" >&2
   exit 2
   ;;
 esac

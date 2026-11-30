@@ -51,7 +51,7 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Field",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
@@ -62,7 +62,7 @@ export const Playground: StoryObj<{
   disabled: boolean;
 }> = {
   name: "Playground",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   args: {
     label: "Recipient",
     description: "An address on Fluent.",

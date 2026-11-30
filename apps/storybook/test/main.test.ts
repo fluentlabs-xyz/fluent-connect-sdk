@@ -1,7 +1,8 @@
 /**
  * The Storybook config of `.storybook/main.ts` and the README that documents it: the UI opens
  * with no "What's new" notification and no onboarding checklist, the MCP, a11y and docs addons are
- * declared and loaded, and the README says how an agent connects to the MCP server.
+ * declared and loaded, and the README states the story conventions, says how an agent connects
+ * to the MCP server and describes the component page each sidebar entry opens.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -56,6 +57,12 @@ describe("the quiet UI", () => {
 });
 
 describe("the MCP addon", () => {
+  it("is declared in the app's package file at the Storybook version", () => {
+    const declared = { ...MANIFEST.dependencies, ...MANIFEST.devDependencies };
+
+    expect(declared["@storybook/addon-mcp"]).toBe(STORYBOOK_VERSION);
+  });
+
   it("is listed in the addons, by its package name or a path to the package", () => {
     expect(listed("@storybook/addon-mcp")).toHaveLength(1);
   });
@@ -77,9 +84,49 @@ describe("the a11y and docs addons", () => {
   });
 });
 
+describe("the story conventions in the README", () => {
+  it("state the <Group>/<Component> title, the AllStates story, the Desktop and Mobile widths and the stubs", () => {
+    const stated = {
+      title: README.includes("`<Group>/<Component>`"),
+      allStates: README.includes("`AllStates`"),
+      desktop: /· Desktop[^\n]*\b1280 px/.test(README),
+      mobile: /· Mobile[^\n]*\b390 px/.test(README),
+      stubs: README.includes("`parameters.stubs`"),
+    };
+
+    expect(stated).toEqual({
+      title: true,
+      allStates: true,
+      desktop: true,
+      mobile: true,
+      stubs: true,
+    });
+  });
+});
+
 describe("the MCP connection in the README", () => {
   it("gives the claude mcp add command and says the dev server must be running", () => {
     expect(README).toContain("claude mcp add --transport http storybook http://localhost:6006/mcp");
     expect(README).toMatch(/^.*(MCP.*dev server|dev server.*MCP).*$/m);
+  });
+});
+
+describe("the component page in the README", () => {
+  it("has a section saying the sidebar entry opens it and naming its gallery, Playground with Controls and props table in order", () => {
+    const section =
+      /^## The component page\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(README)?.[1] ?? "";
+    const at = (word: string) => section.indexOf(word);
+
+    expect(section, "a `## The component page` section").not.toBe("");
+    expect(
+      ["gallery", "Playground", "Controls", "props table"].map((word) => [word, at(word) >= 0]),
+    ).toEqual([
+      ["gallery", true],
+      ["Playground", true],
+      ["Controls", true],
+      ["props table", true],
+    ]);
+    expect(at("gallery") < at("Playground") && at("Playground") < at("props table")).toBe(true);
+    expect(section, "the sidebar entry that opens the page").toMatch(/\bsidebar\b/);
   });
 });

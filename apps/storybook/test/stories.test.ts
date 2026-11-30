@@ -11,10 +11,26 @@
  * `parameters.a11y.config.rules` disables, each beside a comment giving the reason. jsdom loads no
  * iframe document, so the frames are read by their `src`, label and width, not their content.
  *
+ * Each primitive's component page, the Docs page its sidebar entry opens, renders as Storybook's
+ * preview renders a CSF docs entry: a `Preview` and a `DocsContext` of `storybook/preview-api`
+ * over the story file, and the `parameters.docs` renderer of `@storybook/addon-docs`, with the
+ * project annotations Storybook composes for this app. The page shows, from top to bottom, the
+ * regions `Gallery` (the gallery's live frames of the state stories), `Playground` (the story and
+ * its Controls) and `Props` (the props table).
+ *
  * Fakes: the network, a `fetch` and an `XMLHttpRequest` that answer only from the story's
  * `parameters.stubs` (`{ url, status?, body? }`, `url` matched as a prefix of the requested URL).
  */
-import { existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ComponentType } from "react";
@@ -529,6 +545,207 @@ const primitivesNotRendered = () =>
     (component) => rendered.filter((story) => story.title === `Primitives/${component}`).length < 3,
   );
 
+/** The regions of a component page, by accessible name, in the order they come from the top. */
+const PAGE_REGIONS = ["Gallery", "Playground", "Props"];
+
+/** The form controls of a Controls table; the props table has none. */
+const CONTROL = "input, select, textarea";
+
+/** A primitive's component page as the page render found it. */
+type ComponentPage = {
+  component: string;
+  /** What rendering the page threw, or the story renders it never saw finish. */
+  thrown: unknown;
+  errors: unknown[][];
+  /** The names of the regions of `PAGE_REGIONS` the page shows, in document order. */
+  regions: string[];
+  /** The gallery region's state panels, read as the AllStates story's panels are. */
+  galleryPanels: Array<{ state: string | null; frames: Frame[] }>;
+  /** The `src` of every `iframe` in the gallery region, inside a state panel or not. */
+  galleryFrames: Array<string | null>;
+  /** Whether the Playground region holds the block of the `Playground` story. */
+  playgroundStory: boolean;
+  /** The first cell of each row of the Playground region's tables: the arg each row edits. */
+  controlRows: string[];
+  controlInputs: number;
+  /** The first cell of each row of the Props region's tables: the prop each row describes. */
+  propRows: string[];
+  propInputs: number;
+};
+
+const pages: ComponentPage[] = [];
+
+/** The part of a `Preview` of `storybook/preview-api` the page render calls. */
+type StoryStore = {
+  processCSFFileWithCache: (module: unknown, importPath: string, title: string) => CsfFile;
+  storyFromCSFFile: (input: { storyId: string; csfFile: CsfFile }) => {
+    parameters: Record<string, unknown>;
+  };
+};
+type CsfFile = { stories: Record<string, { id: string; name: string; tags?: string[] }> };
+type PreviewInstance = {
+  ready: () => Promise<void>;
+  storyStoreValue: StoryStore;
+  renderStoryToElement: (...args: unknown[]) => unknown;
+  onStoriesChanged: (input: { storyIndex: unknown }) => Promise<void>;
+};
+type PreviewClass = new (
+  importFn: (importPath: string) => Promise<unknown>,
+  getProjectAnnotations: () => unknown,
+  channel: unknown,
+) => PreviewInstance;
+type DocsContextClass = new (
+  channel: unknown,
+  store: StoryStore,
+  renderStoryToElement: (...args: unknown[]) => unknown,
+  csfFiles: CsfFile[],
+) => { attachCSFFile: (csfFile: CsfFile) => void; filterByAutodocs: boolean };
+type Channel = { on: (event: string, listener: (id: string) => void) => void };
+type DocsRenderer = {
+  render: (context: unknown, docsParameter: unknown, element: HTMLElement) => Promise<void>;
+};
+
+/** The modules the page render builds its preview from, loaded as the render test loads its own. */
+type PageHarness = {
+  Preview: PreviewClass;
+  DocsContext: DocsContextClass;
+  newChannel: () => Channel;
+  project: unknown;
+};
+
+async function loadPageHarness(): Promise<PageHarness> {
+  const previewApi = record(await load("storybook/preview-api"));
+  const channels = record(await load("storybook/internal/channels"));
+  const reactVite = record(await load("@storybook/react-vite"));
+  const docsPreview = await load("@storybook/addon-docs/preview");
+  // The React renderer's docs annotations, which the framework adds when the docs addon is on: they
+  // render a page's stories inline. `@storybook/react` is a dependency of the framework, not of
+  // this app, so it resolves from the framework's own directory.
+  const framework = realpathSync(
+    createRequire(import.meta.url).resolve("@storybook/react-vite/package.json"),
+  );
+  const reactDocs = await load(
+    createRequire(framework).resolve("@storybook/react/entry-preview-docs"),
+  );
+  const preview = record(await import(/* @vite-ignore */ PREVIEW)).default;
+  const composeConfigs = previewApi.composeConfigs as (annotations: unknown[]) => unknown;
+  const ChannelClass = channels.Channel as new (options: object) => Channel;
+  return {
+    Preview: previewApi.Preview as PreviewClass,
+    DocsContext: previewApi.DocsContext as DocsContextClass,
+    newChannel: () => new ChannelClass({}),
+    // As Storybook composes them for this app: the renderer's, its docs annotations, the docs
+    // addon's and `.storybook/preview.tsx`.
+    project: composeConfigs([
+      reactVite.INTERNAL_DEFAULT_PROJECT_ANNOTATIONS,
+      reactDocs,
+      docsPreview,
+      preview,
+    ]),
+  };
+}
+
+/**
+ * Renders the Docs page of one story file into `element` as Storybook's `CsfDocsRender` does: the
+ * file's first story is the primary one, the file is attached to the docs context, and the
+ * `parameters.docs` of the primary story pick the page. Resolves once every story the page
+ * renders inline has emitted `storyRendered`.
+ */
+async function renderDocsPage(
+  harness: PageHarness,
+  module: unknown,
+  importPath: string,
+  title: string,
+  element: HTMLElement,
+): Promise<void> {
+  const index = { v: 5, entries: {} as Record<string, unknown> };
+  const channel = harness.newChannel();
+  class PagePreview extends harness.Preview {
+    // The story index Storybook's server would serve, built from the one file below.
+    async getStoryIndexFromServer() {
+      return index;
+    }
+  }
+  const preview = new PagePreview(
+    async (requested) => (requested === importPath ? module : undefined),
+    () => harness.project,
+    channel,
+  );
+  await preview.ready();
+  const store = preview.storyStoreValue;
+  const csfFile = store.processCSFFileWithCache(module, importPath, title);
+  for (const story of Object.values(csfFile.stories)) {
+    index.entries[story.id] = {
+      id: story.id,
+      importPath,
+      title,
+      name: story.name,
+      type: "story",
+      subtype: "story",
+      tags: story.tags ?? [],
+    };
+  }
+  await preview.onStoriesChanged({ storyIndex: index });
+
+  const started = new Set<string>();
+  const finished = new Set<string>();
+  const allFinished = new Promise<void>((resolve) => {
+    channel.on("storyRendered", (id) => {
+      finished.add(id);
+      if ([...started].every((startedId) => finished.has(startedId))) resolve();
+    });
+  });
+  // Records each story the page asks to render inline, so the wait below knows what to expect.
+  const renderStoryToElement = (...args: unknown[]) => {
+    started.add(String(record(args[0]).id));
+    return preview.renderStoryToElement(...args);
+  };
+  const context = new harness.DocsContext(channel, store, renderStoryToElement, [csfFile]);
+  context.attachCSFFile(csfFile);
+  context.filterByAutodocs = true;
+  const primary = store.storyFromCSFFile({ storyId: Object.keys(csfFile.stories)[0], csfFile });
+  const docs = record(primary.parameters.docs);
+  const renderer = (await (docs.renderer as () => Promise<DocsRenderer>)()) as DocsRenderer;
+  await renderer.render(context, docs, element);
+  if (started.size === 0) return;
+  // A guard, not a wait: the page normally finishes long before it.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new Error(
+            `stories never rendered: ${[...started].filter((id) => !finished.has(id)).join(", ")}`,
+          ),
+        ),
+      10_000,
+    );
+  });
+  try {
+    await Promise.race([allFinished, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The text of the first cell of each body row of the tables inside `region`. */
+function rowNames(region: Element | null): string[] {
+  return Array.from(region?.querySelectorAll("table tbody tr") ?? []).map((row) =>
+    (row.querySelector("td")?.textContent ?? "").trim(),
+  );
+}
+
+function readFrames(scope: Element): Frame[] {
+  return Array.from(scope.querySelectorAll("iframe")).map((frame) => {
+    const width = frame.getAttribute("width");
+    return {
+      src: frame.getAttribute("src"),
+      label: frame.getAttribute("aria-label") ?? frame.getAttribute("title"),
+      width: frame.style.width || (width ? `${width}px` : null),
+    };
+  });
+}
+
 describe("the stories under apps/storybook", () => {
   it("include an AllStates story for every primitive", () => {
     const missing = PRIMITIVES.filter(
@@ -731,5 +948,172 @@ describe("the stories under apps/storybook", () => {
 
     expect(probe?.file).toBe(path.join("tmp", "render-test", "Probe.stories.tsx"));
     expect(probe?.text).toBe("probe answered 203");
+  });
+});
+
+describe("the component page of each primitive", () => {
+  beforeAll(async () => {
+    // Storybook renders a page's stories on real timers and reports each with an event.
+    vi.useRealTimers();
+    const harness = await loadPageHarness();
+    const rtl = (await load("@testing-library/react")) as typeof import("@testing-library/react");
+    for (const file of findStoryFiles()) {
+      const module = record(await import(/* @vite-ignore */ file));
+      const title = String(record(module.default).title);
+      const component = title.replace(/^Primitives\//, "");
+      if (!PRIMITIVES.includes(component) || title !== `Primitives/${component}`) continue;
+      const playgroundId = rendered.find(
+        (story) => story.title === title && story.name === "Playground",
+      )?.id;
+      const unanswered = fakeNetwork([]);
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      const element = document.createElement("div");
+      document.body.append(element);
+      let thrown: unknown;
+      try {
+        await renderDocsPage(harness, module, `./${path.relative(APP_DIR, file)}`, title, element);
+      } catch (error) {
+        thrown = error;
+      }
+      const regions = PAGE_REGIONS.map((name) => ({
+        name,
+        region: rtl.screen.queryByRole("region", { name }),
+      }));
+      const shown = regions
+        .filter((found): found is { name: string; region: HTMLElement } => found.region !== null)
+        .sort((a, b) =>
+          a.region.compareDocumentPosition(b.region) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+        );
+      const [gallery, playground, props] = regions.map((found) => found.region);
+      pages.push({
+        component,
+        thrown:
+          thrown ?? (unanswered.length > 0 ? `requested ${unanswered.join(", ")}` : undefined),
+        errors: consoleError.mock.calls.map((call) => [...call]),
+        regions: shown.map((found) => found.name),
+        galleryPanels: Array.from(gallery?.querySelectorAll("[data-state-panel]") ?? []).map(
+          (panel) => ({ state: panel.getAttribute("data-state-panel"), frames: readFrames(panel) }),
+        ),
+        galleryFrames: gallery ? readFrames(gallery).map((frame) => frame.src) : [],
+        playgroundStory:
+          playgroundId !== undefined &&
+          playground?.querySelector(`[id="story--${playgroundId}"]`) != null,
+        controlRows: rowNames(playground),
+        controlInputs: playground?.querySelectorAll(`table ${CONTROL}`).length ?? 0,
+        propRows: rowNames(props),
+        propInputs: props?.querySelectorAll(`table ${CONTROL}`).length ?? 0,
+      });
+      rtl.cleanup();
+      document.body.innerHTML = "";
+      consoleError.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  }, 120_000);
+
+  const pageOf = (component: string) => pages.find((page) => page.component === component);
+
+  it("renders for every primitive with no console.error", () => {
+    const failed = PRIMITIVES.flatMap((component) => {
+      const page = pageOf(component);
+      if (!page) return [`${component}: no page rendered`];
+      if (page.thrown !== undefined) return [`${component}: ${String(page.thrown)}`];
+      return page.errors.length > 0 ? [`${component}: ${String(page.errors[0]?.[0])}`] : [];
+    });
+
+    expect(failed).toEqual([]);
+  });
+
+  it("shows the gallery, then the Playground, then the props table, from top to bottom", () => {
+    const wrong = PRIMITIVES.flatMap((component) => {
+      const regions = pageOf(component)?.regions ?? [];
+      return JSON.stringify(regions) === JSON.stringify(PAGE_REGIONS)
+        ? []
+        : [`${component}: ${regions.join(", ") || "no region"}`];
+    });
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("holds in the gallery a live Desktop 1280 and Mobile 390 frame of every state story, and no other frame", () => {
+    const expected = new Map(
+      galleries().map(({ component, panels }) => [component, panels] as const),
+    );
+    const wrong = PRIMITIVES.flatMap((component) => {
+      const page = pageOf(component);
+      const panels = expected.get(component) ?? [];
+      if (!page || page.galleryPanels.length === 0) return [`${component}: no gallery panel`];
+      const states = (list: Array<{ state: string | null }>) =>
+        JSON.stringify(list.map((panel) => panel.state).sort());
+      if (panels.length === 0 || states(page.galleryPanels) !== states(panels)) {
+        return [`${component}: panels ${states(page.galleryPanels)}, not ${states(panels)}`];
+      }
+      const ids = new Set(panels.flatMap((panel) => [panel.ids.Desktop, panel.ids.Mobile]));
+      const stray = page.galleryFrames.filter((src) => {
+        const id = frameStoryId(src);
+        return id === null || !ids.has(id);
+      });
+      const missing = panels.flatMap((panel) =>
+        (["Desktop", "Mobile"] as const).flatMap((variant) => {
+          const shown = page.galleryPanels.find((candidate) => candidate.state === panel.state);
+          const frame = shown?.frames.find(
+            (candidate) => frameStoryId(candidate.src) === panel.ids[variant],
+          );
+          return frame?.label === FRAME_LABELS[variant] && frame.width === VIEWPORT_WIDTHS[variant]
+            ? []
+            : [`${panel.state} · ${variant}`];
+        }),
+      );
+      return [
+        ...stray.map((src) => `${component}: frame ${src} opens no state story`),
+        ...missing.map((where) => `${component}: no live ${where} frame`),
+      ];
+    });
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("holds in the Playground region the Playground story and a Controls row with a control for each arg", () => {
+    const wrong = PRIMITIVES.flatMap((component) => {
+      const page = pageOf(component);
+      const args = Object.keys(
+        rendered.find(
+          (story) => story.title === `Primitives/${component}` && story.name === "Playground",
+        )?.args ?? {},
+      );
+      if (!page) return [`${component}: no page rendered`];
+      const absent = args.filter((arg) => !page.controlRows.includes(arg));
+      return [
+        ...(page.playgroundStory ? [] : [`${component}: no Playground story`]),
+        ...(args.length > 0 && absent.length === 0
+          ? []
+          : [`${component}: no Controls row for ${absent.join(", ") || "any arg"}`]),
+        ...(page.controlInputs > 0 ? [] : [`${component}: no control`]),
+      ];
+    });
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("lists in the props table every prop the Playground sets, with no control", () => {
+    const wrong = PRIMITIVES.flatMap((component) => {
+      const page = pageOf(component);
+      const args = Object.keys(
+        rendered.find(
+          (story) => story.title === `Primitives/${component}` && story.name === "Playground",
+        )?.args ?? {},
+      );
+      if (!page) return [`${component}: no page rendered`];
+      const absent = args.filter((arg) => !page.propRows.includes(arg));
+      return [
+        ...(args.length > 0 && absent.length === 0
+          ? []
+          : [`${component}: no props row for ${absent.join(", ") || "any prop"}`]),
+        ...(page.propInputs === 0
+          ? []
+          : [`${component}: ${page.propInputs} controls in the props table`]),
+      ];
+    });
+
+    expect(wrong).toEqual([]);
   });
 });

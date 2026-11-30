@@ -47,13 +47,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Toast",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<ToastOptions> = {
   name: "Playground",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   args: { type: "success", title: "Sent", description: "The transfer is confirmed." },
   argTypes: {
     type: { control: "select", options: ["success", "info", "warning", "error", "loading"] },

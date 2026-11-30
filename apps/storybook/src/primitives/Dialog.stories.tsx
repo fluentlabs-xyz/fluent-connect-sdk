@@ -49,13 +49,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Dialog",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof ExampleDialog> = {
   name: "Playground",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   args: { title: "Disconnect", description: "You can connect again at any time." },
   render: (args) => <ExampleDialog {...args} />,
   play: async ({ args, canvas, userEvent }) => {

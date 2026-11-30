@@ -1,9 +1,10 @@
 /**
  * The stories as browser tests, read from the files that set them up: the Vitest addon and its
- * Playwright provider are declared and loaded, the preview fails a story on any axe-core
- * violation, the interactive primitives' `Playground` stories act and assert in a `play`
- * function, CI runs the browser tests on Node 24, the README says how, and the `test` script
- * this file runs under stays a jsdom run that starts no browser.
+ * Playwright provider are declared and loaded, the interactive primitives' `Playground` stories
+ * act and assert in a `play` function, CI runs the browser tests on Node 24, the README says how,
+ * and the `test` script this file runs under stays a jsdom run that starts no browser. That the
+ * preview fails a story on any axe-core violation is in `preview.test.ts`, which imports the
+ * preview in jsdom.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -72,13 +73,6 @@ describe("the test script", () => {
     expect(record(test.browser).enabled).not.toBe(true);
     expect(test.projects).toBeUndefined();
     expect(MANIFEST.scripts?.test).not.toMatch(/--browser|--project/);
-  });
-});
-
-describe("the preview", () => {
-  it("fails a story on any axe-core violation", async () => {
-    const preview = record((await import("../.storybook/preview")).default);
-    expect(record(record(preview.parameters).a11y).test).toBe("error");
   });
 });
 

@@ -26,13 +26,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Label",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof Label> = {
   name: "Playground",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   args: { children: "Amount" },
   render: (args) => <Label {...args} />,
 };

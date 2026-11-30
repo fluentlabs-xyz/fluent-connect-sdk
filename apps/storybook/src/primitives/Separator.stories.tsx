@@ -26,13 +26,13 @@ type Story = StoryObj;
 
 export const AllStates: Story = {
   name: "Separator",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   ...GALLERY,
   render: (_args, { title }) => <StatePanels title={title} states={states} />,
 };
 export const Playground: StoryObj<typeof Separator> = {
   name: "Playground",
-  tags: ["dev", "autodocs"],
+  tags: ["autodocs"],
   args: { orientation: "horizontal" },
   argTypes: { orientation: { control: "inline-radio", options: ["horizontal", "vertical"] } },
   render: (args) =>
