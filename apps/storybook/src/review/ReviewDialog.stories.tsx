@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, screen } from "storybook/test";
+import { type ComponentProps, useState } from "react";
+import { expect, fn, screen, waitFor } from "storybook/test";
 import { ReviewDialog } from "@fluent.xyz/connect/internal/components/ReviewDialog";
+import { Button } from "@fluent.xyz/connect/internal/ui/button";
 
 import { FLUENT_ID } from "../fixtures";
 import { componentEntry, DESKTOP, MOBILE } from "../states";
@@ -13,6 +15,38 @@ function Body({ text }: { text: string }) {
     <div className="my-3 rounded-xl border border-[#49eded]/20 bg-[#49eded]/10 p-3 text-sm">
       {text}
     </div>
+  );
+}
+
+/**
+ * A button that opens the Review, so the live instance does not cover the gallery until asked:
+ * the Review is modal. Confirming or cancelling calls the story's spy, then closes it.
+ */
+function PlaygroundReview({
+  onConfirm,
+  onCancel,
+  ...props
+}: Omit<ComponentProps<typeof ReviewDialog>, "children">) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Open</Button>
+      {open ? (
+        <ReviewDialog
+          {...props}
+          onConfirm={() => {
+            onConfirm();
+            setOpen(false);
+          }}
+          onCancel={() => {
+            onCancel();
+            setOpen(false);
+          }}
+        >
+          <Body text="Welcome to the App. Sign to log in." />
+        </ReviewDialog>
+      ) : null}
+    </>
   );
 }
 
@@ -48,7 +82,7 @@ const meta: Meta = { title: "Review/ReviewDialog", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const Playground: StoryObj<typeof ReviewDialog> = {
+export const Playground: StoryObj<typeof PlaygroundReview> = {
   name: "Playground",
   args: {
     eyebrow: "Fluent signature review",
@@ -59,14 +93,17 @@ export const Playground: StoryObj<typeof ReviewDialog> = {
     onConfirm: fn(),
     onCancel: fn(),
   },
-  render: (args) => (
-    <ReviewDialog {...args}>
-      <Body text="Welcome to the App. Sign to log in." />
-    </ReviewDialog>
-  ),
+  render: (args) => <PlaygroundReview {...args} />,
   play: async ({ args, userEvent }) => {
     // The Review portals into the widget's top layer, outside the story's canvas.
+    const review = () => screen.queryByRole("dialog", { name: args.ariaLabel });
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(review()).not.toBeInTheDocument());
+    await expect(args.onCancel).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
     await userEvent.click(await screen.findByRole("button", { name: "Confirm and sign" }));
+    await waitFor(() => expect(review()).not.toBeInTheDocument());
     await expect(args.onConfirm).toHaveBeenCalledOnce();
   },
 };

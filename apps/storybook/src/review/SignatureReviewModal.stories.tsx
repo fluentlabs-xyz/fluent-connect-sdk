@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, screen } from "storybook/test";
+import { useState } from "react";
+import { expect, fn, screen, waitFor } from "storybook/test";
 import { SignatureReviewModal } from "@fluent.xyz/connect/internal/components/SignatureReviewModal";
+import { Button } from "@fluent.xyz/connect/internal/ui/button";
 import type { FluentSignatureReview } from "@fluent.xyz/connect/internal/widget/signRequest";
 
 import {
@@ -46,7 +48,11 @@ const externalWallet: Extract<FluentSignatureReview, { kind: "message" }> = {
   address: EXTERNAL_WALLET,
 };
 
-/** A message Review whose origin and text the Controls panel edits. */
+/**
+ * A message Review whose origin and text the Controls panel edits, behind a button that opens it,
+ * so the live instance does not cover the gallery until asked: the Review is modal. Confirming or
+ * cancelling calls the story's spy, then closes it.
+ */
 function ExampleReview({
   origin = ORIGIN,
   text = "Sign to log in.",
@@ -60,12 +66,22 @@ function ExampleReview({
   onConfirm?: () => void;
   onCancel?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <SignatureReviewModal
-      review={{ ...message, origin, message: text }}
-      onConfirm={onConfirm}
-      onCancel={onCancel}
-    />
+    <>
+      <Button onClick={() => setOpen(true)}>Open</Button>
+      <SignatureReviewModal
+        review={open ? { ...message, origin, message: text } : null}
+        onConfirm={() => {
+          onConfirm();
+          setOpen(false);
+        }}
+        onCancel={() => {
+          onCancel();
+          setOpen(false);
+        }}
+      />
+    </>
   );
 }
 
@@ -87,7 +103,14 @@ export const Playground: StoryObj<typeof ExampleReview> = {
   render: (args) => <ExampleReview {...args} />,
   play: async ({ args, userEvent }) => {
     // The Review portals into the widget's top layer, outside the story's canvas.
+    const review = () => screen.queryByRole("dialog", { name: "Confirm Fluent signature" });
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(review()).not.toBeInTheDocument());
+    await expect(args.onCancel).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
     await userEvent.click(await screen.findByRole("button", { name: "Confirm and sign" }));
+    await waitFor(() => expect(review()).not.toBeInTheDocument());
     await expect(args.onConfirm).toHaveBeenCalledOnce();
   },
 };

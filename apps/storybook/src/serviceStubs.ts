@@ -128,9 +128,14 @@ function call({ to, data }: { to?: string; data?: string }): `0x${string}` {
   return "0x";
 }
 
+// What the Send page's fee estimate reads: 65,000 gas, a token transfer's, at 1 gwei.
+const ESTIMATED_GAS = 65_000n;
+const GAS_PRICE = 10n ** 9n;
+
 /**
  * The testnet RPC answering the reads the wallet menu takes: `eth_getBalance` and `balanceOf`
- * from `BALANCES`, each token contract's name, symbol and decimals, and the chain id.
+ * from `BALANCES`, each token contract's name, symbol and decimals, and the chain id; and the
+ * Send page's fee estimate, a fixed gas and gas price whatever the transfer.
  */
 export const FLUENT_RPC_STUBS: NetworkStub[] = rpcStubs(
   TESTNET.rpcUrls.default.http,
@@ -138,6 +143,8 @@ export const FLUENT_RPC_STUBS: NetworkStub[] = rpcStubs(
     if (method === "eth_chainId") return { result: `0x${TESTNET.id.toString(16)}` };
     if (method === "eth_getBalance") return { result: `0x${balanceOf().toString(16)}` };
     if (method === "eth_call") return { result: call((params?.[0] ?? {}) as { to?: string }) };
+    if (method === "eth_estimateGas") return { result: `0x${ESTIMATED_GAS.toString(16)}` };
+    if (method === "eth_gasPrice") return { result: `0x${GAS_PRICE.toString(16)}` };
     return { error: { code: -32601, message: `${method} is not stubbed` } };
   },
 );

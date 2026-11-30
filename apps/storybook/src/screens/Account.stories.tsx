@@ -579,6 +579,20 @@ export const WalkSendReviewAndTransferMobile: Story = {
   render: states.Tokens,
   play: ACCOUNT_WALKS["Send, Review and Transfer"]?.play,
 };
+export const WalkSendFeeEstimateDesktop: Story = {
+  name: "Walk: Send fee estimate · Desktop",
+  ...DESKTOP,
+  parameters: sendA11y,
+  render: states.Tokens,
+  play: ACCOUNT_WALKS["Send fee estimate"]?.play,
+};
+export const WalkSendFeeEstimateMobile: Story = {
+  name: "Walk: Send fee estimate · Mobile",
+  ...MOBILE,
+  parameters: sendA11y,
+  render: states.Tokens,
+  play: ACCOUNT_WALKS["Send fee estimate"]?.play,
+};
 export const WalkSendAboveTheBalanceDesktop: Story = {
   name: "Walk: Send above the balance · Desktop",
   ...DESKTOP,

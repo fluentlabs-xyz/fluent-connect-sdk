@@ -16,7 +16,8 @@
  * element marked `data-live-instance`, a live instance of the component that its `Playground`
  * story renders, driven by the story's `args`: it declares the `Playground`'s args and argTypes,
  * keeps the Controls panel on, and the live instance changes when an arg that changes the
- * `Playground` does.
+ * `Playground` does. The `--all-states` story of each modal Review leaves no dialog open in its
+ * own document as it loads, so a person can click the gallery's frames.
  *
  * Every story of the components that load their own data mounts and completes its render, keeps
  * the preview's `a11y.test` of `"error"`, and reaches no Privy host; no story leaves a request to
@@ -115,6 +116,24 @@ const RPC_URLS = (["testnet", "mainnet"] as const).flatMap((network) => [
   ...getFluentChainForNetwork(network).rpcUrls.default.http,
   ...(getFluentBridgeRoute(network)?.source.rpcUrls.default.http ?? []),
 ]);
+
+/** The components whose modal would cover their `--all-states` gallery if it opened as it loads. */
+const MODAL_REVIEWS = ["Review/ReviewDialog", "Review/SignatureReviewModal"];
+
+/**
+ * The dialogs open in `root`: every element with role `dialog` or `alertdialog`, a native
+ * `<dialog>` only while it is open, since the preview's top layer is a native `<dialog>` that
+ * stays in the document closed while nothing is shown in it.
+ */
+function openDialogsIn(root: Element): string[] {
+  return Array.from(
+    root.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog:not([role])'),
+  )
+    .filter((element) => !(element instanceof HTMLDialogElement) || element.open)
+    .map((element) =>
+      `${element.getAttribute("role") ?? "dialog"} ${element.getAttribute("aria-label") ?? ""}`.trim(),
+    );
+}
 
 /** Whether `url` is one of `RPC_URLS` or a URL under one of them. */
 const onRpcUrl = (url: string) =>
@@ -221,6 +240,11 @@ type Rendered = {
   liveInstances: number;
   /** Whether the story drew a state panel and every one of them comes before its live instance. */
   liveAfterGallery: boolean;
+  /**
+   * The dialogs open in the story's own document once it loaded, outside the gallery's frames,
+   * whose documents jsdom does not load: `<role> <accessible name>` of each.
+   */
+  openDialogs: string[];
   /** Whether axe-core ran over what the story drew. */
   audited: boolean;
   /** axe-core's violations, `<rule> (<targets>)`, or the error its run threw. */
@@ -603,6 +627,7 @@ beforeAll(async () => {
       let strayFrames = 0;
       let liveInstances = 0;
       let liveAfterGallery = false;
+      let openDialogs: string[] = [];
       let audited = false;
       let violations: string[] = [];
       const disabled = disabledRules(Story.parameters);
@@ -635,6 +660,7 @@ beforeAll(async () => {
         const live = Array.from(document.body.querySelectorAll(LIVE_INSTANCE));
         const statePanels = Array.from(document.body.querySelectorAll("[data-state-panel]"));
         liveInstances = live.length;
+        openDialogs = openDialogsIn(document.body);
         liveAfterGallery =
           live.length === 1 &&
           statePanels.length > 0 &&
@@ -701,6 +727,7 @@ beforeAll(async () => {
         strayFrames,
         liveInstances,
         liveAfterGallery,
+        openDialogs,
         audited,
         violations,
         unexplained: rulesWithoutReason(source, disabled),
@@ -1220,6 +1247,18 @@ describe("the --all-states story of each component", () => {
     });
 
     expect(wrong).toEqual([]);
+  });
+
+  it("leaves no dialog open in its own document as it loads, for each modal Review", () => {
+    const covering = MODAL_REVIEWS.flatMap((component) => {
+      const story = rendered.find(
+        (candidate) => candidate.title === component && candidate.exportName === "AllStates",
+      );
+      if (!story) return [`${component}: no AllStates story`];
+      return story.openDialogs.map((dialog) => `${component}: ${dialog} is open`);
+    });
+
+    expect(covering).toEqual([]);
   });
 
   it("declares the args and argTypes of its Playground story", () => {

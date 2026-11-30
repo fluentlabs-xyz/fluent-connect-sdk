@@ -148,6 +148,20 @@ async function fillSend(context: Context, drawer: HTMLElement, amount: string): 
   return symbol?.[1] ?? "";
 }
 
+/**
+ * Waits for the Send form's estimated network fee to read as a figure, `≈ <amount> <symbol>`,
+ * which it does once the stubbed chain answers the estimate; `—` means the estimate is idle,
+ * failed, or has no fee token.
+ */
+async function expectEstimatedFee(drawer: HTMLElement): Promise<void> {
+  await waitFor(() => {
+    // `SummaryRow`: the label's span, then a span whose first child holds the value.
+    const label = within(drawer).getByText("Est. network fee");
+    const value = label.parentElement?.lastElementChild?.firstElementChild;
+    expect(value?.textContent ?? "").toMatch(/^≈ /);
+  }, LIVE);
+}
+
 /** The Send form's submit button, `Send <symbol>`. */
 function submitButton(drawer: HTMLElement): HTMLElement {
   return within(drawer).getByRole("button", { name: /^Send \S+$/ });
@@ -238,6 +252,18 @@ export const ACCOUNT_WALKS: Record<string, AccountWalk> = {
         expect(within(drawer).getByText("Pending")).toBeVisible();
         expect(within(drawer).getByText(formatAddress(COUNTERPARTY))).toBeVisible();
       }, LIVE);
+    },
+  },
+
+  "Send fee estimate": {
+    from: "Tokens",
+    play: async (context) => {
+      const drawer = await expectDrawerOpen(context);
+      await openSend(context, drawer);
+      // Below every fixture balance, whichever token the form starts on.
+      await fillSend(context, drawer, "0.01");
+      await expectEstimatedFee(drawer);
+      expect(pageTitle(drawer)).toBe("Send");
     },
   },
 
