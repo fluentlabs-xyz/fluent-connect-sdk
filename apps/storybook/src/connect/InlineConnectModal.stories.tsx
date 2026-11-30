@@ -7,7 +7,7 @@ import { expect, screen, waitFor } from "storybook/test";
 
 import { APP_LOGO, track, WIDGET_CONFIG } from "../fixtures";
 import { type PrivySession, withPrivyStub } from "../privyStub";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 /*
  * The connect dialog reads the page's Privy session through the widget's Privy seam, which every
@@ -150,17 +150,15 @@ const story = (state: keyof typeof states, variant: typeof DESKTOP): Story => ({
   parameters: sessions[state] ? { privy: sessions[state] } : {},
 });
 
-export const AllStates: Story = {
-  name: "InlineConnectModal",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof PlaygroundModal> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { appName: "Fluent Chess", walletConfigured: true },
   render: (args) => <PlaygroundModal {...args} />,
+};
+export const AllStates: Story = {
+  name: "InlineConnectModal",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const SignInDesktop: Story = { name: "Sign in · Desktop", ...story("Sign in", DESKTOP) };
 export const SignInMobile: Story = { name: "Sign in · Mobile", ...story("Sign in", MOBILE) };

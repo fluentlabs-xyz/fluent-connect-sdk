@@ -20,7 +20,7 @@ import {
   BRIDGE_HISTORY_STUBS,
   SOURCE_RPC_STUBS,
 } from "../serviceStubs";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 import { withWagmi } from "../wagmiStub";
 
 /*
@@ -121,17 +121,15 @@ const withWallet = (stubs: NetworkStub[]) => ({
   parameters: { externalWallet: true, stubs: [...SOURCE_RPC_STUBS, ...stubs] },
 });
 
-export const AllStates: Story = {
-  name: "WalletMenuActivity",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleActivity> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { busy: false },
   render: (args) => <ExampleActivity {...args} />,
+};
+export const AllStates: Story = {
+  name: "WalletMenuActivity",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const FluentIdDesktop: Story = {
   name: "Fluent ID · Desktop",

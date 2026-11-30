@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ActivityTokenTile } from "@fluent.xyz/connect/internal/bridge/ActivityTokenTile";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const states = {
   "ETH from Ethereum": () => <ActivityTokenTile tokenSymbol="ETH" badge="l1_to_l2" />,
@@ -19,15 +19,8 @@ const meta: Meta = { title: "Activity/ActivityTokenTile", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "ActivityTokenTile",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ActivityTokenTile> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { tokenSymbol: "ETH", badge: "l1_to_l2", surface: "page" },
   argTypes: {
     tokenSymbol: { control: "select", options: ["ETH", "USDnr", "BLEND", "WBTC"] },
@@ -35,6 +28,11 @@ export const Playground: StoryObj<typeof ActivityTokenTile> = {
     surface: { control: "radio", options: ["page", "row"] },
   },
   render: (args) => <ActivityTokenTile {...args} />,
+};
+export const AllStates: Story = {
+  name: "ActivityTokenTile",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const EthFromEthereumDesktop: Story = {
   name: "ETH from Ethereum · Desktop",

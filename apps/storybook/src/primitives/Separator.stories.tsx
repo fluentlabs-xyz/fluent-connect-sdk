@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Separator } from "@fluent.xyz/connect/internal/ui/separator";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const states = {
   Horizontal: () => (
@@ -24,15 +24,8 @@ const meta: Meta = { title: "Primitives/Separator", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Separator",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof Separator> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { orientation: "horizontal" },
   argTypes: { orientation: { control: "inline-radio", options: ["horizontal", "vertical"] } },
   render: (args) =>
@@ -49,6 +42,11 @@ export const Playground: StoryObj<typeof Separator> = {
         <p>Activity</p>
       </div>
     ),
+};
+export const AllStates: Story = {
+  name: "Separator",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const HorizontalDesktop: Story = {
   name: "Horizontal · Desktop",

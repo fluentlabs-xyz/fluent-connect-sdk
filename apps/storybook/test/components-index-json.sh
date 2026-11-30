@@ -4,7 +4,9 @@
 # every offender and exits 1 when there is one; exits 2 when the index is missing.
 #
 #   sh test/components-index-json.sh present      each component has at least one story
-#   sh test/components-index-json.sh sidebar      each component has exactly one entry the sidebar shows
+#   sh test/components-index-json.sh all-states   each component has an entry: id --all-states, named after it
+#   sh test/components-index-json.sh docs         the index has no Docs entry
+#   sh test/components-index-json.sh sidebar      each component's one sidebar entry is its --all-states story
 #   sh test/components-index-json.sh pairs        each component has a Desktop and Mobile pair, and
 #                                                 every story but the gallery and Playground is in one
 #   sh test/components-index-json.sh state-tags   no state story carries `dev` or `autodocs`
@@ -34,12 +36,23 @@ present)
     | select(any(.entries[]; .type == "story" and .title == $t) | not)
     | "no story: \($t)"'
   ;;
+all-states)
+  filter='$titles[] as $t | ($t | split("/") | last) as $c
+    | select(any(.entries[]; .type == "story" and .title == $t
+        and (.id | endswith("--all-states")) and .name == $c) | not)
+    | "no one-entry gallery: \($t)"'
+  ;;
+docs)
+  filter='.entries[] | select(.type == "docs") | "docs entry: \(.id)"'
+  ;;
 sidebar)
-  # The sidebar lists an entry that carries `dev`; a docs entry counts whatever its tags.
-  filter='$titles[] as $t
+  # The sidebar lists an entry that carries `dev`, and a docs entry whatever its tags. The one
+  # entry it shows must be the component's `--all-states` story, named after it.
+  filter='$titles[] as $t | ($t | split("/") | last) as $c
     | [.entries[] | select(.title == $t and (.type == "docs" or (.tags | index("dev"))))] as $shown
-    | select($shown | length != 1)
-    | "\($shown | length) sidebar entries, not 1: \($t) (\([$shown[].id] | join(", ")))"'
+    | select(($shown | length) != 1 or ($shown[0] | .type != "story"
+        or (.id | endswith("--all-states") | not) or .name != $c))
+    | "\($shown | length) sidebar entries, not its --all-states story alone: \($t) (\([$shown[].id] | join(", ")))"'
   ;;
 pairs)
   filter='[.entries[] | select(.type == "story" and (.title | IN($titles[])))] as $e
@@ -85,7 +98,7 @@ balances)
     | "no state starting with \($s): \($card)"'
   ;;
 *)
-  echo "usage: $0 present|sidebar|pairs|state-tags|playground|accounts|balances" >&2
+  echo "usage: $0 present|all-states|docs|sidebar|pairs|state-tags|playground|accounts|balances" >&2
   exit 2
   ;;
 esac

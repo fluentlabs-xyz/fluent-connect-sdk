@@ -8,7 +8,7 @@ import {
 } from "@fluent.xyz/connect/internal/ui/field";
 import { Switch } from "@fluent.xyz/connect/internal/ui/switch";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const inputClass =
   "h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none aria-invalid:border-destructive disabled:opacity-50";
@@ -49,12 +49,6 @@ const meta: Meta = { title: "Primitives/Field", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Field",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<{
   label: string;
   description: string;
@@ -62,7 +56,6 @@ export const Playground: StoryObj<{
   disabled: boolean;
 }> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: {
     label: "Recipient",
     description: "An address on Fluent.",
@@ -86,6 +79,11 @@ export const Playground: StoryObj<{
       )}
     </Field>
   ),
+};
+export const AllStates: Story = {
+  name: "Field",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type DepositStep, DepositSteps } from "@fluent.xyz/connect/internal/bridge/DepositSteps";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 function steps(
   bridge: DepositStep["status"],
@@ -88,15 +88,8 @@ const meta: Meta = {
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "DepositSteps",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof DepositSteps> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: {
     headline: "Bridging to Fluent",
     description: "The swap to USDnr runs once the deposit has landed.",
@@ -108,6 +101,11 @@ export const Playground: StoryObj<typeof DepositSteps> = {
       <DepositSteps {...args} />
     </Frame>
   ),
+};
+export const AllStates: Story = {
+  name: "DepositSteps",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const NothingSignedDesktop: Story = {
   name: "Nothing signed · Desktop",

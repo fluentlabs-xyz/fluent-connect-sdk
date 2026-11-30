@@ -2,7 +2,7 @@
  * The Storybook config of `.storybook/main.ts` and the README that documents it: the UI opens
  * with no "What's new" notification and no onboarding checklist, the MCP, a11y and docs addons are
  * declared and loaded, and the README states the story conventions, says how an agent connects
- * to the MCP server and describes the component page each sidebar entry opens.
+ * to the MCP server and describes the component entry each sidebar item opens.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -111,22 +111,22 @@ describe("the MCP connection in the README", () => {
   });
 });
 
-describe("the component page in the README", () => {
-  it("has a section saying the sidebar entry opens it and naming its gallery, Playground with Controls and props table in order", () => {
+describe("the component entry in the README", () => {
+  it("has a section saying the sidebar entry shows the gallery, then the live instance its Controls panel edits", () => {
     const section =
-      /^## The component page\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(README)?.[1] ?? "";
-    const at = (word: string) => section.indexOf(word);
+      /^## The component entry\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(README)?.[1] ?? "";
+    const at = (words: string) => section.indexOf(words);
 
-    expect(section, "a `## The component page` section").not.toBe("");
+    expect(section, "a `## The component entry` section").not.toBe("");
     expect(
-      ["gallery", "Playground", "Controls", "props table"].map((word) => [word, at(word) >= 0]),
+      ["gallery", "live instance", "Controls panel"].map((words) => [words, at(words) >= 0]),
     ).toEqual([
       ["gallery", true],
-      ["Playground", true],
-      ["Controls", true],
-      ["props table", true],
+      ["live instance", true],
+      ["Controls panel", true],
     ]);
-    expect(at("gallery") < at("Playground") && at("Playground") < at("props table")).toBe(true);
-    expect(section, "the sidebar entry that opens the page").toMatch(/\bsidebar\b/);
+    expect(at("gallery") < at("live instance")).toBe(true);
+    expect(section, "the sidebar entry that opens it").toMatch(/\bsidebar\b/);
+    expect(section, "the story behind the entry").toContain("--all-states");
   });
 });

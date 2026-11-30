@@ -4,7 +4,7 @@ import { SwapperOnRampDialog } from "@fluent.xyz/connect/internal/components/Swa
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 
 import { FLUENT_ID, token } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 type SwapperConfig = NonNullable<ComponentProps<typeof SwapperOnRampDialog>["config"]>;
 
@@ -42,18 +42,16 @@ const meta: Meta = { title: "Bridging/SwapperOnRampDialog", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "SwapperOnRampDialog",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleOnRamp> = {
   name: "Playground",
-  tags: ["autodocs"],
   // Closed at first: the open dialog is modal and would hide the page's props table from it.
   args: { open: false },
   render: (args) => <ExampleOnRamp {...args} />,
+};
+export const AllStates: Story = {
+  name: "SwapperOnRampDialog",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

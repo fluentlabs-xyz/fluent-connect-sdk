@@ -5,7 +5,7 @@ import { formatAddress } from "@fluent.xyz/connect/internal/utils/formatAddress"
 import { FluentAccountDrawer } from "@fluent.xyz/connect/internal/widget/components/FluentAccountDrawer";
 
 import { FLUENT_ID, X_PICTURE } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const noop = () => {};
 
@@ -84,18 +84,16 @@ const meta: Meta = { title: "Wallet menu/FluentAccountDrawer", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "FluentAccountDrawer",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleDrawer> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { open: true, address: FLUENT_ID, subPageTitle: "", content: "Tokens and Activity" },
   argTypes: { subPageDismiss: { control: "radio", options: ["back", "close"] } },
   render: (args) => <ExampleDrawer {...args} subPageTitle={args.subPageTitle || undefined} />,
+};
+export const AllStates: Story = {
+  name: "FluentAccountDrawer",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

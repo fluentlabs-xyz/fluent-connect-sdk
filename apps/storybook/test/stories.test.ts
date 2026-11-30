@@ -5,18 +5,17 @@
  * Storybook's portable stories with the project annotations of `.storybook/preview.tsx`: it
  * mounts, logs no `console.error`, requests only what it stubs, sets the viewport its name
  * promises, and each component's `AllStates` story shows one panel per state holding an `iframe` of
- * that state's `· Desktop` story and one of its `· Mobile` story, with the Controls and Actions
- * panels turned off; each component's `Playground` story sets props through its `args`; and axe-core
+ * that state's `· Desktop` story and one of its `· Mobile` story, with the Controls panel on and
+ * args to edit; each component's `Playground` story sets props through its `args`; and axe-core
  * finds no WCAG 2.1 A or AA violation in what it drew, but for the rules its
  * `parameters.a11y.config.rules` disables, each beside a comment giving the reason. jsdom loads no
  * iframe document, so the frames are read by their `src`, label and width, not their content.
  *
- * Each component's page, the Docs page its sidebar entry opens, renders as Storybook's
- * preview renders a CSF docs entry: a `Preview` and a `DocsContext` of `storybook/preview-api`
- * over the story file, and the `parameters.docs` renderer of `@storybook/addon-docs`, with the
- * project annotations Storybook composes for this app. The page shows, from top to bottom, the
- * regions `Gallery` (the gallery's live frames of the state stories), `Playground` (the story and
- * its Controls) and `Props` (the props table).
+ * Each component's `--all-states` story, its one sidebar entry, shows the gallery and then, in the
+ * element marked `data-live-instance`, a live instance of the component that its `Playground`
+ * story renders, driven by the story's `args`: it declares the `Playground`'s args and argTypes,
+ * keeps the Controls panel on, and the live instance changes when an arg that changes the
+ * `Playground` does.
  *
  * Every story of the components that load their own data mounts and completes its render, keeps
  * the preview's `a11y.test` of `"error"`, and reaches no Privy host; no story leaves a request to
@@ -28,16 +27,7 @@
  * and `body` sent as JSON or, when it is a function, called with the request, `{ url, body }`
  * with the request's body parsed as JSON, and its return value sent as JSON).
  */
-import {
-  existsSync,
-  globSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getFluentBridgeRoute } from "@fluent.xyz/connect/internal/bridge/route";
@@ -143,6 +133,16 @@ const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 // jsdom computes no layout and no painted colour, so axe-core cannot judge contrast here.
 const JSDOM_BLIND_RULES = ["color-contrast"];
 
+/** The element of an `--all-states` story that holds the live instance of its component. */
+const LIVE_INSTANCE = "[data-live-instance]";
+/** The widget's portal layers, where a live instance's overlays render, outside the story. */
+const PORTAL_LAYERS =
+  "[data-fluent-portal-root], [data-fluent-toast-layer], [data-fluent-top-layer]";
+
+/** Whether `element` belongs to the gallery's page rather than to a live instance's markup. */
+const outsideLiveInstance = (element: Element) =>
+  !element.closest(`${LIVE_INSTANCE}, ${PORTAL_LAYERS}`);
+
 const VIEWPORT_WIDTHS = { Desktop: "1280px", Mobile: "390px" } as const;
 const FRAME_LABELS = { Desktop: "Desktop 1280", Mobile: "Mobile 390" } as const;
 
@@ -205,10 +205,17 @@ type Rendered = {
   viewportWidth: string | undefined;
   text: string;
   panels: Array<{ state: string | null; heading: string | null; frames: Frame[] }>;
-  /** The text of every heading the story drew, inside a state panel or not. */
+  /**
+   * The text of every heading the story drew, inside a state panel or not, but for those of its
+   * live instance and the portal layers.
+   */
   headings: string[];
-  /** The `iframe`s the story drew outside any state panel. */
+  /** The `iframe`s the story drew outside any state panel, its live instance and the portal layers. */
   strayFrames: number;
+  /** How many live instances the story drew. */
+  liveInstances: number;
+  /** Whether the story drew a state panel and every one of them comes before its live instance. */
+  liveAfterGallery: boolean;
   /** Whether axe-core ran over what the story drew. */
   audited: boolean;
   /** axe-core's violations, `<rule> (<targets>)`, or the error its run threw. */
@@ -224,6 +231,9 @@ let axeLoaded = false;
 
 /** Each story file's named exports, by its meta title: every one of them is a story in CSF. */
 const exported = new Map<string, string[]>();
+
+/** Each story file's module, by its meta title: its stories' annotations as the file writes them. */
+const modules = new Map<string, Record<string, unknown>>();
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -565,6 +575,7 @@ beforeAll(async () => {
     const module = record(await import(/* @vite-ignore */ file));
     const meta = module.default;
     const title = String(record(meta).title);
+    modules.set(title, module);
     exported.set(
       title,
       Object.keys(module).filter((key) => key !== "default" && key !== "__namedExportsOrder"),
@@ -585,6 +596,8 @@ beforeAll(async () => {
       let panels: Rendered["panels"] = [];
       let headings: string[] = [];
       let strayFrames = 0;
+      let liveInstances = 0;
+      let liveAfterGallery = false;
       let audited = false;
       let violations: string[] = [];
       const disabled = disabledRules(Story.parameters);
@@ -608,12 +621,22 @@ beforeAll(async () => {
             };
           }),
         }));
-        headings = Array.from(document.body.querySelectorAll("h1, h2, h3, h4, h5, h6")).map(
-          (heading) => heading.textContent ?? "",
-        );
+        headings = Array.from(document.body.querySelectorAll("h1, h2, h3, h4, h5, h6"))
+          .filter(outsideLiveInstance)
+          .map((heading) => heading.textContent ?? "");
         strayFrames = Array.from(document.body.querySelectorAll("iframe")).filter(
-          (frame) => !frame.closest("[data-state-panel]"),
+          (frame) => !frame.closest("[data-state-panel]") && outsideLiveInstance(frame),
         ).length;
+        const live = Array.from(document.body.querySelectorAll(LIVE_INSTANCE));
+        const statePanels = Array.from(document.body.querySelectorAll("[data-state-panel]"));
+        liveInstances = live.length;
+        liveAfterGallery =
+          live.length === 1 &&
+          statePanels.length > 0 &&
+          statePanels.every(
+            (panel) =>
+              (panel.compareDocumentPosition(live[0]) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+          );
         await rtl.act(async () => {
           await vi.advanceTimersByTimeAsync(SETTLE_MS);
         });
@@ -671,6 +694,8 @@ beforeAll(async () => {
         panels,
         headings,
         strayFrames,
+        liveInstances,
+        liveAfterGallery,
         audited,
         violations,
         unexplained: rulesWithoutReason(source, disabled),
@@ -720,207 +745,6 @@ const componentsNotRendered = () =>
   COMPONENTS.filter(
     (component) => rendered.filter((story) => story.title === component).length < 3,
   );
-
-/** The regions of a component page, by accessible name, in the order they come from the top. */
-const PAGE_REGIONS = ["Gallery", "Playground", "Props"];
-
-/** The form controls of a Controls table; the props table has none. */
-const CONTROL = "input, select, textarea";
-
-/** A component's page as the page render found it. */
-type ComponentPage = {
-  component: string;
-  /** What rendering the page threw, or the story renders it never saw finish. */
-  thrown: unknown;
-  errors: unknown[][];
-  /** The names of the regions of `PAGE_REGIONS` the page shows, in document order. */
-  regions: string[];
-  /** The gallery region's state panels, read as the AllStates story's panels are. */
-  galleryPanels: Array<{ state: string | null; frames: Frame[] }>;
-  /** The `src` of every `iframe` in the gallery region, inside a state panel or not. */
-  galleryFrames: Array<string | null>;
-  /** Whether the Playground region holds the block of the `Playground` story. */
-  playgroundStory: boolean;
-  /** The first cell of each row of the Playground region's tables: the arg each row edits. */
-  controlRows: string[];
-  controlInputs: number;
-  /** The first cell of each row of the Props region's tables: the prop each row describes. */
-  propRows: string[];
-  propInputs: number;
-};
-
-const pages: ComponentPage[] = [];
-
-/** The part of a `Preview` of `storybook/preview-api` the page render calls. */
-type StoryStore = {
-  processCSFFileWithCache: (module: unknown, importPath: string, title: string) => CsfFile;
-  storyFromCSFFile: (input: { storyId: string; csfFile: CsfFile }) => {
-    parameters: Record<string, unknown>;
-  };
-};
-type CsfFile = { stories: Record<string, { id: string; name: string; tags?: string[] }> };
-type PreviewInstance = {
-  ready: () => Promise<void>;
-  storyStoreValue: StoryStore;
-  renderStoryToElement: (...args: unknown[]) => unknown;
-  onStoriesChanged: (input: { storyIndex: unknown }) => Promise<void>;
-};
-type PreviewClass = new (
-  importFn: (importPath: string) => Promise<unknown>,
-  getProjectAnnotations: () => unknown,
-  channel: unknown,
-) => PreviewInstance;
-type DocsContextClass = new (
-  channel: unknown,
-  store: StoryStore,
-  renderStoryToElement: (...args: unknown[]) => unknown,
-  csfFiles: CsfFile[],
-) => { attachCSFFile: (csfFile: CsfFile) => void; filterByAutodocs: boolean };
-type Channel = { on: (event: string, listener: (id: string) => void) => void };
-type DocsRenderer = {
-  render: (context: unknown, docsParameter: unknown, element: HTMLElement) => Promise<void>;
-};
-
-/** The modules the page render builds its preview from, loaded as the render test loads its own. */
-type PageHarness = {
-  Preview: PreviewClass;
-  DocsContext: DocsContextClass;
-  newChannel: () => Channel;
-  project: unknown;
-};
-
-async function loadPageHarness(): Promise<PageHarness> {
-  const previewApi = record(await load("storybook/preview-api"));
-  const channels = record(await load("storybook/internal/channels"));
-  const reactVite = record(await load("@storybook/react-vite"));
-  const docsPreview = await load("@storybook/addon-docs/preview");
-  // The React renderer's docs annotations, which the framework adds when the docs addon is on: they
-  // render a page's stories inline. `@storybook/react` is a dependency of the framework, not of
-  // this app, so it resolves from the framework's own directory.
-  const framework = realpathSync(
-    createRequire(import.meta.url).resolve("@storybook/react-vite/package.json"),
-  );
-  const reactDocs = await load(
-    createRequire(framework).resolve("@storybook/react/entry-preview-docs"),
-  );
-  const preview = record(await import(/* @vite-ignore */ PREVIEW)).default;
-  const composeConfigs = previewApi.composeConfigs as (annotations: unknown[]) => unknown;
-  const ChannelClass = channels.Channel as new (options: object) => Channel;
-  return {
-    Preview: previewApi.Preview as PreviewClass,
-    DocsContext: previewApi.DocsContext as DocsContextClass,
-    newChannel: () => new ChannelClass({}),
-    // As Storybook composes them for this app: the renderer's, its docs annotations, the docs
-    // addon's and `.storybook/preview.tsx`.
-    project: composeConfigs([
-      reactVite.INTERNAL_DEFAULT_PROJECT_ANNOTATIONS,
-      reactDocs,
-      docsPreview,
-      preview,
-    ]),
-  };
-}
-
-/**
- * Renders the Docs page of one story file into `element` as Storybook's `CsfDocsRender` does: the
- * file's first story is the primary one, the file is attached to the docs context, and the
- * `parameters.docs` of the primary story pick the page. Resolves once every story the page
- * renders inline has emitted `storyRendered`.
- */
-async function renderDocsPage(
-  harness: PageHarness,
-  module: unknown,
-  importPath: string,
-  title: string,
-  element: HTMLElement,
-): Promise<void> {
-  const index = { v: 5, entries: {} as Record<string, unknown> };
-  const channel = harness.newChannel();
-  class PagePreview extends harness.Preview {
-    // The story index Storybook's server would serve, built from the one file below.
-    async getStoryIndexFromServer() {
-      return index;
-    }
-  }
-  const preview = new PagePreview(
-    async (requested) => (requested === importPath ? module : undefined),
-    () => harness.project,
-    channel,
-  );
-  await preview.ready();
-  const store = preview.storyStoreValue;
-  const csfFile = store.processCSFFileWithCache(module, importPath, title);
-  for (const story of Object.values(csfFile.stories)) {
-    index.entries[story.id] = {
-      id: story.id,
-      importPath,
-      title,
-      name: story.name,
-      type: "story",
-      subtype: "story",
-      tags: story.tags ?? [],
-    };
-  }
-  await preview.onStoriesChanged({ storyIndex: index });
-
-  const started = new Set<string>();
-  const finished = new Set<string>();
-  const allFinished = new Promise<void>((resolve) => {
-    channel.on("storyRendered", (id) => {
-      finished.add(id);
-      if ([...started].every((startedId) => finished.has(startedId))) resolve();
-    });
-  });
-  // Records each story the page asks to render inline, so the wait below knows what to expect.
-  const renderStoryToElement = (...args: unknown[]) => {
-    started.add(String(record(args[0]).id));
-    return preview.renderStoryToElement(...args);
-  };
-  const context = new harness.DocsContext(channel, store, renderStoryToElement, [csfFile]);
-  context.attachCSFFile(csfFile);
-  context.filterByAutodocs = true;
-  const primary = store.storyFromCSFFile({ storyId: Object.keys(csfFile.stories)[0], csfFile });
-  const docs = record(primary.parameters.docs);
-  const renderer = (await (docs.renderer as () => Promise<DocsRenderer>)()) as DocsRenderer;
-  await renderer.render(context, docs, element);
-  if (started.size === 0) return;
-  // A guard, not a wait: the page normally finishes long before it.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new Error(
-            `stories never rendered: ${[...started].filter((id) => !finished.has(id)).join(", ")}`,
-          ),
-        ),
-      10_000,
-    );
-  });
-  try {
-    await Promise.race([allFinished, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** The text of the first cell of each body row of the tables inside `region`. */
-function rowNames(region: Element | null): string[] {
-  return Array.from(region?.querySelectorAll("table tbody tr") ?? []).map((row) =>
-    (row.querySelector("td")?.textContent ?? "").trim(),
-  );
-}
-
-function readFrames(scope: Element): Frame[] {
-  return Array.from(scope.querySelectorAll("iframe")).map((frame) => {
-    const width = frame.getAttribute("width");
-    return {
-      src: frame.getAttribute("src"),
-      label: frame.getAttribute("aria-label") ?? frame.getAttribute("title"),
-      width: frame.style.width || (width ? `${width}px` : null),
-    };
-  });
-}
 
 describe("the stories under apps/storybook", () => {
   it("include an AllStates story for every component", () => {
@@ -1005,6 +829,15 @@ describe("the stories under apps/storybook", () => {
     expect(wrong).toEqual([]);
   });
 
+  it("cover every story file under src in the component list", () => {
+    const titles = [...modules.entries()]
+      .filter(([, module]) => module !== undefined)
+      .map(([title]) => title)
+      .filter((title) => !title.startsWith("Render test/"));
+
+    expect([...titles].sort()).toEqual([...COMPONENTS].sort());
+  });
+
   it("mount and complete their render", () => {
     const failed = COMPONENTS.flatMap((component) => {
       const title = component;
@@ -1072,20 +905,33 @@ describe("the stories under apps/storybook", () => {
     expect(missing).toEqual([]);
   });
 
-  it("turn off the Controls and Actions panels on every AllStates gallery", () => {
+  it("leave the Controls panel on for every --all-states story, with args to edit", () => {
     const wrong = COMPONENTS.flatMap((component) => {
-      const gallery = rendered.find(
-        (story) => story.title === component && story.exportName === "AllStates",
+      const story = rendered.find(
+        (candidate) => candidate.title === component && candidate.exportName === "AllStates",
       );
-      if (!gallery) return [`${component}: no AllStates story`];
-      return (["controls", "actions"] as const).flatMap((panel) =>
-        record(gallery.parameters[panel]).disable === true
-          ? []
-          : [`${component}: ${panel} not disabled`],
-      );
+      if (!story) return [`${component}: no AllStates story`];
+      return [
+        ...(record(story.parameters.controls).disable === true
+          ? [`${component}: controls off`]
+          : []),
+        ...(Object.keys(story.args).length > 0 ? [] : [`${component}: no args`]),
+      ];
     });
 
     expect(wrong).toEqual([]);
+  });
+
+  it("keep the preview's a11y.test of error on every story", () => {
+    expect(componentsNotRendered()).toEqual([]);
+    const weakened = rendered.filter(
+      (story) =>
+        !story.title.startsWith("Render test/") && record(story.parameters.a11y).test !== "error",
+    );
+
+    expect(
+      weakened.map((story) => `${label(story)}: ${String(record(story.parameters.a11y).test)}`),
+    ).toEqual([]);
   });
 
   it("show axe-core no WCAG 2.1 A or AA violation outside the rules they disable with a reason", () => {
@@ -1210,167 +1056,191 @@ describe("the stories under apps/storybook", () => {
   });
 });
 
-describe("the component page of each component", () => {
-  beforeAll(async () => {
-    // Storybook renders a page's stories on real timers and reports each with an event.
-    vi.useRealTimers();
-    const harness = await loadPageHarness();
-    const rtl = (await load("@testing-library/react")) as typeof import("@testing-library/react");
-    for (const file of findStoryFiles()) {
-      const module = record(await import(/* @vite-ignore */ file));
-      const title = String(record(module.default).title);
-      const component = title;
-      if (!COMPONENTS.includes(component)) continue;
-      const playgroundId = rendered.find(
-        (story) => story.title === title && story.name === "Playground",
-      )?.id;
-      const unanswered = fakeNetwork([]);
-      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-      const element = document.createElement("div");
-      document.body.append(element);
-      let thrown: unknown;
-      try {
-        await renderDocsPage(harness, module, `./${path.relative(APP_DIR, file)}`, title, element);
-      } catch (error) {
-        thrown = error;
-      }
-      const regions = PAGE_REGIONS.map((name) => ({
-        name,
-        region: rtl.screen.queryByRole("region", { name }),
-      }));
-      const shown = regions
-        .filter((found): found is { name: string; region: HTMLElement } => found.region !== null)
-        .sort((a, b) =>
-          a.region.compareDocumentPosition(b.region) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
-        );
-      const [gallery, playground, props] = regions.map((found) => found.region);
-      pages.push({
-        component,
-        thrown:
-          thrown ?? (unanswered.length > 0 ? `requested ${unanswered.join(", ")}` : undefined),
-        errors: consoleError.mock.calls.map((call) => [...call]),
-        regions: shown.map((found) => found.name),
-        galleryPanels: Array.from(gallery?.querySelectorAll("[data-state-panel]") ?? []).map(
-          (panel) => ({ state: panel.getAttribute("data-state-panel"), frames: readFrames(panel) }),
-        ),
-        galleryFrames: gallery ? readFrames(gallery).map((frame) => frame.src) : [],
-        playgroundStory:
-          playgroundId !== undefined &&
-          playground?.querySelector(`[id="story--${playgroundId}"]`) != null,
-        controlRows: rowNames(playground),
-        controlInputs: playground?.querySelectorAll(`table ${CONTROL}`).length ?? 0,
-        propRows: rowNames(props),
-        propInputs: props?.querySelectorAll(`table ${CONTROL}`).length ?? 0,
-      });
-      rtl.cleanup();
-      document.body.innerHTML = "";
-      consoleError.mockRestore();
-      vi.unstubAllGlobals();
+/** React's `useId` values, which differ from one mount of a tree to the next. */
+const REACT_ID = /[:«]r[0-9a-z]*[:»]/g;
+
+/**
+ * What a render shows: the live instance of an `--all-states` story, or the whole page of any
+ * other story, with the portal layers the component's overlays render into and React ids blanked.
+ */
+function snapshot(scope: "live" | "page"): string {
+  const layers = Array.from(document.body.querySelectorAll(PORTAL_LAYERS))
+    .map((layer) => layer.outerHTML)
+    .join("");
+  const own =
+    scope === "live"
+      ? (document.body.querySelector(LIVE_INSTANCE)?.outerHTML ?? "")
+      : document.body.innerHTML;
+  return `${own}${scope === "live" ? layers : ""}`.replace(REACT_ID, ":id:");
+}
+
+/** Whether the live instance holds something of the component, in place or in a portal layer. */
+function liveInstanceShown(): boolean {
+  const live = document.body.querySelector(LIVE_INSTANCE);
+  if (!live) return false;
+  const portaled = Array.from(document.body.querySelectorAll(PORTAL_LAYERS)).some(
+    (layer) => layer.children.length > 0,
+  );
+  return live.children.length > 0 || (live.textContent ?? "").trim() !== "" || portaled;
+}
+
+/**
+ * The changes a user can make to `args` in the Controls panel, one arg at a time: another option
+ * of an arg its argTypes list options for, the other boolean, a longer string, a larger number and
+ * a shorter list. Functions, objects, addresses and URLs are left as they are.
+ */
+function argChanges(
+  args: Record<string, unknown>,
+  argTypes: Record<string, unknown>,
+): Array<[string, unknown]> {
+  const byOptions: Array<[string, unknown]> = [];
+  const others: Array<[string, unknown]> = [];
+  for (const [key, value] of Object.entries(args)) {
+    const options = record(argTypes[key]).options;
+    if (Array.isArray(options) && options.some((option) => option !== value)) {
+      byOptions.push([key, options.find((option) => option !== value)]);
+    } else if (typeof value === "boolean") {
+      others.push([key, !value]);
+    } else if (typeof value === "string" && value !== "" && !/^(0x|https?:|data:)/.test(value)) {
+      others.push([key, `${value} changed`]);
+    } else if (typeof value === "number") {
+      others.push([key, value + 1]);
+    } else if (Array.isArray(value) && value.length > 1) {
+      others.push([key, value.slice(0, -1)]);
     }
-  }, 120_000);
+  }
+  return [...byOptions, ...others];
+}
 
-  const pageOf = (component: string) => pages.find((page) => page.component === component);
+type Change = {
+  /** The page or the live instance before the change, after a render with the same args. */
+  before: string;
+  after: string;
+  /** Whether the live instance still showed the component after the change. */
+  shown: boolean;
+  errors: number;
+  thrown: unknown;
+};
 
-  it("renders for every component with no console.error", () => {
-    const failed = COMPONENTS.flatMap((component) => {
-      const page = pageOf(component);
-      if (!page) return [`${component}: no page rendered`];
-      if (page.thrown !== undefined) return [`${component}: ${String(page.thrown)}`];
-      return page.errors.length > 0 ? [`${component}: ${String(page.errors[0]?.[0])}`] : [];
+/**
+ * Renders `Story` with its own args, renders it again with them, then once more with `arg` set to
+ * `value`, in one root as the Controls panel does, and reads what changed.
+ */
+async function changeArg(
+  Story: ComposedStory,
+  scope: "live" | "page",
+  arg: string,
+  value: unknown,
+): Promise<Change> {
+  const react = (await load("react")) as typeof import("react");
+  const rtl = (await load("@testing-library/react")) as typeof import("@testing-library/react");
+  const Component = Story as unknown as ComponentType<Record<string, unknown>>;
+  fakeNetwork(stubsOf(Story.parameters));
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const settle = () =>
+    rtl.act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
     });
+  const change: Change = { before: "", after: "", shown: false, errors: 0, thrown: undefined };
+  try {
+    const view = rtl.render(react.createElement(Component, {}));
+    await settle();
+    view.rerender(react.createElement(Component, {}));
+    await settle();
+    change.before = snapshot(scope);
+    view.rerender(react.createElement(Component, { [arg]: value }));
+    await settle();
+    change.after = snapshot(scope);
+    change.shown = scope === "live" ? liveInstanceShown() : true;
+  } catch (error) {
+    change.thrown = error;
+  }
+  change.errors = consoleError.mock.calls.length;
+  rtl.cleanup();
+  document.body.innerHTML = "";
+  consoleError.mockRestore();
+  vi.unstubAllGlobals();
+  return change;
+}
 
-    expect(failed).toEqual([]);
-  });
+describe("the --all-states story of each component", () => {
+  /** Per component, the arg whose change the Playground shows, and whether the live instance follows it. */
+  const follows: Array<{ component: string; arg?: string; problem?: string }> = [];
 
-  it("shows the gallery, then the Playground, then the props table, from top to bottom", () => {
-    const wrong = COMPONENTS.flatMap((component) => {
-      const regions = pageOf(component)?.regions ?? [];
-      return JSON.stringify(regions) === JSON.stringify(PAGE_REGIONS)
-        ? []
-        : [`${component}: ${regions.join(", ") || "no region"}`];
-    });
-
-    expect(wrong).toEqual([]);
-  });
-
-  it("holds in the gallery a live Desktop 1280 and Mobile 390 frame of every state story, and no other frame", () => {
-    const expected = new Map(
-      galleries().map(({ component, panels }) => [component, panels] as const),
-    );
-    const wrong = COMPONENTS.flatMap((component) => {
-      const page = pageOf(component);
-      const panels = expected.get(component) ?? [];
-      if (!page || page.galleryPanels.length === 0) return [`${component}: no gallery panel`];
-      const states = (list: Array<{ state: string | null }>) =>
-        JSON.stringify(list.map((panel) => panel.state).sort());
-      if (panels.length === 0 || states(page.galleryPanels) !== states(panels)) {
-        return [`${component}: panels ${states(page.galleryPanels)}, not ${states(panels)}`];
+  beforeAll(async () => {
+    const portable = (await load("@storybook/react-vite")) as PortableStories;
+    for (const component of COMPONENTS) {
+      const module = modules.get(component);
+      if (!module) {
+        follows.push({ component, problem: "no story file" });
+        continue;
       }
-      const ids = new Set(panels.flatMap((panel) => [panel.ids.Desktop, panel.ids.Mobile]));
-      const stray = page.galleryFrames.filter((src) => {
-        const id = frameStoryId(src);
-        return id === null || !ids.has(id);
-      });
-      const missing = panels.flatMap((panel) =>
-        (["Desktop", "Mobile"] as const).flatMap((variant) => {
-          const shown = page.galleryPanels.find((candidate) => candidate.state === panel.state);
-          const frame = shown?.frames.find(
-            (candidate) => frameStoryId(candidate.src) === panel.ids[variant],
-          );
-          return frame?.label === FRAME_LABELS[variant] && frame.width === VIEWPORT_WIDTHS[variant]
-            ? []
-            : [`${panel.state} · ${variant}`];
-        }),
+      const stories = portable.composeStories(module);
+      const { AllStates, Playground } = stories;
+      if (!AllStates || !Playground) {
+        follows.push({ component, problem: "no AllStates or no Playground story" });
+        continue;
+      }
+      const argTypes = record(record(module.Playground).argTypes);
+      let found: string | undefined;
+      let problem: string | undefined;
+      for (const [arg, value] of argChanges(record(Playground.args), argTypes)) {
+        const shown = await changeArg(Playground, "page", arg, value);
+        // A change the component rejects or that alters nothing on its first render proves nothing.
+        if (shown.thrown !== undefined || shown.errors > 0 || shown.before === shown.after)
+          continue;
+        found = arg;
+        const live = await changeArg(AllStates, "live", arg, value);
+        if (live.thrown !== undefined) problem = `threw ${String(live.thrown)}`;
+        else if (!live.shown) problem = `no live instance once ${arg} changed`;
+        else if (live.before === live.after) problem = `the live instance ignores ${arg}`;
+        break;
+      }
+      follows.push({ component, arg: found, problem });
+    }
+  }, 300_000);
+
+  it("shows the gallery, then one live instance of the component, from top to bottom", () => {
+    const wrong = COMPONENTS.flatMap((component) => {
+      const story = rendered.find(
+        (candidate) => candidate.title === component && candidate.exportName === "AllStates",
       );
-      return [
-        ...stray.map((src) => `${component}: frame ${src} opens no state story`),
-        ...missing.map((where) => `${component}: no live ${where} frame`),
-      ];
+      if (!story) return [`${component}: no AllStates story`];
+      if (story.liveInstances !== 1) return [`${component}: ${story.liveInstances} live instances`];
+      return story.liveAfterGallery
+        ? []
+        : [`${component}: the live instance is not below the gallery`];
     });
 
     expect(wrong).toEqual([]);
   });
 
-  it("holds in the Playground region the Playground story and a Controls row with a control for each arg", () => {
+  it("declares the args and argTypes of its Playground story", () => {
     const wrong = COMPONENTS.flatMap((component) => {
-      const page = pageOf(component);
-      const args = Object.keys(
-        rendered.find((story) => story.title === component && story.name === "Playground")?.args ??
-          {},
-      );
-      if (!page) return [`${component}: no page rendered`];
-      const absent = args.filter((arg) => !page.controlRows.includes(arg));
-      return [
-        ...(page.playgroundStory ? [] : [`${component}: no Playground story`]),
-        ...(args.length > 0 && absent.length === 0
+      const module = modules.get(component);
+      const allStates = record(module?.AllStates);
+      const playground = record(module?.Playground);
+      if (!module?.AllStates || !module.Playground)
+        return [`${component}: no AllStates or Playground`];
+      return (["args", "argTypes"] as const).flatMap((field) =>
+        JSON.stringify(allStates[field] ?? null) === JSON.stringify(playground[field] ?? null) &&
+        (field === "argTypes" || allStates[field] !== undefined)
           ? []
-          : [`${component}: no Controls row for ${absent.join(", ") || "any arg"}`]),
-        ...(page.controlInputs > 0 ? [] : [`${component}: no control`]),
-      ];
+          : [`${component}: ${field} differ from the Playground's`],
+      );
     });
 
     expect(wrong).toEqual([]);
   });
 
-  it("lists in the props table every prop the Playground sets, with no control", () => {
-    const wrong = COMPONENTS.flatMap((component) => {
-      const page = pageOf(component);
-      const args = Object.keys(
-        rendered.find((story) => story.title === component && story.name === "Playground")?.args ??
-          {},
-      );
-      if (!page) return [`${component}: no page rendered`];
-      const absent = args.filter((arg) => !page.propRows.includes(arg));
-      return [
-        ...(args.length > 0 && absent.length === 0
-          ? []
-          : [`${component}: no props row for ${absent.join(", ") || "any prop"}`]),
-        ...(page.propInputs === 0
-          ? []
-          : [`${component}: ${page.propInputs} controls in the props table`]),
-      ];
-    });
+  it("changes its live instance when an arg that changes the Playground changes", () => {
+    expect(follows.map(({ component }) => component)).toEqual(COMPONENTS);
+    // Components whose args show only once an overlay opens have no arg to compare on first render.
+    expect(follows.filter(({ arg }) => arg !== undefined).length).toBeGreaterThan(0);
 
-    expect(wrong).toEqual([]);
+    expect(
+      follows.flatMap(({ component, problem }) => (problem ? [`${component}: ${problem}`] : [])),
+    ).toEqual([]);
   });
 });

@@ -13,7 +13,7 @@ import {
   FLUENT_RPC_STUBS,
   PRICE_STUBS,
 } from "../serviceStubs";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 /*
  * The card reads the account's balances over the testnet RPC and their prices from the price
@@ -137,18 +137,16 @@ const failed = {
   },
 };
 
-export const AllStates: Story = {
-  name: "WalletMenuActionCard",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleCard> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { signedIn: true, externalWallet: false, startTab: "home", startPanel: "tokens" },
   // The card reads its tab and panel once, as it mounts, so a change in Controls mounts it anew.
   render: (args) => <ExampleCard key={`${args.startTab}:${args.startPanel}`} {...args} />,
+};
+export const AllStates: Story = {
+  name: "WalletMenuActionCard",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const DisconnectedDesktop: Story = {
   name: "Disconnected · Desktop",

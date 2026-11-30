@@ -8,9 +8,9 @@
 #   sh test/index-json.sh pairs        each primitive has at least one Desktop and Mobile pair
 #   sh test/index-json.sh unpaired     every story but the gallery and Playground is in a pair
 #   sh test/index-json.sh playground   each primitive has a story named Playground
-#   sh test/index-json.sh docs         each primitive has a Docs page
-#   sh test/index-json.sh autodocs     the gallery and Playground carry `autodocs`, no state story does
-#   sh test/index-json.sh sidebar      each primitive has exactly one entry the sidebar shows
+#   sh test/index-json.sh docs         the index has no Docs entry
+#   sh test/index-json.sh autodocs     no state story carries `autodocs`
+#   sh test/index-json.sh sidebar      each primitive's one sidebar entry is its --all-states story
 set -eu
 
 INDEX="$(dirname "$0")/../storybook-static/index.json"
@@ -57,25 +57,21 @@ playground)
     | "no Playground story: \($t)"'
   ;;
 docs)
-  filter='$titles[] as $t
-    | select(any(.entries[]; .type == "docs" and .title == $t) | not)
-    | "no Docs page: \($t)"'
+  filter='.entries[] | select(.type == "docs") | "docs entry: \(.id)"'
   ;;
 autodocs)
-  filter='[.entries[] | select(.type == "story" and (.title | IN($titles[])))]
-    | (.[] | select((.name | test(" · (Desktop|Mobile)$")) and (.tags | index("autodocs")))
-        | "state story tagged autodocs: \(.id)"),
-      (.[] | select(((.id | endswith("--all-states")) or .name == "Playground")
-          and ((.tags | index("autodocs")) | not))
-        | "not on the Docs page: \(.id)")'
+  filter='.entries[] | select(.type == "story" and (.title | IN($titles[])))
+    | select((.name | test(" · (Desktop|Mobile)$")) and (.tags | index("autodocs")))
+    | "state story tagged autodocs: \(.id)"'
   ;;
 sidebar)
-  # The sidebar lists an entry that carries `dev`; a docs entry counts whatever its tags, so a
-  # component left with a Docs page and a story beside it is still two entries.
-  filter='$titles[] as $t
+  # The sidebar lists an entry that carries `dev`, and a docs entry whatever its tags. The one
+  # entry it shows must be the component's `--all-states` story, named after it.
+  filter='$titles[] as $t | ($t | split("/") | last) as $c
     | [.entries[] | select(.title == $t and (.type == "docs" or (.tags | index("dev"))))] as $shown
-    | select($shown | length != 1)
-    | "\($shown | length) sidebar entries, not 1: \($t) (\([$shown[].id] | join(", ")))"'
+    | select(($shown | length) != 1 or ($shown[0] | .type != "story"
+        or (.id | endswith("--all-states") | not) or .name != $c))
+    | "\($shown | length) sidebar entries, not its --all-states story alone: \($t) (\([$shown[].id] | join(", ")))"'
   ;;
 *)
   echo "usage: $0 all-states|tags|pairs|unpaired|playground|docs|autodocs|sidebar" >&2

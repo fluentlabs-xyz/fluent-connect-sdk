@@ -11,7 +11,7 @@ import {
   DialogTrigger,
 } from "@fluent.xyz/connect/internal/ui/dialog";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 function ExampleDialog({
   open = false,
@@ -47,15 +47,8 @@ const meta: Meta = { title: "Primitives/Dialog", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Dialog",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleDialog> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { title: "Disconnect", description: "You can connect again at any time." },
   render: (args) => <ExampleDialog {...args} />,
   play: async ({ args, canvas, userEvent }) => {
@@ -68,6 +61,11 @@ export const Playground: StoryObj<typeof ExampleDialog> = {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name })).not.toBeInTheDocument());
   },
+};
+export const AllStates: Story = {
+  name: "Dialog",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

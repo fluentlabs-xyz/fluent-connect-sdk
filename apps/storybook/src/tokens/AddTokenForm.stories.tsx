@@ -6,7 +6,7 @@ import { expect } from "storybook/test";
 import { TOKENS, token } from "../fixtures";
 import { withNetworkStubs } from "../networkStubs";
 import { FLUENT_RPC_STUBS, IMPOSTOR_TOKEN, USER_TOKEN } from "../serviceStubs";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 /*
  * The form reads a pasted contract's name, symbol and decimals over the testnet RPC as soon as
@@ -77,17 +77,15 @@ const meta: Meta = {
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "AddTokenForm",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleForm> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { listed: true },
   render: (args) => <ExampleForm {...args} />,
+};
+export const AllStates: Story = {
+  name: "AddTokenForm",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const EmptyDesktop: Story = { name: "Empty · Desktop", ...DESKTOP, render: states.Empty };
 export const EmptyMobile: Story = { name: "Empty · Mobile", ...MOBILE, render: states.Empty };

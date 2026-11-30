@@ -7,7 +7,7 @@ import type {
 } from "@fluent.xyz/connect/internal/widget/hooks/useFluentDepositSwap";
 
 import { EXTERNAL_WALLET, FLUENT_ID, hash, priceOf, track } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const startedAt = Date.parse("2026-09-25T10:05:00Z");
 
@@ -77,18 +77,16 @@ const meta: Meta = { title: "Activity/DepositSwapActivityDetail", tags: ["!dev"]
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "DepositSwapActivityDetail",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleDetail> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { phase: "Swap failed", onOpenBridgePage: fn() },
   argTypes: { phase: { control: "select", options: Object.keys(phases) } },
   render: (args) => <ExampleDetail {...args} />,
+};
+export const AllStates: Story = {
+  name: "DepositSwapActivityDetail",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const BridgingDesktop: Story = {
   name: "Bridging · Desktop",

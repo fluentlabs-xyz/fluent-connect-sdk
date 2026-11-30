@@ -5,7 +5,7 @@ import { expect } from "storybook/test";
 import { FLUENT_ID } from "../fixtures";
 import { withNetworkStubs } from "../networkStubs";
 import { BRIDGE_ROUTE, FLUENT_RPC_STUBS, PRICE_STUBS, SOURCE_RPC_STUBS } from "../serviceStubs";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 import { withWagmi } from "../wagmiStub";
 
 /*
@@ -78,17 +78,15 @@ const typed =
 
 const disconnected = { parameters: { externalWallet: false } };
 
-export const AllStates: Story = {
-  name: "BridgeForm",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleForm> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { signedIn: true },
   render: (args) => <ExampleForm {...args} />,
+};
+export const AllStates: Story = {
+  name: "BridgeForm",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const NoExternalWalletDesktop: Story = {
   name: "No External wallet · Desktop",

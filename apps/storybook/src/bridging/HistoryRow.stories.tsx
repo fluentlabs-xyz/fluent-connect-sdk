@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn } from "storybook/test";
 import { HistoryRow } from "@fluent.xyz/connect/internal/bridge/BridgeHistory";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 import { ROW_USD, ROWS } from "./rows";
 
 type Row = keyof typeof ROWS;
@@ -46,15 +46,8 @@ const meta: Meta = { title: "Bridging/HistoryRow", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "HistoryRow",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleRow> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { row: "Pending deposit", onOpen: fn() },
   argTypes: { row: { control: "select", options: Object.keys(ROWS) } },
   render: (args) => <ExampleRow {...args} />,
@@ -62,6 +55,11 @@ export const Playground: StoryObj<typeof ExampleRow> = {
     await userEvent.click(canvas.getByRole("button"));
     await expect(args.onOpen).toHaveBeenCalledOnce();
   },
+};
+export const AllStates: Story = {
+  name: "HistoryRow",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const CompletedDesktop: Story = {
   name: "Completed · Desktop",

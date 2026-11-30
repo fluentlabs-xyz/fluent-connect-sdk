@@ -3,7 +3,7 @@ import { expect, screen, waitFor } from "storybook/test";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@fluent.xyz/connect/internal/ui/tooltip";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 function ExampleTooltip({
   open = false,
@@ -31,15 +31,8 @@ const meta: Meta = { title: "Primitives/Tooltip", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Tooltip",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleTooltip> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { content: "Copies the address to the clipboard", side: "top" },
   argTypes: { side: { control: "inline-radio", options: ["top", "right", "bottom", "left"] } },
   render: (args) => <ExampleTooltip {...args} />,
@@ -49,6 +42,11 @@ export const Playground: StoryObj<typeof ExampleTooltip> = {
     // The tooltip fades in, so it is visible once its animation has started.
     await waitFor(() => expect(content).toBeVisible());
   },
+};
+export const AllStates: Story = {
+  name: "Tooltip",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@fluent.xyz/connect/internal/ui/select";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const networks = [
   { value: "testnet", label: "Testnet" },
@@ -47,15 +47,8 @@ const meta: Meta = { title: "Primitives/Select", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Select",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleSelect> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { disabled: false },
   render: (args) => <ExampleSelect {...args} />,
   play: async ({ canvas, userEvent }) => {
@@ -66,6 +59,11 @@ export const Playground: StoryObj<typeof ExampleSelect> = {
     // The accessibility check runs after this function: let the list finish closing first.
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
   },
+};
+export const AllStates: Story = {
+  name: "Select",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

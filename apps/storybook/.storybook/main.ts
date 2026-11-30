@@ -8,7 +8,7 @@ const config: StorybookConfig = {
     "@storybook/addon-mcp",
     // The Accessibility panel: axe-core over the open story in the browser.
     "@storybook/addon-a11y",
-    // The Docs page of each component whose stories carry the `autodocs` tag.
+    // Docs blocks and argTypes inference; no story carries `autodocs`, so the index has no Docs page.
     "@storybook/addon-docs",
     // Runs each story as a Vitest test in headless Chromium: `vitest.stories.config.ts`.
     "@storybook/addon-vitest",

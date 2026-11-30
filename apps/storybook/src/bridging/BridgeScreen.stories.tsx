@@ -4,7 +4,7 @@ import { BridgeScreen } from "@fluent.xyz/connect/internal/bridge/BridgeScreen";
 import { FLUENT_ID, track, WIDGET_CONFIG } from "../fixtures";
 import { withNetworkStubs } from "../networkStubs";
 import { FLUENT_RPC_STUBS, PRICE_STUBS, SOURCE_RPC_STUBS } from "../serviceStubs";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 import { withWagmi } from "../wagmiStub";
 
 const noop = () => {};
@@ -57,17 +57,15 @@ type Story = StoryObj;
 const connected = { parameters: { externalWallet: true } };
 const bare = { parameters: { wagmi: false } };
 
-export const AllStates: Story = {
-  name: "BridgeScreen",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleScreen> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { signedIn: true },
   render: (args) => <ExampleScreen {...args} />,
+};
+export const AllStates: Story = {
+  name: "BridgeScreen",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const NoExternalWalletDesktop: Story = {
   name: "No External wallet · Desktop",

@@ -6,7 +6,7 @@ import { expect } from "storybook/test";
 import { BALANCES, FLUENT_ID, TOKENS, USD_PRICES_BY_IDENTITY } from "../fixtures";
 import { withNetworkStubs } from "../networkStubs";
 import { FLUENT_RPC_STUBS, USER_TOKEN } from "../serviceStubs";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 /*
  * The list renders the balances it is given; its Add token form reads a pasted contract over the
@@ -87,17 +87,15 @@ const addToken: Story["play"] = async ({ canvas, userEvent }) => {
   await expect(await canvas.findByText(USER_TOKEN.name)).toBeVisible();
 };
 
-export const AllStates: Story = {
-  name: "WalletMenuTokenList",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleList> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { connected: true, busy: false, failed: false },
   render: (args) => <ExampleList {...args} />,
+};
+export const AllStates: Story = {
+  name: "WalletMenuTokenList",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const BalancesDesktop: Story = {
   name: "Balances · Desktop",

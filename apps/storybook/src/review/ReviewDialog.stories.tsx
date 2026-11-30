@@ -3,7 +3,7 @@ import { expect, fn, screen } from "storybook/test";
 import { ReviewDialog } from "@fluent.xyz/connect/internal/components/ReviewDialog";
 
 import { FLUENT_ID } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const noop = () => {};
 
@@ -48,15 +48,8 @@ const meta: Meta = { title: "Review/ReviewDialog", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "ReviewDialog",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ReviewDialog> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: {
     eyebrow: "Fluent signature review",
     title: "Sign message",
@@ -76,6 +69,11 @@ export const Playground: StoryObj<typeof ReviewDialog> = {
     await userEvent.click(await screen.findByRole("button", { name: "Confirm and sign" }));
     await expect(args.onConfirm).toHaveBeenCalledOnce();
   },
+};
+export const AllStates: Story = {
+  name: "ReviewDialog",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const WithAddressDesktop: Story = {
   name: "With address · Desktop",

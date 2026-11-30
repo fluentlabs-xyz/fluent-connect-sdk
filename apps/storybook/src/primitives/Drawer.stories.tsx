@@ -12,7 +12,7 @@ import {
   DrawerTrigger,
 } from "@fluent.xyz/connect/internal/ui/drawer";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 function ExampleDrawer({
   open = false,
@@ -50,15 +50,8 @@ const meta: Meta = { title: "Primitives/Drawer", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Drawer",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleDrawer> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: {
     title: "Account",
     description: "Tokens and activity of this account.",
@@ -75,6 +68,11 @@ export const Playground: StoryObj<typeof ExampleDrawer> = {
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name })).not.toBeInTheDocument());
   },
+};
+export const AllStates: Story = {
+  name: "Drawer",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const ClosedDesktop: Story = { name: "Closed · Desktop", ...DESKTOP, render: states.Closed };
 export const ClosedMobile: Story = { name: "Closed · Mobile", ...MOBILE, render: states.Closed };

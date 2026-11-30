@@ -1,3 +1,4 @@
+import type { StoryObj } from "@storybook/react-vite";
 import { type SyntheticEvent, useState } from "react";
 import { toId } from "storybook/internal/csf";
 
@@ -6,12 +7,6 @@ export const DESKTOP = { globals: { viewport: { value: "desktop", isRotated: fal
 
 /** The story fields that show a state at the Mobile width, 390 px. */
 export const MOBILE = { globals: { viewport: { value: "mobile", isRotated: false } } };
-
-/**
- * The story fields of an `AllStates` gallery: its frames take no args and fire no actions, so the
- * Controls and Actions panels are turned off rather than shown empty.
- */
-export const GALLERY = { parameters: { controls: { disable: true }, actions: { disable: true } } };
 
 /** The size each frame lays its story out at, the viewports of `.storybook/preview.tsx`. */
 const FRAMES = {
@@ -125,4 +120,45 @@ export function StatePanels({ title, states }: { title: string; states: Record<s
       ))}
     </div>
   );
+}
+
+/** The fields of a file's `Playground` story that its component entry takes over. */
+type Playground = {
+  args?: unknown;
+  argTypes?: unknown;
+  parameters?: StoryObj["parameters"];
+  render?: unknown;
+};
+
+/**
+ * The body of a component's `AllStates` story, its one sidebar entry: the gallery of `states`,
+ * then a live instance of the component drawn by the file's `Playground` story. The entry takes
+ * the `Playground`'s args, argTypes and parameters, so the Controls panel lists its props and
+ * edits the live instance.
+ *
+ * The story file spreads it after its literal `name` and `tags: ["dev"]`, which Storybook reads
+ * from the source, and below its `Playground`, which must exist when this runs.
+ *
+ * @param states - The story file's states by name, the same record its state stories render.
+ * @param playground - The story file's `Playground` story.
+ */
+export function componentEntry(states: Record<string, unknown>, playground: Playground): StoryObj {
+  const render = playground.render as StoryObj["render"];
+  return {
+    args: playground.args as StoryObj["args"],
+    argTypes: playground.argTypes as StoryObj["argTypes"],
+    parameters: playground.parameters,
+    render: (args, context) => (
+      <div className="flex flex-col gap-6">
+        <StatePanels title={context.title} states={states} />
+        <section
+          data-live-instance=""
+          className="flex flex-col items-start gap-3 rounded-xl border border-border p-4"
+        >
+          <h2 className="text-xs font-medium text-muted-foreground">Playground</h2>
+          {render?.(args, context)}
+        </section>
+      </div>
+    ),
+  };
 }

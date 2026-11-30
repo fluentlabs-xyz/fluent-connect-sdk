@@ -15,7 +15,7 @@ import {
   token,
 } from "../fixtures";
 import { type NetworkStub, withNetworkStubs } from "../networkStubs";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 /*
  * The form estimates its fee over the testnet RPC once the recipient and the amount both pass
@@ -102,17 +102,15 @@ const meta: Meta = {
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "SendTokenForm",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleSend> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { balancesBusy: false, erc20GasAvailable: true },
   render: (args) => <ExampleSend {...args} />,
+};
+export const AllStates: Story = {
+  name: "SendTokenForm",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const EmptyDesktop: Story = { name: "Empty · Desktop", ...DESKTOP, render: states.Empty };
 export const EmptyMobile: Story = { name: "Empty · Mobile", ...MOBILE, render: states.Empty };

@@ -9,7 +9,7 @@ import {
   FLUENT_ID,
   FLUENT_ID_ACCOUNT,
 } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const noop = () => {};
 const ORIGIN = "https://chess.example";
@@ -81,15 +81,8 @@ const meta: Meta = { title: "Review/SignatureReviewModal", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "SignatureReviewModal",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleReview> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { origin: ORIGIN, text: "Sign to log in.", onConfirm: fn(), onCancel: fn() },
   render: (args) => <ExampleReview {...args} />,
   play: async ({ args, userEvent }) => {
@@ -97,6 +90,11 @@ export const Playground: StoryObj<typeof ExampleReview> = {
     await userEvent.click(await screen.findByRole("button", { name: "Confirm and sign" }));
     await expect(args.onConfirm).toHaveBeenCalledOnce();
   },
+};
+export const AllStates: Story = {
+  name: "SignatureReviewModal",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const MessageDesktop: Story = {
   name: "Message · Desktop",

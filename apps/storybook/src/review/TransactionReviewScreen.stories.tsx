@@ -10,7 +10,7 @@ import {
   FLUENT_ID_ACCOUNT,
   track,
 } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const noop = () => {};
 
@@ -81,21 +81,19 @@ const meta: Meta = {
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "TransactionReviewScreen",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleReview> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { appName: "Fluent Chess", onConfirm: fn(), onCancel: fn() },
   render: (args) => <ExampleReview account={FLUENT_ID_ACCOUNT} {...args} />,
   play: async ({ args, canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Confirm and sign" }));
     await expect(args.onConfirm).toHaveBeenCalledOnce();
   },
+};
+export const AllStates: Story = {
+  name: "TransactionReviewScreen",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const FluentIdDesktop: Story = {
   name: "Fluent ID · Desktop",

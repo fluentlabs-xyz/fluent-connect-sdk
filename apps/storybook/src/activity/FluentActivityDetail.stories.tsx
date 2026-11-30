@@ -7,7 +7,7 @@ import type { FluentTransactionMovementEntry } from "@fluent.xyz/connect/interna
 import type { FluentWidgetNetwork } from "@fluent.xyz/connect/internal/core/network";
 
 import { CONTRACT, COUNTERPARTY, FLUENT_ID, hash, priceOf, token, track } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const at = Date.parse("2026-09-25T10:05:00Z");
 
@@ -128,18 +128,16 @@ const meta: Meta = { title: "Activity/FluentActivityDetail", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "FluentActivityDetail",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleDetail> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { network: "testnet" },
   argTypes: { network: { control: "radio", options: ["testnet", "mainnet"] } },
   render: (args) => <ExampleDetail {...args} />,
+};
+export const AllStates: Story = {
+  name: "FluentActivityDetail",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const ReceivedDesktop: Story = {
   name: "Received · Desktop",

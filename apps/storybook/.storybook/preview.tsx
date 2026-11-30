@@ -7,8 +7,6 @@ import {
 } from "@fluent.xyz/connect/internal/portalContainer";
 import { FluentWidgetNetworkProvider } from "@fluent.xyz/connect/internal/widgetNetworkContext";
 
-import { ComponentPage } from "../src/ComponentPage";
-
 /** The two widths every state is shown at: a desktop window and a phone. */
 const VIEWPORTS = {
   desktop: { name: "Desktop", styles: { width: "1280px", height: "800px" } },
@@ -17,15 +15,16 @@ const VIEWPORTS = {
 
 /**
  * The project annotations: each story renders inside the widget's style scope, Network context
- * and portal root, as it does inside `<FluentWidget>`, with no login and no service.
+ * and portal root, as it does inside `<FluentWidget>`, with no login and no service. In the story
+ * view mode it fills the viewport; rendered inline on a docs page it is only as tall as its content.
  */
 const preview: Preview = {
   decorators: [
-    (Story) => (
+    (Story, { viewMode }) => (
       <FluentWidgetNetworkProvider network="testnet">
         <FluentPortalContainerProvider>
           <div className={WIDGET_STYLE_SCOPE}>
-            <div className="min-h-screen bg-background p-6">
+            <div className={`bg-background p-6 ${viewMode === "story" ? "min-h-screen" : ""}`}>
               <Story />
             </div>
           </div>
@@ -38,8 +37,6 @@ const preview: Preview = {
     viewport: { options: VIEWPORTS },
     // An axe-core violation fails the story's browser test, not only shows in the panel.
     a11y: { test: "error" },
-    // Each component's one sidebar entry opens this page instead of the default Docs page.
-    docs: { page: ComponentPage },
   },
 };
 

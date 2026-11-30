@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect } from "storybook/test";
 import { Switch } from "@fluent.xyz/connect/internal/ui/switch";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const states = {
   Off: () => <Switch aria-label="Quick sign" />,
@@ -15,15 +15,8 @@ const meta: Meta = { title: "Primitives/Switch", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Switch",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof Switch> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { "aria-label": "Quick sign", size: "default", disabled: false },
   argTypes: { size: { control: "inline-radio", options: ["default", "sm"] } },
   render: (args) => <Switch {...args} />,
@@ -33,6 +26,11 @@ export const Playground: StoryObj<typeof Switch> = {
     await userEvent.click(control);
     await expect(control).toBeChecked();
   },
+};
+export const AllStates: Story = {
+  name: "Switch",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const OffDesktop: Story = { name: "Off · Desktop", ...DESKTOP, render: states.Off };
 export const OffMobile: Story = { name: "Off · Mobile", ...MOBILE, render: states.Off };

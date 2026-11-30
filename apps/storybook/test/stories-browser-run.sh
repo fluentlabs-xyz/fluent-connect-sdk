@@ -1,9 +1,9 @@
 #!/bin/sh
-# Runs `test:stories`, the stories as browser tests, and checks that every story of the
-# primitives and of the widget components that load their own data ran and passed: the run exits
-# 0, no test failed, each of those components has a story entry in storybook-static/index.json,
-# and each such entry has a passed test of the same name in its story file. Prints every story
-# without one and exits 1; exits 2 when the index is missing.
+# Runs `test:stories`, the stories as browser tests, and checks that every story ran and passed:
+# the run exits 0, no test failed, each widget component that loads its own data has a story
+# entry in storybook-static/index.json, and every story entry of the index has a passed test of
+# the same name in its story file. Prints every story without one and exits 1; exits 2 when the
+# index is missing.
 #
 #   sh test/stories-browser-run.sh      from apps/storybook, after the Storybook build
 set -eu
@@ -36,7 +36,7 @@ if [ ! -f "$REPORT" ]; then
   exit 1
 fi
 
-# Each data-loading component with no story, then each Primitives/ or data-loading story, as
+# Each data-loading component with no story, then each story of the index, as
 # "<story file name>\t<story name>", that has no passed test of that name in that file.
 out=$(jq -r --slurpfile report "$REPORT" --argjson scope "$DATA_LOADING" '
   [$report[0].testResults[] | (.name | split("/") | last) as $file
@@ -47,7 +47,7 @@ out=$(jq -r --slurpfile report "$REPORT" --argjson scope "$DATA_LOADING" '
       | select(any($index.entries[]; .type == "story" and .title == $t) | not)
       | "no story: \($t)"),
     (.entries[]
-      | select(.type == "story" and ((.title | startswith("Primitives/")) or (.title | IN($scope[]))))
+      | select(.type == "story")
       | ((.importPath | split("/") | last) + "\t" + .name) as $key
       | select(IN($passed[]; $key) | not)
       | "no passed browser test: \(.id)")

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { BridgeActivityDetail } from "@fluent.xyz/connect/internal/bridge/BridgeActivityDetail";
 
 import { EXTERNAL_WALLET, track } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 import { ROW_USD, ROWS } from "./rows";
 
 type Row = keyof typeof ROWS;
@@ -41,18 +41,16 @@ const meta: Meta = { title: "Bridging/BridgeActivityDetail", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "BridgeActivityDetail",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleDetail> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { row: "Completed deposit" },
   argTypes: { row: { control: "select", options: Object.keys(ROWS) } },
   render: (args) => <ExampleDetail {...args} />,
+};
+export const AllStates: Story = {
+  name: "BridgeActivityDetail",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const CompletedDepositDesktop: Story = {
   name: "Completed deposit · Desktop",

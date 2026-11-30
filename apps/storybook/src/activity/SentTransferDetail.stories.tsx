@@ -3,7 +3,7 @@ import { SentTransferDetail } from "@fluent.xyz/connect/internal/components/Sent
 import type { FluentPendingTransfer } from "@fluent.xyz/connect/internal/widget/tokenTransfer";
 
 import { COUNTERPARTY, FLUENT_ID, hash, priceOf, token, track } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const pending: FluentPendingTransfer = {
   id: "send-1",
@@ -54,18 +54,16 @@ const meta: Meta = { title: "Activity/SentTransferDetail", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "SentTransferDetail",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleDetail> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { amount: "40", symbol: "USDnr", sent: true },
   argTypes: { symbol: { control: "select", options: ["ETH", "USDnr", "BLEND"] } },
   render: (args) => <ExampleDetail {...args} />,
+};
+export const AllStates: Story = {
+  name: "SentTransferDetail",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const PendingDesktop: Story = {
   name: "Pending · Desktop",

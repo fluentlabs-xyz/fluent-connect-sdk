@@ -3,7 +3,7 @@ import { expect, screen, waitFor } from "storybook/test";
 import { useEffect, useState } from "react";
 import { Toaster, createToastManager } from "@fluent.xyz/connect/internal/ui/toast";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 type ToastOptions = Parameters<ReturnType<typeof createToastManager>["add"]>[0];
 
@@ -45,15 +45,8 @@ const meta: Meta = { title: "Primitives/Toast", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Toast",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<ToastOptions> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { type: "success", title: "Sent", description: "The transfer is confirmed." },
   argTypes: {
     type: { control: "select", options: ["success", "info", "warning", "error", "loading"] },
@@ -66,6 +59,11 @@ export const Playground: StoryObj<ToastOptions> = {
     await userEvent.click(await screen.findByRole("button", { name: "Close toast" }));
     await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
   },
+};
+export const AllStates: Story = {
+  name: "Toast",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 import { Spinner } from "@fluent.xyz/connect/internal/ui/spinner";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const states = {
   Default: () => <Spinner />,
@@ -19,17 +19,15 @@ const meta: Meta = { title: "Primitives/Spinner", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Spinner",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof Spinner> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { className: "size-6", strokeWidth: 2 },
   render: (args) => <Spinner {...args} />,
+};
+export const AllStates: Story = {
+  name: "Spinner",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

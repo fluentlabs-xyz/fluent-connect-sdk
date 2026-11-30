@@ -5,7 +5,7 @@ import {
   getAmountFontStyle,
 } from "@fluent.xyz/connect/internal/components/AmountForm";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 /** The card as Send lays it out: the label, the figure's input, and a balance line under it. */
 function ExampleAmountCard({
@@ -51,17 +51,15 @@ const meta: Meta = { title: "Tokens/AmountCard", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "AmountCard",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleAmountCard> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { label: "You send", amount: "25.5", footer: "Balance: 120 USDnr" },
   render: (args) => <ExampleAmountCard {...args} />,
+};
+export const AllStates: Story = {
+  name: "AmountCard",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const EmptyDesktop: Story = { name: "Empty · Desktop", ...DESKTOP, render: states.Empty };
 export const EmptyMobile: Story = { name: "Empty · Mobile", ...MOBILE, render: states.Empty };

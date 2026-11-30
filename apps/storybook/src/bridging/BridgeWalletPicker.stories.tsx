@@ -5,7 +5,7 @@ import { getFluentBridgeRoute } from "@fluent.xyz/connect/internal/bridge/route"
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 import { createConfig, http, WagmiProvider } from "wagmi";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const foundRoute = getFluentBridgeRoute("testnet");
 if (!foundRoute) throw new Error("BridgeWalletPicker stories: no testnet bridge route");
@@ -54,17 +54,15 @@ const meta: Meta = {
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "BridgeWalletPicker",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExamplePicker> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { label: "Connect a wallet" },
   render: (args) => <ExamplePicker {...args} />,
+};
+export const AllStates: Story = {
+  name: "BridgeWalletPicker",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const WalletButtonDesktop: Story = {
   name: "Wallet button · Desktop",

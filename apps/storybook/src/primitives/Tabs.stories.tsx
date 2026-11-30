@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect } from "storybook/test";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@fluent.xyz/connect/internal/ui/tabs";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 function ExampleTabs({
   variant = "default",
@@ -42,15 +42,8 @@ const meta: Meta = { title: "Primitives/Tabs", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Tabs",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleTabs> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { variant: "default", orientation: "horizontal", disableActivity: false },
   argTypes: {
     variant: { control: "inline-radio", options: ["default", "line"] },
@@ -63,6 +56,11 @@ export const Playground: StoryObj<typeof ExampleTabs> = {
     await expect(activity).toHaveAttribute("aria-selected", "true");
     await expect(canvas.getByText("Your activity.")).toBeVisible();
   },
+};
+export const AllStates: Story = {
+  name: "Tabs",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

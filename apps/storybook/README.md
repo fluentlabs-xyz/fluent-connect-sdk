@@ -27,16 +27,23 @@ where they do inside `<FluentWidget>`.
   component its name. The primitives of `packages/connect/src/components/ui/` are under
   `Primitives/`, for example `Primitives/Button`.
 - **AllStates.** Each component has one story exported as `AllStates` (its id ends in
-  `--all-states`) and named after the component (`name: "Button"`). It is a gallery: one panel per state, headed by the state's name and
-  holding two `iframe`s side by side, `Desktop 1280` and `Mobile 390`, each opening that state's
-  `· Desktop` or `· Mobile` story (`iframe.html?id=<story id>&viewMode=story`). Each frame lays the
-  story out at its full width, so media queries follow the frame and not the window, then draws it
-  at half size, cropped to what the story drew, with a link that opens the story at full size.
-  `StatePanels` in `src/states.tsx` draws it from the story's `title`, passed from the story
-  context, and the same `states` record the other stories render:
-  `render: (_args, { title }) => <StatePanels title={title} states={states} />`. The story spreads
-  `GALLERY` from `src/states.tsx`, which turns off its Controls and Actions panels: the frames take
-  no args and fire no actions, so both panels would be empty.
+  `--all-states`) and named after the component (`name: "Button"`). It shows the gallery: one panel
+  per state, headed by the state's name and holding two `iframe`s side by side, `Desktop 1280` and
+  `Mobile 390`, each opening that state's `· Desktop` or `· Mobile` story
+  (`iframe.html?id=<story id>&viewMode=story`). Each frame lays the story out at its full width, so
+  media queries follow the frame and not the window, then draws it at half size, cropped to what
+  the story drew, with a link that opens the story at full size. Below the gallery it shows the
+  live instance, the component as the file's `Playground` story draws it. `componentEntry` in
+  `src/states.tsx` builds both from the same `states` record the other stories render and from the
+  `Playground` story, so `AllStates` is written below `Playground`:
+
+  ```tsx
+  export const AllStates: Story = {
+    name: "Button",
+    tags: ["dev"],
+    ...componentEntry(states, Playground),
+  };
+  ```
 - **Playground.** Each component has one story named `Playground`, whose `args` set the
   component's props, so the Controls panel edits them live. Its
   `argTypes` give a select or a radio to a prop that takes one of a few values. A prop the
@@ -47,13 +54,11 @@ where they do inside `<FluentWidget>`.
   `name` field. Spread `DESKTOP` or `MOBILE` from `src/states.tsx` into the story to set its
   viewport.
 - **Sidebar tags.** The meta sets `tags: ["!dev"]`, so no story of the file is listed in the
-  sidebar, and the `AllStates` and `Playground` stories set `tags: ["autodocs"]`, which gives the
-  component its Docs page (`@storybook/addon-docs`, id `<group>-<component>--docs`). That Docs page
-  is the component's one sidebar entry: Storybook shows a component whose only entry is a Docs page
-  as a single item under the component's name, and clicking it opens the component page below. The
-  render test and direct links still reach every story. Write the tags literally: Storybook reads
-  them from the source and does not follow a spread. Do not put `autodocs` on the meta, where every
-  state story would inherit it.
+  sidebar, and the `AllStates` story sets `tags: ["dev"]`, which lists it back. Storybook shows a
+  component whose only listed entry is one story as a single item under the component's name: the
+  component entry below. The render test, the browser tests and direct links still reach every
+  story. Write the name and tags literally: Storybook reads them from the source and does not follow
+  a spread. No story carries `autodocs`, so the Storybook has no Docs page.
 - **Accessibility rules.** A story that must break an axe-core rule disables it in
   `parameters.a11y.config.rules`, with a comment giving the reason beside the rule's id, for
   example:
@@ -95,18 +100,22 @@ where they do inside `<FluentWidget>`.
   `src/wagmiStub.tsx`; `parameters.externalWallet: true` connects the fixture External wallet
   through wagmi's `mock` connector, and `parameters.wagmi: false` renders the story with no wagmi.
 
-## The component page
+## The component entry
 
-The sidebar entry of each component opens one page, `ComponentPage` in `src/ComponentPage.tsx`,
-which `.storybook/preview.tsx` sets as `parameters.docs.page`. From top to bottom it shows:
+The sidebar entry of each component is its `--all-states` story, the `AllStates` export. From top
+to bottom it shows:
 
-1. **Gallery**: the `AllStates` story, the gallery of every state at Desktop and Mobile width. Its
-   frames stay live: each is an `iframe` of a state's `· Desktop` or `· Mobile` story.
-2. **Playground**: the `Playground` story with its Controls, which edit its `args` live.
-3. **Props**: the props table of the `Playground` story's args, with their types and defaults.
+1. **The gallery** of every state at Desktop and Mobile width. Its frames stay live: each is an
+   `iframe` of a state's `· Desktop` or `· Mobile` story.
+2. **The live instance**, under the `Playground` heading: the component as the file's `Playground`
+   story draws it, from the story's `args`.
 
-The page reads the two stories from the story file by their export names, `AllStates` and
-`Playground`, so a new story file follows the conventions above to get its page.
+The story takes the `Playground`'s args, argTypes and parameters, so its Controls panel lists the
+component's props and edits the live instance. The `Playground` story keeps its own `play`
+function, which the browser tests run.
+
+The preview's wrapper fills the viewport only in the story view mode (`min-h-screen`). A story
+rendered inline in the docs view mode is only as tall as its content.
 
 ## A quiet UI
 
@@ -141,10 +150,11 @@ browser. The render test runs the same axe-core over every story in jsdom, as de
 story file needs no edit to the test. It renders each story in jsdom with the project annotations
 of `.storybook/preview.tsx` and checks that the story mounts, logs no `console.error`, requests
 only URLs its stubs answer, sets the viewport its name promises, that each `Playground` story has
-args, and that each `AllStates` story turns off Controls and Actions and has one panel per
-`· Desktop` state holding a `Desktop 1280` and a `Mobile 390` frame of that
-state's stories, 1280 px and 390 px wide. It also renders each primitive's component page as
-Storybook renders a Docs page and checks its three regions, in order, and their content. jsdom loads no frame's document, so the test reads each
+args, and that each `AllStates` story has one panel per `· Desktop` state holding a
+`Desktop 1280` and a `Mobile 390` frame of that state's stories, 1280 px and 390 px wide. For each
+`AllStates` story it also checks that the live instance (`data-live-instance`) comes below the
+gallery, that the story declares the `Playground`'s args and argTypes and keeps its Controls panel
+on, and that changing an arg that changes the `Playground` changes the live instance as well. jsdom loads no frame's document, so the test reads each
 frame's `src`, label and width, not what it shows.
 
 After each story renders, the test runs axe-core over the page with the WCAG 2.0 and 2.1 level A

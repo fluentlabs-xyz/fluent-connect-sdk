@@ -7,7 +7,7 @@ import {
 } from "@fluent.xyz/connect/internal/components/ConnectBranches";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 /** The panel at the connect dialog's width, holding the Fluent methods it is given. */
 function ExampleBranch({
@@ -65,18 +65,16 @@ const meta: Meta = { title: "Connect/FluentBranch", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "FluentBranch",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof ExampleBranch> = {
   parameters: WALLET_ROW,
   name: "Playground",
-  tags: ["autodocs"],
   args: { methods: ["Continue with email", "Continue with X"], withWalletRow: true },
   render: (args) => <ExampleBranch {...args} />,
+};
+export const AllStates: Story = {
+  name: "FluentBranch",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const OneMethodDesktop: Story = {
   name: "One method · Desktop",

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn } from "storybook/test";
 import { Button } from "@fluent.xyz/connect/internal/ui/button";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const states = {
   Default: () => <Button>Continue</Button>,
@@ -17,15 +17,8 @@ const meta: Meta = { title: "Primitives/Button", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Button",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof Button> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: {
     children: "Continue",
     variant: "default",
@@ -45,6 +38,11 @@ export const Playground: StoryObj<typeof Button> = {
     await userEvent.click(canvas.getByRole("button", { name: "Continue" }));
     await expect(args.onClick).toHaveBeenCalledOnce();
   },
+};
+export const AllStates: Story = {
+  name: "Button",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",

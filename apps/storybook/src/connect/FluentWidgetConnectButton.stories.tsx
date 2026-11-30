@@ -4,7 +4,7 @@ import { FluentWidgetConnectButton } from "@fluent.xyz/connect/internal/componen
 import { formatAddress } from "@fluent.xyz/connect/internal/utils/formatAddress";
 
 import { FLUENT_ID, X_PICTURE } from "../fixtures";
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const noop = () => {};
 
@@ -28,15 +28,8 @@ const meta: Meta = { title: "Connect/FluentWidgetConnectButton", tags: ["!dev"] 
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "FluentWidgetConnectButton",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof FluentWidgetConnectButton> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: {
     connected: true,
     pending: false,
@@ -48,6 +41,11 @@ export const Playground: StoryObj<typeof FluentWidgetConnectButton> = {
     await userEvent.click(canvas.getByRole("button"));
     await expect(args.onClick).toHaveBeenCalledOnce();
   },
+};
+export const AllStates: Story = {
+  name: "FluentWidgetConnectButton",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const DisconnectedDesktop: Story = {
   name: "Disconnected · Desktop",

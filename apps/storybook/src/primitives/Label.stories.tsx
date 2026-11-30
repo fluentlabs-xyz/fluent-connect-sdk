@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Label } from "@fluent.xyz/connect/internal/ui/label";
 import { Switch } from "@fluent.xyz/connect/internal/ui/switch";
 
-import { DESKTOP, GALLERY, MOBILE, StatePanels } from "../states";
+import { componentEntry, DESKTOP, MOBILE } from "../states";
 
 const states = {
   Default: () => <Label>Amount</Label>,
@@ -24,17 +24,15 @@ const meta: Meta = { title: "Primitives/Label", tags: ["!dev"] };
 export default meta;
 type Story = StoryObj;
 
-export const AllStates: Story = {
-  name: "Label",
-  tags: ["autodocs"],
-  ...GALLERY,
-  render: (_args, { title }) => <StatePanels title={title} states={states} />,
-};
 export const Playground: StoryObj<typeof Label> = {
   name: "Playground",
-  tags: ["autodocs"],
   args: { children: "Amount" },
   render: (args) => <Label {...args} />,
+};
+export const AllStates: Story = {
+  name: "Label",
+  tags: ["dev"],
+  ...componentEntry(states, Playground),
 };
 export const DefaultDesktop: Story = {
   name: "Default · Desktop",
