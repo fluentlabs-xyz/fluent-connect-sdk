@@ -1,9 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { WalletMenuActionCard } from "@fluent.xyz/connect/internal/components/WalletMenuActionCard";
-import type { FluentStoredSession } from "@fluent.xyz/connect/internal/core/config";
 import { useState } from "react";
 
-import { COUNTERPARTY, EXTERNAL_WALLET, FLUENT_ID, track, WIDGET_CONFIG } from "../fixtures";
+import { EXTERNAL_WALLET, FLUENT_ID_SESSION, track, WIDGET_CONFIG } from "../fixtures";
 import { type NetworkStub, withNetworkStubs } from "../networkStubs";
 import {
   EXPLORER_STUBS,
@@ -22,21 +21,6 @@ import { componentEntry, DESKTOP, MOBILE } from "../states";
  * service or the explorer: the balances come from the fixtures, or the RPC fails or stalls in the
  * states that say so, and the explorer lists nothing.
  */
-
-/** A Widget session for the fixture Fluent ID, holding no real token. */
-const SESSION: FluentStoredSession = {
-  app: {
-    mode: "origin",
-    origin: "https://storybook.invalid",
-    installationId: "storybook",
-    appName: "Fluent Chess",
-  },
-  user: { id: "storybook-user" },
-  wallet: { smartAccountAddress: FLUENT_ID, signerAddress: COUNTERPARTY },
-  scopes: ["openid", "profile", "wallet"],
-  issuedAt: Date.parse("2026-09-25T10:00:00Z") / 1000,
-  idToken: "storybook.not-a-real-token.signature",
-};
 
 const noop = () => {};
 
@@ -60,7 +44,7 @@ function ExampleCard({
   const [panel, setPanel] = useState(startPanel);
   const [gasPaymentToken, setGasPaymentToken] = useState("ETH");
   const [silentSigning, setSilentSigning] = useState(true);
-  const session = signedIn ? SESSION : null;
+  const session = signedIn ? FLUENT_ID_SESSION : null;
   return (
     <div className="dark flex w-full max-w-sm flex-col text-foreground">
       <WalletMenuActionCard

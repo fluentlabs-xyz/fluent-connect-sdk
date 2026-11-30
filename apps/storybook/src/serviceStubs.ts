@@ -7,7 +7,16 @@ import {
   getFluentExplorerBaseUrl,
 } from "@fluent.xyz/connect/internal/core/network";
 
-import { BALANCES, EXTERNAL_WALLET, FLUENT_ID, hash, TOKENS, USD_PRICES } from "./fixtures";
+import {
+  BALANCES,
+  COUNTERPARTY,
+  EXTERNAL_WALLET,
+  FLUENT_ID,
+  hash,
+  TOKENS,
+  token,
+  USD_PRICES,
+} from "./fixtures";
 import type { NetworkStub, NetworkStubRequest } from "./networkStubs";
 
 /*
@@ -202,6 +211,31 @@ export const EXPLORER_STUBS: NetworkStub[] = [
     url: `${getFluentExplorerBaseUrl("testnet")}/api/`,
     body: { items: [], next_page_params: null },
   },
+];
+
+/**
+ * The testnet explorer listing one transfer for the fixture Fluent ID, 25 USDnr received from the
+ * counterparty, and otherwise answering as `EXPLORER_STUBS` does.
+ */
+export const EXPLORER_ACTIVITY_STUBS: NetworkStub[] = [
+  {
+    url: `${getFluentExplorerBaseUrl("testnet")}/api/v2/addresses/${FLUENT_ID}/token-transfers`,
+    body: {
+      items: [
+        {
+          transaction_hash: hash("a1"),
+          log_index: 0,
+          timestamp: "2026-09-24T14:05:00Z",
+          from: { hash: COUNTERPARTY },
+          to: { hash: FLUENT_ID },
+          token: { symbol: "USDnr", address_hash: token("USDnr").address },
+          total: { value: "25000000", decimals: "6" },
+        },
+      ],
+      next_page_params: null,
+    },
+  },
+  ...EXPLORER_STUBS,
 ];
 
 /** The testnet bridge route: Ethereum's test chain to Fluent testnet. */

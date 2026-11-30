@@ -5,7 +5,8 @@
  * Storybook's portable stories with the project annotations of `.storybook/preview.tsx`: it
  * mounts, logs no `console.error`, requests only what it stubs, sets the viewport its name
  * promises, and each component's `AllStates` story shows one panel per state holding an `iframe` of
- * that state's `· Desktop` story and one of its `· Mobile` story, with the Controls panel on and
+ * that state's `· Desktop` story and one of its `· Mobile` story, a story named `Walk: …` being a
+ * walk and not a state, with the Controls panel on and
  * args to edit; each component's `Playground` story sets props through its `args`; and axe-core
  * finds no WCAG 2.1 A or AA violation in what it drew, but for the rules its
  * `parameters.a11y.config.rules` disables, each beside a comment giving the reason. jsdom loads no
@@ -65,10 +66,13 @@ const DATA_LOADING_COMPONENTS = [
   "Connect/InlineConnectModal",
 ];
 
+/** The screens: the widget's components assembled as the widget assembles them. */
+const SCREENS = ["Screens/Account"];
+
 /**
  * The story titles the convention checks hold to: the primitives of
  * `packages/connect/src/components/ui/`, the widget product components that render from props,
- * then those that load their own data.
+ * then those that load their own data, then the screens.
  */
 const COMPONENTS = [
   "Primitives/Button",
@@ -103,6 +107,7 @@ const COMPONENTS = [
   "Bridging/DepositSteps",
   "Bridging/SwapperOnRampDialog",
   ...DATA_LOADING_COMPONENTS,
+  ...SCREENS,
 ];
 
 /** The RPC URLs of the Fluent chains and of each bridge route's source chain, on both Networks. */
@@ -762,7 +767,8 @@ describe("the stories under apps/storybook", () => {
       const states = [
         ...new Set(
           stories.flatMap((story) => {
-            const match = /^(.+) · Desktop$/.exec(story.name);
+            // A walk's story plays over a state; it is not a state of the gallery.
+            const match = /^(?!Walk: )(.+) · Desktop$/.exec(story.name);
             return match ? [match[1]] : [];
           }),
         ),

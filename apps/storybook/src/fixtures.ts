@@ -6,7 +6,10 @@ import {
 } from "@fluent.xyz/connect-sdk";
 import type { ActivityPriceLookup } from "@fluent.xyz/connect/internal/components/WalletMenuActivity";
 import type { FluentAnalyticsTrack } from "@fluent.xyz/connect/internal/core/analytics";
-import type { FluentWidgetConfig } from "@fluent.xyz/connect/internal/core/config";
+import type {
+  FluentStoredSession,
+  FluentWidgetConfig,
+} from "@fluent.xyz/connect/internal/core/config";
 import type { FluentWidgetAccount } from "@fluent.xyz/connect/internal/widget/batchOperation";
 
 /*
@@ -96,6 +99,21 @@ export const FLUENT_ID_ACCOUNT: FluentWidgetAccount = {
   executionStatus: "ready",
   type: "smart",
   capabilities: { atomicBatch: true, erc20Gas: true },
+};
+
+/** A Widget session for the fixture Fluent ID, holding no real token. */
+export const FLUENT_ID_SESSION: FluentStoredSession = {
+  app: {
+    mode: "origin",
+    origin: "https://storybook.invalid",
+    installationId: "storybook",
+    appName: "Fluent Chess",
+  },
+  user: { id: "storybook-user" },
+  wallet: { smartAccountAddress: FLUENT_ID, signerAddress: COUNTERPARTY },
+  scopes: ["openid", "profile", "wallet"],
+  issuedAt: Date.parse("2026-09-25T10:00:00Z") / 1000,
+  idToken: "storybook.not-a-real-token.signature",
 };
 
 /** The Widget account of a connected External wallet. */

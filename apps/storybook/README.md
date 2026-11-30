@@ -52,7 +52,11 @@ where they do inside `<FluentWidget>`.
 - **· Desktop and · Mobile.** Every other story shows one state at one width and comes in a pair:
   `<State> · Desktop` at 1280 px and `<State> · Mobile` at 390 px, the name set in the story's
   `name` field. Spread `DESKTOP` or `MOBILE` from `src/states.tsx` into the story to set its
-  viewport.
+  viewport. A state story has no `play` function, so each gallery frame shows the state as it
+  loads.
+- **Walks.** A screen may add walk stories: a pair `Walk: <walk> · Desktop` and
+  `Walk: <walk> · Mobile` whose `play` function clicks through the screen as a person would. A walk
+  is not a state: it has no panel in the gallery, and the browser tests run it at both widths.
 - **Sidebar tags.** The meta sets `tags: ["!dev"]`, so no story of the file is listed in the
   sidebar, and the `AllStates` story sets `tags: ["dev"]`, which lists it back. Storybook shows a
   component whose only listed entry is one story as a single item under the component's name: the
@@ -116,6 +120,28 @@ function, which the browser tests run.
 
 The preview's wrapper fills the viewport only in the story view mode (`min-h-screen`). A story
 rendered inline in the docs view mode is only as tall as its content.
+
+## Screens
+
+The `Screens/` group shows the widget's components assembled as the widget assembles them, so a
+person can click through them together. It holds one title, `Screens/Account`
+(`src/screens/Account.stories.tsx`): the opened widget, `FluentAccountDrawer` holding the wallet
+menu card, the Review or the Bridge page by tab, with the tab, the Home panel, the Review and the
+sent transfer held in the story. Its seven states are Tokens, Send, Review, Transfer, Activity,
+Bridge and Settings, each the screen the drawer opens on; its `Playground` takes the `account`
+(a Fluent ID, alone or with an External wallet) and the `screen` to open on.
+
+It does not mount `FluentWidget` or `FluentWidgetContent`, which need Privy, ZeroDev and Reown. The
+navigation between screens repeats `FluentWidgetContent`'s instead: the page titles and Back
+targets come from `WALLET_MENU_SUB_PAGES`, Back and closing the drawer return to the tab a page was
+opened from, a Review returns where it was opened from when cancelled, and a confirmed Send opens
+its Transfer page. A change to that navigation in `FluentWidgetContent` is repeated in the story
+by hand. Nothing signs, sends or logs in: a confirmed Send stays Pending, the Bridge page stops at
+the form, and Disconnect closes the drawer.
+
+Its walks are the `play` functions of `test/account-walks.ts`, each bound to a `Walk:` pair, and
+`test/account-screen.test.ts` holds each pair to its walk. `sh test/account-walks-run.sh "<walk>"`
+runs the named walks in the browser and checks both widths passed.
 
 ## A quiet UI
 
@@ -207,6 +233,6 @@ jsdom render test and starts no browser.
   | `color-contrast` | `Bridging/DepositSteps` | The steps' captions and a waiting step's label sit below 4.5:1. |
   | `color-contrast` | `Connect/FluentBranch` | The wallet row's note is 4.42:1. |
   | `color-contrast` | `Connect/InlineConnectModal` | The SDK version badge under the dialog is 3.18:1. |
-  | `definition-list`, `dlitem` | `Review/TransactionReviewScreen` | Each call's row is wrapped in a `div` inside the calls `dl`. |
-  | `label-content-name-mismatch` | `Tokens/SendTokenForm`, `Bridging/BridgeForm`, `Bridging/BridgeScreen` | The token pill's `aria-label` leaves out the symbol it shows. |
-  | `button-name` | `Wallet menu/WalletMenuActionCard` (`Settings`) | The Gas payment select's trigger has no accessible name. |
+  | `definition-list`, `dlitem` | `Review/TransactionReviewScreen`, `Screens/Account` (`Review`) | Each call's row is wrapped in a `div` inside the calls `dl`. |
+  | `label-content-name-mismatch` | `Tokens/SendTokenForm`, `Bridging/BridgeForm`, `Bridging/BridgeScreen`, `Screens/Account` (`Send`, `Bridge`) | The token pill's `aria-label` leaves out the symbol it shows. |
+  | `button-name` | `Wallet menu/WalletMenuActionCard` (`Settings`), `Screens/Account` (`Settings`) | The Gas payment select's trigger has no accessible name. |

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks the story index the static build writes, storybook-static/index.json, for the widget
-# product components: those that render from props, then those that load their own data. Prints
+# product components: those that render from props, then those that load their own data, then the
+# screens. Prints
 # every offender and exits 1 when there is one; exits 2 when the index is missing.
 #
 #   sh test/components-index-json.sh present      each component has at least one story
@@ -27,7 +28,7 @@ TITLES='["Connect/AccountAvatar","Connect/FluentWidgetConnectButton","Connect/Fl
 "Bridging/DepositSteps","Bridging/SwapperOnRampDialog",
 "Wallet menu/WalletMenuActionCard","Wallet menu/WalletMenuActivity",
 "Wallet menu/WalletMenuTokenList","Tokens/AddTokenForm","Bridging/BridgeForm",
-"Bridging/BridgeScreen","Connect/InlineConnectModal"]'
+"Bridging/BridgeScreen","Connect/InlineConnectModal","Screens/Account"]'
 CARD="Wallet menu/WalletMenuActionCard"
 
 case "${1:-}" in
