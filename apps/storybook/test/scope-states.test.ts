@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  *
- * The named states FLU-1794's acceptance criteria ask of two widget product components, read from
+ * The named states the Storybook must show for two widget product components, read from
  * the story files under `apps/storybook` through Storybook's portable stories with the project
  * annotations of `.storybook/preview.tsx`: `Tokens/SendTokenForm` has a state whose name starts
  * with `Insufficient balance` and whose render shows the form's insufficient-balance message, and
