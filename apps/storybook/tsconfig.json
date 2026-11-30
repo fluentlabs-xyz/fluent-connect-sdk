@@ -16,6 +16,12 @@
         "../../packages/connect/src/widget/widgetNetworkContext.tsx"
       ],
       "@fluent.xyz/connect/internal/ui/*": ["../../packages/connect/src/components/ui/*"],
+      "@fluent.xyz/connect/internal/components/*": ["../../packages/connect/src/components/*"],
+      "@fluent.xyz/connect/internal/bridge/*": ["../../packages/connect/src/bridge/*"],
+      "@fluent.xyz/connect/internal/widget/*": ["../../packages/connect/src/widget/*"],
+      "@fluent.xyz/connect/internal/core/*": ["../../packages/connect/src/core/*"],
+      "@fluent.xyz/connect/internal/hooks/*": ["../../packages/connect/src/hooks/*"],
+      "@fluent.xyz/connect/internal/utils/*": ["../../packages/connect/src/utils/*"],
       "@fluent.xyz/connect-sdk": ["../../packages/connect-sdk/src/index.ts"],
       "@fluent.xyz/registry": ["../../packages/registry/src/index.ts"]
     },

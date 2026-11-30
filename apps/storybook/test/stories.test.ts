@@ -4,14 +4,14 @@
  * Every story file under `apps/storybook`, found by a glob at run time, renders in jsdom through
  * Storybook's portable stories with the project annotations of `.storybook/preview.tsx`: it
  * mounts, logs no `console.error`, requests only what it stubs, sets the viewport its name
- * promises, and each primitive's `AllStates` story shows one panel per state holding an `iframe` of
+ * promises, and each component's `AllStates` story shows one panel per state holding an `iframe` of
  * that state's `· Desktop` story and one of its `· Mobile` story, with the Controls and Actions
- * panels turned off; each primitive's `Playground` story sets props through its `args`; and axe-core
+ * panels turned off; each component's `Playground` story sets props through its `args`; and axe-core
  * finds no WCAG 2.1 A or AA violation in what it drew, but for the rules its
  * `parameters.a11y.config.rules` disables, each beside a comment giving the reason. jsdom loads no
  * iframe document, so the frames are read by their `src`, label and width, not their content.
  *
- * Each primitive's component page, the Docs page its sidebar entry opens, renders as Storybook's
+ * Each component's page, the Docs page its sidebar entry opens, renders as Storybook's
  * preview renders a CSF docs entry: a `Preview` and a `DocsContext` of `storybook/preview-api`
  * over the story file, and the `parameters.docs` renderer of `@storybook/addon-docs`, with the
  * project annotations Storybook composes for this app. The page shows, from top to bottom, the
@@ -46,20 +46,42 @@ const PROBE_URL = "https://probe.invalid/answer";
 const AXE_PROBE_TITLE = "Render test/Axe probe";
 const UNEXPLAINED_PROBE_TITLE = "Render test/Unexplained axe probe";
 
-/** The components of `packages/connect/src/components/ui/`, by their story titles. */
-const PRIMITIVES = [
-  "Button",
-  "Dialog",
-  "Drawer",
-  "Field",
-  "Label",
-  "Select",
-  "Separator",
-  "Spinner",
-  "Switch",
-  "Tabs",
-  "Toast",
-  "Tooltip",
+/**
+ * The story titles the convention checks hold to: the primitives of
+ * `packages/connect/src/components/ui/`, then the widget product components that render from props.
+ */
+const COMPONENTS = [
+  "Primitives/Button",
+  "Primitives/Dialog",
+  "Primitives/Drawer",
+  "Primitives/Field",
+  "Primitives/Label",
+  "Primitives/Select",
+  "Primitives/Separator",
+  "Primitives/Spinner",
+  "Primitives/Switch",
+  "Primitives/Tabs",
+  "Primitives/Toast",
+  "Primitives/Tooltip",
+  "Connect/AccountAvatar",
+  "Connect/FluentWidgetConnectButton",
+  "Connect/FluentBranch",
+  "Wallet menu/FluentAccountDrawer",
+  "Tokens/AmountCard",
+  "Tokens/SendTokenForm",
+  "Review/ReviewDialog",
+  "Review/TransactionReviewScreen",
+  "Review/SignatureReviewModal",
+  "Activity/FluentActivityDetail",
+  "Activity/SentTransferDetail",
+  "Activity/DepositSwapActivityDetail",
+  "Activity/ActivityTokenTile",
+  "Bridging/HistoryRow",
+  "Bridging/BridgeTokenPicker",
+  "Bridging/BridgeWalletPicker",
+  "Bridging/BridgeActivityDetail",
+  "Bridging/DepositSteps",
+  "Bridging/SwapperOnRampDialog",
 ];
 
 // Long enough for the timers and animations a render schedules to fire, so an error they raise
@@ -520,10 +542,10 @@ function frameStoryId(src: string | null): string | null {
   return opensStory ? url.searchParams.get("id") : null;
 }
 
-/** Each primitive's AllStates panels, with the ids of the `· Desktop` and `· Mobile` story per state. */
+/** Each component's AllStates panels, with the ids of the `· Desktop` and `· Mobile` story per state. */
 function galleries() {
-  return PRIMITIVES.map((component) => {
-    const stories = rendered.filter((story) => story.title === `Primitives/${component}`);
+  return COMPONENTS.map((component) => {
+    const stories = rendered.filter((story) => story.title === component);
     const idOf = (name: string) => stories.find((story) => story.name === name)?.id;
     const panels = stories.find((story) => story.exportName === "AllStates")?.panels ?? [];
     return {
@@ -539,10 +561,10 @@ function galleries() {
   });
 }
 
-/** The primitives with fewer rendered stories than an AllStates story and one Desktop and Mobile pair. */
-const primitivesNotRendered = () =>
-  PRIMITIVES.filter(
-    (component) => rendered.filter((story) => story.title === `Primitives/${component}`).length < 3,
+/** The components with fewer rendered stories than an AllStates story and one Desktop and Mobile pair. */
+const componentsNotRendered = () =>
+  COMPONENTS.filter(
+    (component) => rendered.filter((story) => story.title === component).length < 3,
   );
 
 /** The regions of a component page, by accessible name, in the order they come from the top. */
@@ -551,7 +573,7 @@ const PAGE_REGIONS = ["Gallery", "Playground", "Props"];
 /** The form controls of a Controls table; the props table has none. */
 const CONTROL = "input, select, textarea";
 
-/** A primitive's component page as the page render found it. */
+/** A component's page as the page render found it. */
 type ComponentPage = {
   component: string;
   /** What rendering the page threw, or the story renders it never saw finish. */
@@ -747,20 +769,18 @@ function readFrames(scope: Element): Frame[] {
 }
 
 describe("the stories under apps/storybook", () => {
-  it("include an AllStates story for every primitive", () => {
-    const missing = PRIMITIVES.filter(
+  it("include an AllStates story for every component", () => {
+    const missing = COMPONENTS.filter(
       (component) =>
-        !rendered.some(
-          (story) => story.title === `Primitives/${component}` && story.exportName === "AllStates",
-        ),
+        !rendered.some((story) => story.title === component && story.exportName === "AllStates"),
     );
 
     expect(missing).toEqual([]);
   });
 
   it("show in each AllStates one panel headed by each state of its Desktop stories, and no other", () => {
-    const mismatches = PRIMITIVES.flatMap((component) => {
-      const stories = rendered.filter((story) => story.title === `Primitives/${component}`);
+    const mismatches = COMPONENTS.flatMap((component) => {
+      const stories = rendered.filter((story) => story.title === component);
       const states = [
         ...new Set(
           stories.flatMap((story) => {
@@ -832,8 +852,8 @@ describe("the stories under apps/storybook", () => {
   });
 
   it("mount and complete their render", () => {
-    const failed = PRIMITIVES.flatMap((component) => {
-      const title = `Primitives/${component}`;
+    const failed = COMPONENTS.flatMap((component) => {
+      const title = component;
       const exports = exported.get(title) ?? [];
       if (exports.length < 3) return [`${title}: ${exports.length} stories exported`];
       return exports.flatMap((exportName) => {
@@ -852,14 +872,14 @@ describe("the stories under apps/storybook", () => {
   });
 
   it("log no console.error while they render", () => {
-    expect(primitivesNotRendered()).toEqual([]);
+    expect(componentsNotRendered()).toEqual([]);
     const noisy = rendered.filter((story) => story.errors.length > 0);
 
     expect(noisy.map((story) => `${label(story)}: ${String(story.errors[0]?.[0])}`)).toEqual([]);
   });
 
   it("request only URLs their own stubs answer", () => {
-    expect(primitivesNotRendered()).toEqual([]);
+    expect(componentsNotRendered()).toEqual([]);
     const leaking = rendered.filter((story) => story.unanswered.length > 0);
 
     expect(leaking.map((story) => `${label(story)}: ${story.unanswered.join(", ")}`)).toEqual([]);
@@ -867,9 +887,9 @@ describe("the stories under apps/storybook", () => {
 
   it("set a 1280 px viewport on every Desktop story and a 390 px one on every Mobile story", () => {
     const sized = rendered.filter((story) => / · (Desktop|Mobile)$/.test(story.name));
-    for (const component of PRIMITIVES) {
+    for (const component of COMPONENTS) {
       expect(
-        sized.some((story) => story.title === `Primitives/${component}`),
+        sized.some((story) => story.title === component),
         component,
       ).toBe(true);
     }
@@ -881,10 +901,10 @@ describe("the stories under apps/storybook", () => {
     expect(wrong.map((story) => `${label(story)}: ${story.viewportWidth}`)).toEqual([]);
   });
 
-  it("give every primitive a Playground story whose args set at least one prop", () => {
-    const missing = PRIMITIVES.flatMap((component) => {
+  it("give every component a Playground story whose args set at least one prop", () => {
+    const missing = COMPONENTS.flatMap((component) => {
       const playground = rendered.find(
-        (story) => story.title === `Primitives/${component}` && story.name === "Playground",
+        (story) => story.title === component && story.name === "Playground",
       );
       if (!playground) return [`${component}: no Playground story`];
       return Object.keys(playground.args).length > 0
@@ -896,9 +916,9 @@ describe("the stories under apps/storybook", () => {
   });
 
   it("turn off the Controls and Actions panels on every AllStates gallery", () => {
-    const wrong = PRIMITIVES.flatMap((component) => {
+    const wrong = COMPONENTS.flatMap((component) => {
       const gallery = rendered.find(
-        (story) => story.title === `Primitives/${component}` && story.exportName === "AllStates",
+        (story) => story.title === component && story.exportName === "AllStates",
       );
       if (!gallery) return [`${component}: no AllStates story`];
       return (["controls", "actions"] as const).flatMap((panel) =>
@@ -913,7 +933,7 @@ describe("the stories under apps/storybook", () => {
 
   it("show axe-core no WCAG 2.1 A or AA violation outside the rules they disable with a reason", () => {
     expect(axeLoaded, "axe-core resolves from apps/storybook").toBe(true);
-    expect(primitivesNotRendered()).toEqual([]);
+    expect(componentsNotRendered()).toEqual([]);
     // The probes draw their violations on purpose; the test below reads them.
     const stories = rendered.filter((story) => !story.title.startsWith("Render test/"));
     const failing = stories.flatMap((story) => {
@@ -951,7 +971,7 @@ describe("the stories under apps/storybook", () => {
   });
 });
 
-describe("the component page of each primitive", () => {
+describe("the component page of each component", () => {
   beforeAll(async () => {
     // Storybook renders a page's stories on real timers and reports each with an event.
     vi.useRealTimers();
@@ -960,8 +980,8 @@ describe("the component page of each primitive", () => {
     for (const file of findStoryFiles()) {
       const module = record(await import(/* @vite-ignore */ file));
       const title = String(record(module.default).title);
-      const component = title.replace(/^Primitives\//, "");
-      if (!PRIMITIVES.includes(component) || title !== `Primitives/${component}`) continue;
+      const component = title;
+      if (!COMPONENTS.includes(component)) continue;
       const playgroundId = rendered.find(
         (story) => story.title === title && story.name === "Playground",
       )?.id;
@@ -1012,8 +1032,8 @@ describe("the component page of each primitive", () => {
 
   const pageOf = (component: string) => pages.find((page) => page.component === component);
 
-  it("renders for every primitive with no console.error", () => {
-    const failed = PRIMITIVES.flatMap((component) => {
+  it("renders for every component with no console.error", () => {
+    const failed = COMPONENTS.flatMap((component) => {
       const page = pageOf(component);
       if (!page) return [`${component}: no page rendered`];
       if (page.thrown !== undefined) return [`${component}: ${String(page.thrown)}`];
@@ -1024,7 +1044,7 @@ describe("the component page of each primitive", () => {
   });
 
   it("shows the gallery, then the Playground, then the props table, from top to bottom", () => {
-    const wrong = PRIMITIVES.flatMap((component) => {
+    const wrong = COMPONENTS.flatMap((component) => {
       const regions = pageOf(component)?.regions ?? [];
       return JSON.stringify(regions) === JSON.stringify(PAGE_REGIONS)
         ? []
@@ -1038,7 +1058,7 @@ describe("the component page of each primitive", () => {
     const expected = new Map(
       galleries().map(({ component, panels }) => [component, panels] as const),
     );
-    const wrong = PRIMITIVES.flatMap((component) => {
+    const wrong = COMPONENTS.flatMap((component) => {
       const page = pageOf(component);
       const panels = expected.get(component) ?? [];
       if (!page || page.galleryPanels.length === 0) return [`${component}: no gallery panel`];
@@ -1073,12 +1093,11 @@ describe("the component page of each primitive", () => {
   });
 
   it("holds in the Playground region the Playground story and a Controls row with a control for each arg", () => {
-    const wrong = PRIMITIVES.flatMap((component) => {
+    const wrong = COMPONENTS.flatMap((component) => {
       const page = pageOf(component);
       const args = Object.keys(
-        rendered.find(
-          (story) => story.title === `Primitives/${component}` && story.name === "Playground",
-        )?.args ?? {},
+        rendered.find((story) => story.title === component && story.name === "Playground")?.args ??
+          {},
       );
       if (!page) return [`${component}: no page rendered`];
       const absent = args.filter((arg) => !page.controlRows.includes(arg));
@@ -1095,12 +1114,11 @@ describe("the component page of each primitive", () => {
   });
 
   it("lists in the props table every prop the Playground sets, with no control", () => {
-    const wrong = PRIMITIVES.flatMap((component) => {
+    const wrong = COMPONENTS.flatMap((component) => {
       const page = pageOf(component);
       const args = Object.keys(
-        rendered.find(
-          (story) => story.title === `Primitives/${component}` && story.name === "Playground",
-        )?.args ?? {},
+        rendered.find((story) => story.title === component && story.name === "Playground")?.args ??
+          {},
       );
       if (!page) return [`${component}: no page rendered`];
       const absent = args.filter((arg) => !page.propRows.includes(arg));

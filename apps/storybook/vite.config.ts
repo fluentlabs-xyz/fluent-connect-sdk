@@ -24,6 +24,13 @@ export default defineConfig({
       ),
       // Directory alias: resolves any `internal/ui/<component>` import.
       "@fluent.xyz/connect/internal/ui": source("connect/src/components/ui"),
+      // Directory aliases for the widget's product components and the types their props take.
+      "@fluent.xyz/connect/internal/components": source("connect/src/components"),
+      "@fluent.xyz/connect/internal/bridge": source("connect/src/bridge"),
+      "@fluent.xyz/connect/internal/widget": source("connect/src/widget"),
+      "@fluent.xyz/connect/internal/core": source("connect/src/core"),
+      "@fluent.xyz/connect/internal/hooks": source("connect/src/hooks"),
+      "@fluent.xyz/connect/internal/utils": source("connect/src/utils"),
       "@fluent.xyz/connect-sdk": source("connect-sdk/src/index.ts"),
       "@fluent.xyz/registry": source("registry/src/index.ts"),
     },
