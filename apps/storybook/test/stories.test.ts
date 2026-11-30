@@ -18,8 +18,15 @@
  * regions `Gallery` (the gallery's live frames of the state stories), `Playground` (the story and
  * its Controls) and `Props` (the props table).
  *
+ * Every story of the components that load their own data mounts and completes its render, keeps
+ * the preview's `a11y.test` of `"error"`, and reaches no Privy host; no story leaves a request to
+ * an RPC URL of a Fluent chain or of a bridge route's source chain unanswered, and a probe that
+ * sends one with no stub is reported.
+ *
  * Fakes: the network, a `fetch` and an `XMLHttpRequest` that answer only from the story's
- * `parameters.stubs` (`{ url, status?, body? }`, `url` matched as a prefix of the requested URL).
+ * `parameters.stubs` (`{ url, status?, body? }`, `url` matched as a prefix of the requested URL,
+ * and `body` sent as JSON or, when it is a function, called with the request, `{ url, body }`
+ * with the request's body parsed as JSON, and its return value sent as JSON).
  */
 import {
   existsSync,
@@ -33,6 +40,8 @@ import {
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getFluentBridgeRoute } from "@fluent.xyz/connect/internal/bridge/route";
+import { getFluentChainForNetwork } from "@fluent.xyz/connect/internal/core/network";
 import type { ComponentType } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -42,13 +51,34 @@ const PREVIEW = path.join(APP_DIR, ".storybook", "preview.tsx");
 const PROBE_DIR = path.join(APP_DIR, "tmp", "render-test");
 const PROBE_TITLE = "Render test/Probe";
 const PROBE_URL = "https://probe.invalid/answer";
+// The probe whose stub computes its answer from the request, once through `withNetworkStubs` and
+// once through the fake network alone.
+const COMPUTED_PROBE_TITLE = "Render test/Computed stub probe";
+const COMPUTED_PROBE_URL = "https://probe.invalid/rpc";
+// The probe that sends a JSON-RPC request to the testnet RPC URL and declares no stub for it.
+const UNSTUBBED_RPC_PROBE_TITLE = "Render test/Unstubbed RPC probe";
 // The probe stories that show the axe-core audit is live: each draws an image with no alt text.
 const AXE_PROBE_TITLE = "Render test/Axe probe";
 const UNEXPLAINED_PROBE_TITLE = "Render test/Unexplained axe probe";
 
 /**
+ * The widget product components that load their own data, over RPC, from services or through
+ * Privy, which their stories serve from stubs.
+ */
+const DATA_LOADING_COMPONENTS = [
+  "Wallet menu/WalletMenuActionCard",
+  "Wallet menu/WalletMenuActivity",
+  "Wallet menu/WalletMenuTokenList",
+  "Tokens/AddTokenForm",
+  "Bridging/BridgeForm",
+  "Bridging/BridgeScreen",
+  "Connect/InlineConnectModal",
+];
+
+/**
  * The story titles the convention checks hold to: the primitives of
- * `packages/connect/src/components/ui/`, then the widget product components that render from props.
+ * `packages/connect/src/components/ui/`, the widget product components that render from props,
+ * then those that load their own data.
  */
 const COMPONENTS = [
   "Primitives/Button",
@@ -82,7 +112,27 @@ const COMPONENTS = [
   "Bridging/BridgeActivityDetail",
   "Bridging/DepositSteps",
   "Bridging/SwapperOnRampDialog",
+  ...DATA_LOADING_COMPONENTS,
 ];
+
+/** The RPC URLs of the Fluent chains and of each bridge route's source chain, on both Networks. */
+const RPC_URLS = (["testnet", "mainnet"] as const).flatMap((network) => [
+  ...getFluentChainForNetwork(network).rpcUrls.default.http,
+  ...(getFluentBridgeRoute(network)?.source.rpcUrls.default.http ?? []),
+]);
+
+/** Whether `url` is one of `RPC_URLS` or a URL under one of them. */
+const onRpcUrl = (url: string) =>
+  RPC_URLS.some((rpc) => url.startsWith(rpc) || rpc.startsWith(url));
+
+/** Whether `url`'s host ends in `privy.io`. */
+function onPrivyHost(url: string): boolean {
+  try {
+    return new URL(url).hostname.endsWith("privy.io");
+  } catch {
+    return false;
+  }
+}
 
 // Long enough for the timers and animations a render schedules to fire, so an error they raise
 // counts against the story.
@@ -95,6 +145,9 @@ const JSDOM_BLIND_RULES = ["color-contrast"];
 
 const VIEWPORT_WIDTHS = { Desktop: "1280px", Mobile: "390px" } as const;
 const FRAME_LABELS = { Desktop: "Desktop 1280", Mobile: "Mobile 390" } as const;
+
+/** A request as a stub's `body` function reads it: its URL and its body, parsed as JSON. */
+type StubRequest = { url: string; body: unknown };
 
 type Stub = { url: string; status?: number; body?: unknown };
 
@@ -230,6 +283,25 @@ function stubsOf(parameters: Record<string, unknown>): Stub[] {
   return Array.isArray(stubs) ? (stubs as Stub[]) : [];
 }
 
+/** A request body as a stub reads it: parsed as JSON, else the text itself; none when empty. */
+function parsedBody(text: string | undefined): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** The JSON text a stub answers `request` with: its `body`, or what its `body` function returns. */
+function answerText(stub: Stub, request: StubRequest): string {
+  const body =
+    typeof stub.body === "function"
+      ? (stub.body as (request: StubRequest) => unknown)(request)
+      : stub.body;
+  return JSON.stringify(body ?? null);
+}
+
 /** Installs the network fake for one story; returns the URLs no stub answered. */
 function fakeNetwork(stubs: Stub[]): string[] {
   const unanswered: string[] = [];
@@ -240,11 +312,17 @@ function fakeNetwork(stubs: Stub[]): string[] {
     return stub;
   };
 
-  const fakeFetch = async (input: RequestInfo | URL): Promise<Response> => {
+  const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const stub = answer(url);
     if (!stub) throw new TypeError(`No stub answers ${url}`);
-    return new Response(JSON.stringify(stub.body ?? null), {
+    const text =
+      typeof init?.body === "string"
+        ? init.body
+        : typeof input === "object" && "clone" in input
+          ? await input.clone().text()
+          : undefined;
+    return new Response(answerText(stub, { url, body: parsedBody(text) }), {
       status: stub.status ?? 200,
       headers: { "content-type": "application/json" },
     });
@@ -267,14 +345,18 @@ function fakeNetwork(stubs: Stub[]): string[] {
       return "content-type: application/json";
     }
     abort() {}
-    send() {
+    send(body?: unknown) {
       const stub = answer(this.url);
+      const request = {
+        url: this.url,
+        body: parsedBody(typeof body === "string" ? body : undefined),
+      };
       queueMicrotask(() => {
         this.readyState = 4;
         const event = new Event(stub ? "load" : "error");
         if (stub) {
           this.status = stub.status ?? 200;
-          this.responseText = JSON.stringify(stub.body ?? null);
+          this.responseText = answerText(stub, request);
           this.onload?.(event);
         } else {
           this.onerror?.(event);
@@ -319,6 +401,78 @@ export const Probe = {
   parameters: { stubs: [{ url: ${JSON.stringify(PROBE_URL)}, status: 203, body: {} }] },
   render: () => createElement(ProbeView),
 };
+`,
+  );
+  writeFileSync(
+    path.join(PROBE_DIR, "ComputedProbe.stories.tsx"),
+    `import { createElement, useEffect, useState } from "react";
+
+import { withNetworkStubs } from "../../src/networkStubs";
+
+function ProbeView() {
+  const [text, setText] = useState("probe waiting");
+  useEffect(() => {
+    fetch(${JSON.stringify(COMPUTED_PROBE_URL)}, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "eth_chainId", params: [] }),
+    })
+      .then((response) => response.json())
+      .then(
+        (answer) => setText(\`probe computed \${answer.id} \${answer.result}\`),
+        () => setText("probe failed"),
+      );
+  }, []);
+  return createElement("p", null, text);
+}
+
+const stubs = [
+  {
+    url: ${JSON.stringify(COMPUTED_PROBE_URL)},
+    body: (request) => ({
+      jsonrpc: "2.0",
+      id: request.body.id,
+      result: \`answer to \${request.body.method} at \${request.url}\`,
+    }),
+  },
+];
+
+export default { title: ${JSON.stringify(COMPUTED_PROBE_TITLE)}, parameters: { stubs } };
+
+export const ThroughDecorator = {
+  name: "Through withNetworkStubs",
+  decorators: [withNetworkStubs],
+  render: () => createElement(ProbeView),
+};
+
+export const ThroughFake = {
+  name: "Through the fake network",
+  render: () => createElement(ProbeView),
+};
+`,
+  );
+  writeFileSync(
+    path.join(PROBE_DIR, "UnstubbedRpcProbe.stories.tsx"),
+    `import { createElement, useEffect, useState } from "react";
+
+function ProbeView() {
+  const [text, setText] = useState("probe waiting");
+  useEffect(() => {
+    fetch(${JSON.stringify(RPC_URLS[0])}, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
+    }).then(
+      () => setText("probe answered"),
+      () => setText("probe refused"),
+    );
+  }, []);
+  return createElement("p", null, text);
+}
+
+export default { title: ${JSON.stringify(UNSTUBBED_RPC_PROBE_TITLE)} };
+
+export const UnstubbedRpc = { name: "Unstubbed RPC", render: () => createElement(ProbeView) };
 `,
   );
   writeFileSync(
@@ -880,7 +1034,10 @@ describe("the stories under apps/storybook", () => {
 
   it("request only URLs their own stubs answer", () => {
     expect(componentsNotRendered()).toEqual([]);
-    const leaking = rendered.filter((story) => story.unanswered.length > 0);
+    // The unstubbed RPC probe leaves its request unanswered on purpose; the RPC test reads it.
+    const leaking = rendered.filter(
+      (story) => story.unanswered.length > 0 && story.title !== UNSTUBBED_RPC_PROBE_TITLE,
+    );
 
     expect(leaking.map((story) => `${label(story)}: ${story.unanswered.join(", ")}`)).toEqual([]);
   });
@@ -968,6 +1125,88 @@ describe("the stories under apps/storybook", () => {
 
     expect(probe?.file).toBe(path.join("tmp", "render-test", "Probe.stories.tsx"));
     expect(probe?.text).toBe("probe answered 203");
+  });
+
+  it("answer a request from a stub that computes its body from the request, through withNetworkStubs and the fake network", () => {
+    const expected = `probe computed 7 answer to eth_chainId at ${COMPUTED_PROBE_URL}`;
+    const texts = ["Through withNetworkStubs", "Through the fake network"].map((name) => [
+      name,
+      rendered.find((story) => story.title === COMPUTED_PROBE_TITLE && story.name === name)?.text,
+    ]);
+
+    expect(texts).toEqual([
+      ["Through withNetworkStubs", expected],
+      ["Through the fake network", expected],
+    ]);
+  });
+
+  it("request nothing from a host ending in privy.io, and render InlineConnectModal on a stubbed Privy", () => {
+    const modal = rendered.filter((story) => story.title === "Connect/InlineConnectModal");
+    expect(modal.length, "Connect/InlineConnectModal stories rendered").toBeGreaterThanOrEqual(3);
+    const failed = modal.filter(
+      (story) => !(story.completed && story.uncaught.length === 0 && story.drawn > 0),
+    );
+    expect(
+      failed.map((story) => `${label(story)}: ${String(story.thrown ?? story.uncaught[0])}`),
+    ).toEqual([]);
+    // `withNetworkStubs` answers a matched request before the fake sees it, so a stub on a Privy
+    // host counts as a request to it.
+    const reaching = rendered.flatMap((story) =>
+      [...story.unanswered, ...stubsOf(story.parameters).map((stub) => stub.url)]
+        .filter(onPrivyHost)
+        .map((url) => `${label(story)}: ${url}`),
+    );
+
+    expect(reaching).toEqual([]);
+  });
+
+  it("leave no request to an RPC URL unanswered, and report the one a probe sends with no stub", () => {
+    expect(componentsNotRendered()).toEqual([]);
+    const rpcLeaks = (story: Rendered) =>
+      story.unanswered.filter(onRpcUrl).map((url) => `${label(story)}: ${url}`);
+    const probe = rendered.find((story) => story.title === UNSTUBBED_RPC_PROBE_TITLE);
+    expect(probe && rpcLeaks(probe).length, "the probe's RPC request is reported").toBe(1);
+    const leaking = rendered
+      .filter((story) => story.title !== UNSTUBBED_RPC_PROBE_TITLE)
+      .flatMap(rpcLeaks);
+
+    expect(leaking).toEqual([]);
+  });
+
+  it("mount every story of the data-loading components in jsdom and complete its render", () => {
+    const failed = DATA_LOADING_COMPONENTS.flatMap((title) => {
+      const exports = exported.get(title) ?? [];
+      if (exports.length === 0) return [`${title}: no story`];
+      return exports.flatMap((exportName) => {
+        const story = rendered.find(
+          (candidate) => candidate.title === title && candidate.exportName === exportName,
+        );
+        if (!story) return [`${title} / ${exportName}: not rendered`];
+        // A tree that throws while rendering unmounts and leaves nothing drawn.
+        if (story.completed && story.uncaught.length === 0 && story.drawn > 0) return [];
+        return [
+          `${label(story)}: ${String(story.thrown ?? story.uncaught[0] ?? "drew no element of its own")}`,
+        ];
+      });
+    });
+
+    expect(failed).toEqual([]);
+  });
+
+  it("keep the preview's a11y.test of error on every story of the data-loading components", () => {
+    const missing = DATA_LOADING_COMPONENTS.filter(
+      (title) => !rendered.some((story) => story.title === title),
+    );
+    expect(missing.map((title) => `${title}: no story`)).toEqual([]);
+    const weakened = rendered.filter(
+      (story) =>
+        DATA_LOADING_COMPONENTS.includes(story.title) &&
+        record(story.parameters.a11y).test !== "error",
+    );
+
+    expect(
+      weakened.map((story) => `${label(story)}: ${String(record(story.parameters.a11y).test)}`),
+    ).toEqual([]);
   });
 });
 

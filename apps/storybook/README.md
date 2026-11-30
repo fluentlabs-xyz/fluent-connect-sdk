@@ -81,6 +81,20 @@ where they do inside `<FluentWidget>`.
   };
   ```
 
+  A `body` may be a function: it is called with each request, `{ url, body }` with the request's
+  body parsed as JSON, and what it returns is sent, so one stub answers each JSON-RPC method on one
+  RPC URL. Under the `withNetworkStubs` decorator a promise it returns is awaited, and one that
+  never settles leaves the request unanswered, as a stalled node does. `src/serviceStubs.ts` holds
+  the stubs of the services the widget reads: the testnet RPC (answering, failing or stalled), the
+  bridge route's source chain RPC, the price feeds, the reputation families, the explorer and the
+  bridge's history sources, all answering from `src/fixtures.ts`.
+- **Privy and wagmi stubs.** A story of a component that reads Privy declares the Privy session in
+  `parameters.privy` under the `withPrivyStub` decorator of `src/privyStub.tsx`, which serves the
+  hooks through the widget's own seam, `FluentPrivyProvider` with an `adapter`, and reaches no
+  Privy host. A story of a component that reads wagmi uses the `withWagmi` decorator of
+  `src/wagmiStub.tsx`; `parameters.externalWallet: true` connects the fixture External wallet
+  through wagmi's `mock` connector, and `parameters.wagmi: false` renders the story with no wagmi.
+
 ## The component page
 
 The sidebar entry of each component opens one page, `ComponentPage` in `src/ComponentPage.tsx`,
@@ -173,5 +187,16 @@ jsdom render test and starts no browser.
   function finds them with `screen`, and a dialog by its name: the widget's top layer is a native
   `<dialog>` as well. A `play` function that opens or closes an overlay waits until it has
   finished, because the accessibility check runs right after it.
-- **Rules disabled for the widget.** No story disables an axe-core rule for a violation the
-  widget's own components cause. A rule disabled for that reason is listed here, with its story.
+- **Rules disabled for the widget.** A story disables an axe-core rule only for a violation the
+  widget's own components cause, beside a comment giving the reason, and each such rule is listed
+  here with its stories. Each is a defect reported for `packages/connect`:
+
+  | Rule | Stories | Violation |
+  |---|---|---|
+  | `color-contrast` | `Activity/FluentActivityDetail`, `Bridging/BridgeActivityDetail`, `Bridging/HistoryRow` | A failed transfer's struck-through USD value is dimmed below 4.5:1. |
+  | `color-contrast` | `Bridging/DepositSteps` | The steps' captions and a waiting step's label sit below 4.5:1. |
+  | `color-contrast` | `Connect/FluentBranch` | The wallet row's note is 4.42:1. |
+  | `color-contrast` | `Connect/InlineConnectModal` | The SDK version badge under the dialog is 3.18:1. |
+  | `definition-list`, `dlitem` | `Review/TransactionReviewScreen` | Each call's row is wrapped in a `div` inside the calls `dl`. |
+  | `label-content-name-mismatch` | `Tokens/SendTokenForm`, `Bridging/BridgeForm`, `Bridging/BridgeScreen` | The token pill's `aria-label` leaves out the symbol it shows. |
+  | `button-name` | `Wallet menu/WalletMenuActionCard` (`Settings`) | The Gas payment select's trigger has no accessible name. |

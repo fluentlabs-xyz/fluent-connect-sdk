@@ -6,6 +6,7 @@ import {
 } from "@fluent.xyz/connect-sdk";
 import type { ActivityPriceLookup } from "@fluent.xyz/connect/internal/components/WalletMenuActivity";
 import type { FluentAnalyticsTrack } from "@fluent.xyz/connect/internal/core/analytics";
+import type { FluentWidgetConfig } from "@fluent.xyz/connect/internal/core/config";
 import type { FluentWidgetAccount } from "@fluent.xyz/connect/internal/widget/batchOperation";
 
 /*
@@ -71,6 +72,18 @@ export const USD_PRICES_BY_IDENTITY: Readonly<Record<string, number>> = Object.f
 /** The price lookup the Activity pages take, by symbol. */
 export const priceOf: ActivityPriceLookup = ({ symbol }) =>
   symbol ? USD_PRICES[symbol] : undefined;
+
+/**
+ * The widget config of the App the stories render for, on testnet. Its App id and Privy client id
+ * are the only ones the Storybook carries: the public values `apps/widget-preview` commits, which
+ * never sign anyone in.
+ */
+export const WIDGET_CONFIG: FluentWidgetConfig = {
+  appId: "app_8908941315934a06b738c6804ce26132",
+  privyClientId: "client-WY6TBjkNm49yhyWAPjW4cj7z8NyqpvFvdiDrgxAtC7ht1",
+  network: "testnet",
+  appName: "Fluent Chess",
+};
 
 /** An analytics sink that records nothing. */
 export const track: FluentAnalyticsTrack = () => {};

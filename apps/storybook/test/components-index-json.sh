@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks the story index the static build writes, storybook-static/index.json, for the widget
-# product components that render from props (FLU-1794's scope list). Prints every offender and
-# exits 1 when there is one; exits 2 when the index is missing.
+# product components: those that render from props, then those that load their own data. Prints
+# every offender and exits 1 when there is one; exits 2 when the index is missing.
 #
 #   sh test/components-index-json.sh present      each component has at least one story
 #   sh test/components-index-json.sh sidebar      each component has exactly one entry the sidebar shows
@@ -9,6 +9,10 @@
 #                                                 every story but the gallery and Playground is in one
 #   sh test/components-index-json.sh state-tags   no state story carries `dev` or `autodocs`
 #   sh test/components-index-json.sh playground   each component has a story named Playground
+#   sh test/components-index-json.sh accounts     WalletMenuActionCard has the states Disconnected,
+#                                                 Fluent ID and Fluent ID with External wallet
+#   sh test/components-index-json.sh balances     WalletMenuActionCard has a state starting with
+#                                                 Balances loading and one with Balances failed
 set -eu
 
 INDEX="$(dirname "$0")/../storybook-static/index.json"
@@ -18,7 +22,11 @@ TITLES='["Connect/AccountAvatar","Connect/FluentWidgetConnectButton","Connect/Fl
 "Activity/FluentActivityDetail","Activity/SentTransferDetail",
 "Activity/DepositSwapActivityDetail","Activity/ActivityTokenTile","Bridging/HistoryRow",
 "Bridging/BridgeTokenPicker","Bridging/BridgeWalletPicker","Bridging/BridgeActivityDetail",
-"Bridging/DepositSteps","Bridging/SwapperOnRampDialog"]'
+"Bridging/DepositSteps","Bridging/SwapperOnRampDialog",
+"Wallet menu/WalletMenuActionCard","Wallet menu/WalletMenuActivity",
+"Wallet menu/WalletMenuTokenList","Tokens/AddTokenForm","Bridging/BridgeForm",
+"Bridging/BridgeScreen","Connect/InlineConnectModal"]'
+CARD="Wallet menu/WalletMenuActionCard"
 
 case "${1:-}" in
 present)
@@ -63,8 +71,21 @@ playground)
     | select(any(.entries[]; .type == "story" and .title == $t and .name == "Playground") | not)
     | "no Playground story: \($t)"'
   ;;
+accounts)
+  # A state is its Desktop story; `pairs` holds each to its Mobile one.
+  filter='["Disconnected", "Fluent ID", "Fluent ID with External wallet"][] as $s
+    | select(any(.entries[]; .type == "story" and .title == $card and .name == "\($s) · Desktop")
+        | not)
+    | "no state \($s): \($card)"'
+  ;;
+balances)
+  filter='["Balances loading", "Balances failed"][] as $s
+    | select(any(.entries[]; .type == "story" and .title == $card and (.name | startswith($s))
+        and (.name | endswith(" · Desktop"))) | not)
+    | "no state starting with \($s): \($card)"'
+  ;;
 *)
-  echo "usage: $0 present|sidebar|pairs|state-tags|playground" >&2
+  echo "usage: $0 present|sidebar|pairs|state-tags|playground|accounts|balances" >&2
   exit 2
   ;;
 esac
@@ -74,7 +95,7 @@ if [ ! -f "$INDEX" ]; then
   exit 2
 fi
 
-out=$(jq -r --argjson titles "$TITLES" "$filter" "$INDEX")
+out=$(jq -r --argjson titles "$TITLES" --arg card "$CARD" "$filter" "$INDEX")
 if [ -n "$out" ]; then
   echo "$out"
   exit 1
