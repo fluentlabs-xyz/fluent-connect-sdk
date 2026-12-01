@@ -233,7 +233,7 @@ export function useReownWallet(): ReownWalletState {
     },
     [],
   );
-  const { address, chainId, isConnected, status } = useAccount();
+  const { address, chainId, connector: connectedConnector, isConnected, status } = useAccount();
   const { disconnect } = useDisconnect();
   const { data: walletClient } = useWalletClient();
   const { switchChainAsync } = useSwitchChain();
@@ -274,13 +274,16 @@ export function useReownWallet(): ReownWalletState {
     async (id: string) => {
       const connector = connectors.find((candidate) => candidate.uid === id);
       if (!connector) throw new Error("Wallet is no longer available. Try again.");
+      // wagmi rejects a connect for the connector that holds the connection, before it reaches
+      // the wallet, and the wallet chosen is the one connected: there is nothing to ask it for.
+      if (connector.uid === connectedConnector?.uid) return;
       if (connector.id === "walletConnect") {
         await open({ view: "ConnectingWalletConnectBasic" });
         return;
       }
       await connectAsync({ connector, chainId: chain.id });
     },
-    [connectors, connectAsync, chain.id, open],
+    [connectors, connectedConnector, connectAsync, chain.id, open],
   );
 
   const openWallet = useCallback(() => open(), [open]);

@@ -505,8 +505,12 @@ export function BridgeForm({
 }: {
   route: FluentBridgeRoute;
   network: FluentWidgetNetwork;
+  /** The Fluent ID to credit; without one the Deposit goes to the wallet that signs it. */
   recipient?: Address;
-  /** Starts a login to a Fluent ID; without it the missing-account state is a notice only. */
+  /**
+   * Starts a login to a Fluent ID, for a wallet whose own address is not credited; without it
+   * that state is a notice only.
+   */
   onSignIn?: () => void;
   onOpenPortal: () => void;
   /**
@@ -947,28 +951,40 @@ export function BridgeForm({
               secondary={formatFeeUsd(totalFee, ethUsdPrice)}
             />
           )}
-          {/* Where the deposit lands: always the Fluent ID, never the signing wallet,
-            which is why it is spelled out. */}
+          {/* Where the deposit lands, spelled out because it is one of two accounts: the Fluent
+            ID where there is one, else the wallet that signs. */}
           <SummaryRow
             label="Deposit to"
             value={
-              recipient ? (
+              bridge.recipient ? (
                 <a
-                  href={`${route.destination.blockExplorers?.default.url}/address/${recipient}`}
+                  href={`${route.destination.blockExplorers?.default.url}/address/${bridge.recipient}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  title={recipient}
+                  title={bridge.recipient}
                   // `!` against an App's own `a` rule, as on `ConsentLink`.
                   className="text-inherit! underline! underline-offset-2 hover:opacity-80"
                 >
-                  {formatAddress(recipient)}
+                  {formatAddress(bridge.recipient)}
                 </a>
               ) : (
-                <span className="text-foreground/60">Not signed in</span>
+                <span className="text-foreground/60">
+                  {bridge.walletRecipientProblem === "checking" ? "Checking…" : "Not signed in"}
+                </span>
               )
             }
-            secondary={recipient ? "Fluent account" : undefined}
-            tooltip="Deposits are credited to your Fluent account, not to the wallet that signs them."
+            secondary={
+              bridge.recipient
+                ? bridge.recipientIsWallet
+                  ? "Your wallet"
+                  : "Fluent account"
+                : undefined
+            }
+            tooltip={
+              recipient
+                ? "Deposits are credited to your Fluent account, not to the wallet that signs them."
+                : "Without a Fluent account, a deposit is credited to the wallet that signs it, at the same address on Fluent."
+            }
           />
           {/* The swap leg's own terms. Only the amount can move — the pool price
             is read again while the form is open — so the floor is what to show. */}
@@ -998,7 +1014,9 @@ export function BridgeForm({
           {bridge.order ? (
             <span className="text-xs text-foreground/60">
               {`${token.symbol} is sent as a limit order on ${route.source.name}: a solver ` +
-                `pays ${deliveredToken.symbol} to your Fluent account, usually in ${fillTime}. ` +
+                `pays ${deliveredToken.symbol} to ` +
+                `${bridge.recipientIsWallet ? "your wallet on Fluent" : "your Fluent account"}, ` +
+                `usually in ${fillTime}. ` +
                 `Gas is paid in ${ethSymbol}.`}
             </span>
           ) : isSwap && !bridge.routeLoading ? (
@@ -1055,17 +1073,25 @@ export function BridgeForm({
             Disconnect
           </Button>
         </div>
-      ) : !recipient ? (
-        // Nothing to credit yet. A disabled Deposit button says nothing; this
-        // says what is missing and offers the way to get it.
+      ) : bridge.walletRecipientProblem === "checking" ? (
+        <Button className="w-full" disabled>
+          <Spinner className="size-4" />
+          Checking your wallet…
+        </Button>
+      ) : !bridge.recipient ? (
+        // No Fluent ID, and a wallet whose own address is not credited. A disabled Deposit
+        // button says nothing; this says what is missing and offers the way to get it.
         <div className="flex flex-col gap-2">
           <div className="flex flex-col items-center gap-1 rounded-xl bg-foreground/5 px-4 py-6 text-center">
             <span className="text-sm font-medium">
               Sign in with Fluent to get a deposit address
             </span>
             <span className="text-xs opacity-50">
-              Deposits are credited to your Fluent account. Your wallet stays connected to sign
-              them.
+              {bridge.walletRecipientProblem === "contract"
+                ? `This wallet is a smart contract on ${route.source.name}, and its address may not be yours on Fluent. `
+                : `This wallet could not be checked on ${route.source.name}, so its address is not used for the deposit. `}
+              A Fluent account gives you an address to deposit to; your wallet stays connected to
+              sign.
             </span>
           </div>
           {onSignIn ? (

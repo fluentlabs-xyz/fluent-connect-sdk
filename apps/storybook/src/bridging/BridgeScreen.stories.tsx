@@ -13,7 +13,8 @@ const noop = () => {};
 function ExampleScreen({
   signedIn = true,
 }: {
-  /** A Fluent ID to credit the Deposit to. */ signedIn?: boolean;
+  /** A Fluent ID to credit the Deposit to; without one it goes to the External wallet. */
+  signedIn?: boolean;
 }) {
   return (
     <div className="dark flex w-full max-w-sm flex-col text-foreground">

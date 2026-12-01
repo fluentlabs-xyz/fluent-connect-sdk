@@ -34,7 +34,10 @@ export type FluentExternalWalletState = {
    * dialog.
    */
   configured: boolean;
-  /** Whether an External wallet is connected. */
+  /**
+   * Whether an External wallet is connected. While one is, the connect dialog shows no wallet
+   * row.
+   */
   connected: boolean;
   /** The connected wallet's address. */
   address?: string;

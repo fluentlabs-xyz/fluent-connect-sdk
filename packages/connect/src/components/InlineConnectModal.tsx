@@ -525,72 +525,78 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
             <React.Fragment key={method}>{authMethodButton(method)}</React.Fragment>
           ))}
         </FluentBranch>
-        <BranchDivider />
-        {/* Inset to the panel's button width, so the wallet row lines up with the methods
-            above it. */}
-        <div className="flex flex-col gap-2 px-5">
-          {/* The row gives way to the list: once expanded, it stays open until the dialog
-              closes. */}
-          {showWallets ? (
-            <fieldset
-              className="m-0 flex min-w-auto flex-col gap-2 border-0 p-0 animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
-              ref={walletList}
-              aria-label="Connect with other wallets"
-            >
-              {wallet?.choices?.length ? (
-                wallet.choices.map((choice) => (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    className={cn(buttonVariants({ variant: "secondary" }), "w-full")}
-                    disabled={busy}
-                    onClick={() => connectWallet(choice)}
-                  >
-                    {choice.icon ? (
-                      <img
-                        className="size-4 shrink-0 rounded-sm object-contain"
-                        src={choice.icon}
-                        alt=""
-                      />
-                    ) : (
-                      icon("wallet")
-                    )}
-                    {choice.name}
-                  </button>
-                ))
+        {/* A connected External wallet leaves the wallet branch nothing to connect: what the
+            dialog still offers is a Fluent ID beside it, which the Bridge page asks for. */}
+        {wallet?.connected ? null : (
+          <React.Fragment>
+            <BranchDivider />
+            {/* Inset to the panel's button width, so the wallet row lines up with the methods
+                above it. */}
+            <div className="flex flex-col gap-2 px-5">
+              {/* The row gives way to the list: once expanded, it stays open until the dialog
+                  closes. */}
+              {showWallets ? (
+                <fieldset
+                  className="m-0 flex min-w-auto flex-col gap-2 border-0 p-0 animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
+                  ref={walletList}
+                  aria-label="Connect with other wallets"
+                >
+                  {wallet?.choices?.length ? (
+                    wallet.choices.map((choice) => (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        className={cn(buttonVariants({ variant: "secondary" }), "w-full")}
+                        disabled={busy}
+                        onClick={() => connectWallet(choice)}
+                      >
+                        {choice.icon ? (
+                          <img
+                            className="size-4 shrink-0 rounded-sm object-contain"
+                            src={choice.icon}
+                            alt=""
+                          />
+                        ) : (
+                          icon("wallet")
+                        )}
+                        {choice.name}
+                      </button>
+                    ))
+                  ) : (
+                    <p className="px-2.5 text-center text-sm text-muted-foreground">
+                      {"No wallet connections available."}
+                    </p>
+                  )}
+                  <WalletBranchNote />
+                </fieldset>
               ) : (
-                <p className="px-2.5 text-center text-sm text-muted-foreground">
-                  {"No wallet connections available."}
-                </p>
+                <React.Fragment>
+                  {button(
+                    "Connect with other wallets",
+                    () => {
+                      if (!wallet?.connectChoice || !wallet.choices) {
+                        track("connect_method_selected", {
+                          method: "external",
+                        });
+                        onExternalWalletSelected();
+                        wallet?.open();
+                        close();
+                        return;
+                      }
+                      setShowWallets(true);
+                    },
+                    {
+                      icon: "wallet",
+                      disabled: busy || !wallet?.configured,
+                      className: walletRowClassName,
+                    },
+                  )}
+                  <WalletBranchNote />
+                </React.Fragment>
               )}
-              <WalletBranchNote />
-            </fieldset>
-          ) : (
-            <React.Fragment>
-              {button(
-                "Connect with other wallets",
-                () => {
-                  if (!wallet?.connectChoice || !wallet.choices) {
-                    track("connect_method_selected", {
-                      method: "external",
-                    });
-                    onExternalWalletSelected();
-                    wallet?.open();
-                    close();
-                    return;
-                  }
-                  setShowWallets(true);
-                },
-                {
-                  icon: "wallet",
-                  disabled: busy || !wallet?.configured,
-                  className: walletRowClassName,
-                },
-              )}
-              <WalletBranchNote />
-            </React.Fragment>
-          )}
-        </div>
+            </div>
+          </React.Fragment>
+        )}
       </React.Fragment>
     );
   } else if (screen === "wallet") {

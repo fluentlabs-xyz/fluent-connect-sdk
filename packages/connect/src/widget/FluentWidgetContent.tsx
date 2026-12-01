@@ -893,8 +893,8 @@ export function FluentWidgetContent({
     // hand it to.
     void startDirectFluentLogin().catch(() => undefined);
   }, [handleDisconnect, startDirectFluentLogin]);
-  // The Bridge page's way in for someone who has only an External wallet: no teardown, since
-  // that wallet funds the Deposit.
+  // The Bridge page's way in for an External wallet whose own address is not credited: no
+  // teardown, since that wallet funds the Deposit.
   const signInWithFluent = useCallback(() => {
     void startDirectFluentLogin().catch(() => undefined);
   }, [startDirectFluentLogin]);
@@ -1018,15 +1018,15 @@ export function FluentWidgetContent({
   }, [walletMenuTab, sentTransfer, setWalletMenuTab]);
 
   // Deposits signed on the Bridge page, listed in Activity until the indexer lists them. Held
-  // here because the Bridge page unmounts when Activity opens; cleared for another Fluent ID,
-  // since they were credited to this one.
+  // here because the Bridge page unmounts when Activity opens; cleared for another account,
+  // since they were credited to this one: the Fluent ID, or without one the External wallet.
   const [sentDeposits, setSentDeposits] = useState<readonly SentBridgeDeposit[]>([]);
   const addSentDeposit = useCallback((deposit: SentBridgeDeposit) => {
     setSentDeposits((list) => [...list, deposit]);
   }, []);
-  const [sentDepositsAccount, setSentDepositsAccount] = useState(fluentAccountAddress);
-  if (sentDepositsAccount !== fluentAccountAddress) {
-    setSentDepositsAccount(fluentAccountAddress);
+  const [sentDepositsAccount, setSentDepositsAccount] = useState(connectedAddress);
+  if (sentDepositsAccount !== connectedAddress) {
+    setSentDepositsAccount(connectedAddress);
     setSentDeposits([]);
   }
 

@@ -104,7 +104,11 @@ the Gas token do not apply to it.
 ## What the Bridge page can do on mainnet
 
 The drawer's Bridge page deposits from Ethereum into the user's Fluent smart
-account. On **mainnet** its Receive side also offers the other tokens Fluent
+account. A user whose widget account is an external wallet has no smart account,
+and the deposit is credited to that wallet's own address on Fluent instead. A
+wallet that is a smart contract on Ethereum is the exception: its address may
+belong to nobody on Fluent, so the page credits nothing to it and offers a login
+to a Fluent ID. On **mainnet** its Receive side also offers the other tokens Fluent
 ships — so a user can deposit ETH and end up holding USDnr. That is a **two-step
 deposit**: the bridge runs first and credits the smart account, then the smart
 account swaps what landed, on Fluent, through FluxFlow. The user signs the bridge
@@ -114,7 +118,7 @@ press, from whichever drawer page the user is on.
 On mainnet the page opens on USDC, arriving as USDnr; a network where USDC
 cannot be bridged opens on ETH. On mainnet a deposit of USDC is an **Order
 deposit** where the Order deposit service quotes one: the External wallet approves USDC and opens one order on
-Ethereum, and a solver pays USDnr to the Fluent account. The page shows the
+Ethereum, and a solver pays USDnr to the account the deposit credits. The page shows the
 network fee, the solver's flat fee, and what arrives before the user signs. It
 warns when that fee takes a large share of a small deposit, hints that a larger
 deposit pays a smaller share when it takes a modest one, and warns when the
@@ -146,8 +150,7 @@ Five consequences reach your integration:
   again, and the widget does not reopen it on its own.
 - **It needs a Fluent ID.** A user whose widget account is an external wallet
   sees the Receive side as it has always been — whatever the bridge delivers —
-  because the deposit is credited to the smart account and only that account can
-  swap it.
+  because the widget sends the swap by itself for a smart account alone.
 - **It keeps its place in `localStorage`.** From the moment the bridge is signed,
   the deposit's progress is stored under
   `fluent-connect:two-step-deposit:v1:<network>:<smart account>` in your page's

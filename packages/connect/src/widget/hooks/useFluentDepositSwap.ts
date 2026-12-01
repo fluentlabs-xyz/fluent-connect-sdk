@@ -108,9 +108,9 @@ export type FluentDepositSwap = {
   /**
    * Whether a Two-step deposit can be offered at all: Fluent has a swap
    * deployment on this network, and the Widget account is a Fluent ID that can
-   * execute. An External wallet cannot do this leg — the deposit is credited to
-   * the Fluent ID, so the Fluent ID is the only account holding what the swap
-   * would sell.
+   * execute. An External wallet is not offered this leg: a Deposit credited to
+   * it stops at the bridge, and the swap would be a signature and gas of its own
+   * on Fluent.
    */
   available: boolean;
   /**

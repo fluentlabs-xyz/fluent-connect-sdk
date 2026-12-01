@@ -1579,7 +1579,7 @@ export type FluentExternalWalletState = {
 | Member | Type | Optional | Experimental | Description |
 |---|---|---|---|---|
 | `configured` | `boolean` | no | no | Whether an External wallet can be connected at all; `false` disables its row in the connect dialog. |
-| `connected` | `boolean` | no | no | Whether an External wallet is connected. |
+| `connected` | `boolean` | no | no | Whether an External wallet is connected. While one is, the connect dialog shows no wallet row. |
 | `address` | `string` | yes | no | The connected wallet's address. |
 | `chainId` | `number` | yes | no | The chain the connected wallet reports. |
 | `walletClient` | `WalletClient` | yes | no | The client the widget signs and sends through, once the client's account is `address`. |

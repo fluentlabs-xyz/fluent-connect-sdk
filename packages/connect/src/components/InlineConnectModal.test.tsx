@@ -73,6 +73,7 @@ type TestProps = {
   config?: Partial<FluentWidgetConfig>;
   wallet: {
     configured: boolean;
+    connected?: boolean;
     open: AnyMock;
     connectChoice?: AnyMock;
     choices?: Array<{ id: string; name: string; handoff?: boolean }>;
@@ -517,6 +518,19 @@ describe("Fluent inline login", () => {
     render();
     expect(button("Connect with other wallets")).toBeDefined();
     expect(button("MetaMask")).toBeUndefined();
+  });
+  it("offers the Fluent methods alone while an External wallet is connected", () => {
+    props.wallet.connected = true;
+    const render = setup();
+    expect(labels()).toEqual([
+      "Continue with X",
+      "Continue with Google",
+      "Continue with email",
+      "Continue with passkey",
+    ]);
+    props.wallet.connected = false;
+    render();
+    expect(button("Connect with other wallets")).toBeDefined();
   });
   it("preserves custom host wallets that only expose open", async () => {
     delete props.wallet.choices;
