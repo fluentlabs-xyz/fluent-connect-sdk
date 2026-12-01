@@ -10,6 +10,22 @@ pnpm --filter app-storybook test            # the render test
 pnpm --filter app-storybook run test:stories # the stories as browser tests
 ```
 
+## Deploy
+
+Vercel serves the static Storybook on a public `*.vercel.app` URL and builds it through its own Git
+integration; no CI workflow deploys it. The Vercel project is set up once, on this repository:
+
+- The project's root directory is `apps/storybook`.
+- The project's production branch is `main`, so each push to `main` rebuilds the public URL.
+- The production URL is left outside Vercel's Deployment Protection, so it opens with no Vercel
+  login.
+
+Vercel reads the build from `vercel.json`: `installCommand` installs the whole workspace from the
+root lockfile with `pnpm install --frozen-lockfile`, `buildCommand` runs this app's `build`
+script (`storybook build`), and `outputDirectory` serves `storybook-static/`. The build needs no
+package build first, because `vite.config.ts` aliases the workspace packages to their source. A
+failed build leaves the last good deployment live, and Vercel reports the failure on the commit.
+
 ## How a story reaches a component
 
 `vite.config.ts` aliases `@fluent.xyz/connect/internal/*` into `packages/connect/src`, as
