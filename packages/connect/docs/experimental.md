@@ -54,7 +54,9 @@ connects itself ([api.md](api.md#fluentexternalwalletstate)).
 - **Inline choices**: `choices` lists `FluentWalletChoice` entries (`id`, `name`, an optional
   `icon`, and `handoff` for a wallet that opens its own window or a QR code) that the connect
   dialog shows inline; the widget calls `connectChoice(id)` with the one picked. Without them
-  the host's `open()` picker is used ([api.md](api.md#fluentwalletchoice)).
+  the host's `open()` picker is used ([api.md](api.md#fluentwalletchoice)). While `connected` is
+  `true` the dialog shows no wallet row at all, only the Fluent methods: there is no second
+  wallet to connect.
 - **Default**: none. Omitted, or `null`, the widget connects External wallets itself.
 - **When to use it**: when the App already manages its own wallet connection and the widget
   has to act for that same wallet.

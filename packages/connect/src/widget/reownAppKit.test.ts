@@ -247,6 +247,38 @@ describe("Fluent Connect startup", () => {
     await expect(wallet.connectChoice("removed")).rejects.toThrow("no longer available");
   });
 
+  it("leaves the connected wallet as it is when the same wallet is chosen again", async () => {
+    const config = createConfig({
+      chains: [chain],
+      transports: { [chain.id]: http() },
+      multiInjectedProviderDiscovery: false,
+      connectors: [mock({ accounts: [address] })],
+    });
+    const connector = onlyConnector(config);
+    await connect(config, { connector });
+    const open = vi.fn();
+    const start = installed.indexOf("function useReownWallet() {");
+    const wallet = runInNewContext(`${installed.slice(start)}\nuseReownWallet();`, {
+      appKitModal: { open },
+      useAccount: () => getAccount(config),
+      useDisconnect: () => ({}),
+      useWalletClient: () => ({}),
+      useSwitchChain: () => ({}),
+      useConnect: () => ({
+        connectors: config.connectors,
+        connectAsync: (parameters: Parameters<typeof connect>[1]) => connect(config, parameters),
+      }),
+      useFluentWidgetNetwork: () => ({ chain }),
+      useMemo: (fn: () => unknown) => fn(),
+      useCallback: (fn: unknown) => fn,
+      reownConfigured: true,
+      FLUENT_CONNECT_DEFAULT_ASSETS: {},
+    });
+    await expect(wallet.connectChoice(connector.uid)).resolves.toBeUndefined();
+    expect(open).not.toHaveBeenCalled();
+    expect(getAccount(config)).toMatchObject({ status: "connected", address });
+  });
+
   it("reproduces the interactive Base request in the upstream reconnect path", async () => {
     const { config, request } = savedBaseWallet();
     await reconnect(config);
