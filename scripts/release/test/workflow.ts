@@ -55,6 +55,8 @@ export const CI_COMMANDS = [
   "pnpm exec turbo run test",
   "pnpm run lint",
   "pnpm --filter @fluent.xyz/connect run lint:pack",
+  "pnpm --filter app-storybook exec playwright install --with-deps chromium",
+  "pnpm --filter app-storybook run test:stories -- --coverage",
   "pnpm run test:release",
 ];
 

@@ -58,6 +58,17 @@ jobs:
         if: matrix.node == 24
         run: pnpm --filter @fluent.xyz/connect run lint:pack
 
+      # The stories as browser tests (apps/storybook/README.md): each story renders, runs its play
+      # function and its axe-core check in headless Chromium. Once per pull request is enough, and
+      # `turbo run test` above starts no browser.
+      - name: playwright chromium
+        if: matrix.node == 24
+        run: pnpm --filter app-storybook exec playwright install --with-deps chromium
+
+      - name: test:stories
+        if: matrix.node == 24
+        run: pnpm --filter app-storybook run test:stories -- --coverage
+
       - name: test:release
         if: matrix.node == 24
         run: pnpm run test:release
