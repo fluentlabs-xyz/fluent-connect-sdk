@@ -34,6 +34,9 @@ token read emits nothing and does not replace its last successful balance with z
 Token identity is the chain and contract address; the native token has no address. Symbols are
 display metadata and can be shared by different tokens. To subscribe to an Integrator token,
 include it in the widget's `tokens` prop as usual. User tokens follow the person's User settings.
+Adding a User token in the drawer starts observing it after the list reloads; removing it stops
+its balance notifications once that reload succeeds. These updates apply to the service-backed
+list and the browser-storage fallback without remounting the widget.
 
 With a callback present, the widget reads balances on connect, after `refreshBalances()` and
 confirmed Batch operations, and every ten seconds even with the drawer closed. Scheduled reads

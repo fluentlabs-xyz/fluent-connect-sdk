@@ -1,12 +1,12 @@
 /**
  * @vitest-environment jsdom
  *
- * Fakes: the Privy 2.25.0, ZeroDev 5.5.10, ECDSA validator 5.4.9 and AppKit 1.8.20
- * boundaries from test/fakes/fluentId; fetch answers balances as viem 2.52.0 reads them.
+ * Fakes: Privy 2.25.0, ZeroDev 5.5.10, ECDSA validator 5.4.9 and AppKit 1.8.20
+ * through test/fakes/fluentId; chain JSON-RPC as viem 2.52.0 reads it; User settings service.
  */
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { numberToHex } from "viem";
+import { encodeAbiParameters, numberToHex } from "viem";
 import { resetBoundary, SMART_ACCOUNT, stubNetwork } from "../../test/fakes/fluentId";
 import type {
   FluentExternalWalletState,
@@ -38,11 +38,20 @@ const CONFIG: FluentWidgetConfig = {
 };
 const EXTERNAL = "0x2222222222222222222222222222222222222222";
 const OTHER = "0x3333333333333333333333333333333333333333";
+const USER_TOKEN = {
+  chainId: 20994,
+  address: "0x4444444444444444444444444444444444444444",
+  name: "User token",
+  symbol: "USER",
+  decimals: 6,
+} as const;
 let context: FluentWidgetRenderContext | undefined;
 let usdNr: bigint;
 let nativeBalance: bigint;
 let hold: Promise<void> | undefined;
 let fail: boolean;
+let initialUserToken: boolean;
+let localTokens: boolean;
 
 function wallet(address = EXTERNAL): FluentExternalWalletState {
   return {
@@ -91,15 +100,35 @@ beforeEach(() => {
   nativeBalance = 10n ** 18n;
   hold = undefined;
   fail = false;
+  initialUserToken = false;
+  localTokens = false;
   stubNetwork();
   const network = fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (initialUserToken && !localTokens && String(input).endsWith("/me/settings")) {
+      return new Response(
+        JSON.stringify({ quick_sign: true, gas_token_symbol: null, tokens: [USER_TOKEN] }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    }
     // viem 2.52.0 serializes these JSON-RPC envelopes before calling fetch.
     const body = JSON.parse(String(init?.body ?? "null")) as {
       id: number;
       method: string;
-      params?: Array<{ data?: string }>;
+      params?: Array<{ data?: string; to?: string }>;
     } | null;
+    const call = body?.method === "eth_call" ? body.params?.[0] : undefined;
+    const metadata: Record<string, `0x${string}`> = {
+      "0x06fdde03": encodeAbiParameters([{ type: "string" }], [USER_TOKEN.name]),
+      "0x95d89b41": encodeAbiParameters([{ type: "string" }], [USER_TOKEN.symbol]),
+      "0x313ce567": numberToHex(USER_TOKEN.decimals, { size: 32 }),
+    };
+    if (call?.to === USER_TOKEN.address && call.data && call.data in metadata) {
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: body?.id, result: metadata[call.data] }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    }
     const erc20 = body?.method === "eth_call" && body.params?.[0]?.data?.startsWith("0x70a08231");
     if (!erc20 && body?.method !== "eth_getBalance") return network(input, init);
     const raw = erc20 ? usdNr : nativeBalance;
@@ -124,6 +153,92 @@ afterEach(() => {
 });
 
 describe("FluentWidget balance notifications", () => {
+  it.each(["local", "backend"] as const)(
+    "observes a User token added to the %s store in the drawer without remounting",
+    async (storage) => {
+      localTokens = storage === "local";
+      resetBoundary({ signedIn: true, quickSign: localTokens ? null : true });
+      const changed = vi.fn<NonNullable<FluentWidgetProps["onBalancesChange"]>>();
+      render(element({ onBalancesChange: changed, wallet: undefined }));
+      await connected();
+      act(() => context?.openAccount());
+      await flush();
+      fireEvent.click(screen.getByRole("button", { name: "Add token" }));
+      fireEvent.change(screen.getByLabelText("Token contract address"), {
+        target: { value: USER_TOKEN.address },
+      });
+      await flush();
+      fireEvent.click(
+        within(screen.getByLabelText("Add a token")).getByRole("button", {
+          name: "Add token",
+        }),
+      );
+      await flush();
+      expect(screen.getByText("Added by you")).toBeTruthy();
+      expect(changed.mock.calls.flatMap(([event]) => event.changes)).toContainEqual({
+        token: USER_TOKEN,
+        previousRaw: null,
+        raw: 5_000_000n,
+      });
+      fireEvent.keyDown(screen.getByLabelText("Connected account"), { key: "Escape" });
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(screen.queryByLabelText("Connected account")).toBeNull();
+      changed.mockClear();
+      usdNr = 25_000_000n;
+      context?.refreshBalances();
+      await flush();
+      expect(changed.mock.calls.flatMap(([event]) => event.changes)).toContainEqual({
+        token: USER_TOKEN,
+        previousRaw: 5_000_000n,
+        raw: 25_000_000n,
+      });
+    },
+  );
+
+  it.each(["local", "backend"] as const)(
+    "stops observing a User token removed from the %s store in the drawer",
+    async (storage) => {
+      initialUserToken = true;
+      localTokens = storage === "local";
+      window.localStorage.setItem(
+        "fluent:widget:tokens:v1",
+        JSON.stringify({
+          version: 1,
+          tokens: [USER_TOKEN],
+        }),
+      );
+      resetBoundary({ signedIn: true, quickSign: localTokens ? null : true });
+      const changed = vi.fn<NonNullable<FluentWidgetProps["onBalancesChange"]>>();
+      render(element({ onBalancesChange: changed, wallet: undefined }));
+      await connected();
+      expect(changed.mock.calls.flatMap(([event]) => event.changes)).toContainEqual(
+        expect.objectContaining({ token: USER_TOKEN, raw: 5_000_000n }),
+      );
+      act(() => context?.openAccount());
+      await flush();
+      fireEvent.click(screen.getByLabelText("Token address actions for USER"));
+      await flush();
+      const remove = screen.getByRole("option", { name: "Remove token" });
+      fireEvent.pointerDown(remove, { pointerType: "mouse", button: 0 });
+      fireEvent.pointerUp(remove, { pointerType: "mouse", button: 0 });
+      fireEvent.click(remove);
+      await flush();
+      expect(screen.queryByText("Added by you")).toBeNull();
+      fireEvent.keyDown(screen.getByLabelText("Connected account"), { key: "Escape" });
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      expect(screen.queryByLabelText("Connected account")).toBeNull();
+      changed.mockClear();
+      usdNr = 25_000_000n;
+      context?.refreshBalances();
+      await flush();
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(changed).toHaveBeenCalled();
+      expect(changed.mock.calls.flatMap(([event]) => event.changes)).not.toContainEqual(
+        expect.objectContaining({ token: USER_TOKEN }),
+      );
+    },
+  );
+
   it.each(["eoa", "smart"] as const)(
     "reports initial balances and changes for the %s Widget account with the drawer closed",
     async (type) => {
