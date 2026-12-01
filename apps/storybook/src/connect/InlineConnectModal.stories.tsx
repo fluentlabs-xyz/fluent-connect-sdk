@@ -37,6 +37,7 @@ function ExampleModal({
   onClose = noop,
   appName = "Fluent Chess",
   walletConfigured = true,
+  walletConnected = false,
   loginError,
   signInRefusal,
 }: {
@@ -48,6 +49,8 @@ function ExampleModal({
   appName?: string;
   /** Whether the App can connect an External wallet; `false` disables its row. */
   walletConfigured?: boolean;
+  /** Whether that External wallet is connected, which leaves the dialog the Fluent methods alone. */
+  walletConnected?: boolean;
   /** The last login failure the widget reported. */
   loginError?: string;
   /** Why the sign-in cannot complete on the page's Privy session. */
@@ -60,7 +63,7 @@ function ExampleModal({
       onClose={onClose}
       onFluentLogin={noop}
       onExternalWalletSelected={noop}
-      wallet={walletConfigured ? WALLET : null}
+      wallet={walletConfigured ? { ...WALLET, connected: walletConnected } : null}
       config={{ ...WIDGET_CONFIG, appName }}
       loginError={loginError}
       signInRefusal={signInRefusal}
@@ -108,6 +111,7 @@ const states = {
   "Privy loading": () => <ExampleModal />,
   "Other wallets": () => <ExampleModal />,
   "No External wallet": () => <ExampleModal walletConfigured={false} />,
+  "External wallet connected": () => <ExampleModal walletConnected />,
   "Preparing your account": () => <ExampleModal />,
   "Sign-in failed": () => (
     <ExampleModal loginError="The service could not verify the sign-in. Please try again." />
@@ -194,6 +198,14 @@ export const NoExternalWalletDesktop: Story = {
 export const NoExternalWalletMobile: Story = {
   name: "No External wallet · Mobile",
   ...story("No External wallet", MOBILE),
+};
+export const ExternalWalletConnectedDesktop: Story = {
+  name: "External wallet connected · Desktop",
+  ...story("External wallet connected", DESKTOP),
+};
+export const ExternalWalletConnectedMobile: Story = {
+  name: "External wallet connected · Mobile",
+  ...story("External wallet connected", MOBILE),
 };
 export const PreparingYourAccountDesktop: Story = {
   name: "Preparing your account · Desktop",

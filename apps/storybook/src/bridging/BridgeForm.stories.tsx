@@ -4,7 +4,13 @@ import { expect } from "storybook/test";
 
 import { FLUENT_ID } from "../fixtures";
 import { withNetworkStubs } from "../networkStubs";
-import { BRIDGE_ROUTE, FLUENT_RPC_STUBS, PRICE_STUBS, SOURCE_RPC_STUBS } from "../serviceStubs";
+import {
+  BRIDGE_ROUTE,
+  FLUENT_RPC_STUBS,
+  PRICE_STUBS,
+  SOURCE_RPC_STUBS,
+  sourceRpcStubs,
+} from "../serviceStubs";
 import { componentEntry, DESKTOP, MOBILE } from "../states";
 import { withWagmi } from "../wagmiStub";
 
@@ -18,11 +24,11 @@ import { withWagmi } from "../wagmiStub";
 
 const noop = () => {};
 
-/** The Bridge page's form for the Deposit of a Fluent ID, on testnet. */
+/** The Bridge page's form for a Deposit, on testnet. */
 function ExampleForm({
   signedIn = true,
 }: {
-  /** A Fluent ID to credit the Deposit to. */
+  /** A Fluent ID to credit the Deposit to; without one it goes to the External wallet. */
   signedIn?: boolean;
 }) {
   return (
@@ -45,6 +51,7 @@ const states = {
   "Amount entered": () => <ExampleForm />,
   "Over the balance": () => <ExampleForm />,
   "No Fluent ID": () => <ExampleForm signedIn={false} />,
+  "Contract wallet": () => <ExampleForm signedIn={false} />,
 };
 
 const meta: Meta = {
@@ -143,4 +150,22 @@ export const NoFluentIdMobile: Story = {
   name: "No Fluent ID · Mobile",
   ...MOBILE,
   render: states["No Fluent ID"],
+};
+/** The External wallet as a contract on the source chain, which the form does not credit. */
+const contractWallet = {
+  parameters: {
+    stubs: [...sourceRpcStubs("0x6080604052"), ...FLUENT_RPC_STUBS, ...PRICE_STUBS],
+  },
+};
+export const ContractWalletDesktop: Story = {
+  name: "Contract wallet · Desktop",
+  ...DESKTOP,
+  ...contractWallet,
+  render: states["Contract wallet"],
+};
+export const ContractWalletMobile: Story = {
+  name: "Contract wallet · Mobile",
+  ...MOBILE,
+  ...contractWallet,
+  render: states["Contract wallet"],
 };

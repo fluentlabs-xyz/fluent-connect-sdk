@@ -255,19 +255,20 @@ export const BRIDGE_ROUTE = (() => {
 const ALLOWANCE = "0xdd62ed3e";
 
 /**
- * The bridge route's source chain RPC, as the External wallet's chain answers the Bridge page's
- * reads: the fixture External wallet as its account, 1.5 ETH and 250 of each bridge token held,
- * no allowance given yet, and a 0.0001 ETH fee for the bridge's message.
+ * Returns the bridge route's source chain RPC, as the External wallet's chain answers the
+ * Bridge page's reads: the fixture External wallet as its account, 1.5 ETH and 250 of each
+ * bridge token held, no allowance given yet, a 0.0001 ETH fee for the bridge's message, and
+ * `walletCode` as the code at the wallet's address: none, for an account a key controls.
  */
-export const SOURCE_RPC_STUBS: NetworkStub[] = rpcStubs(
-  BRIDGE_ROUTE.source.rpcUrls.default.http,
-  ({ method, params }) => {
+export function sourceRpcStubs(walletCode: `0x${string}` = "0x"): NetworkStub[] {
+  return rpcStubs(BRIDGE_ROUTE.source.rpcUrls.default.http, ({ method, params }) => {
     const source = BRIDGE_ROUTE.source;
     if (method === "eth_chainId") return { result: `0x${source.id.toString(16)}` };
     if (method === "eth_blockNumber") return { result: "0x100" };
     // wagmi's mock connector asks the node for its accounts, as a test node with unlocked ones.
     if (method === "eth_accounts") return { result: [EXTERNAL_WALLET] };
     if (method === "eth_getBalance") return { result: `0x${(15n * 10n ** 17n).toString(16)}` };
+    if (method === "eth_getCode") return { result: walletCode };
     if (method === "eth_call") {
       const { to, data } = (params?.[0] ?? {}) as { to?: string; data?: string };
       const token = getBridgeTokens("testnet").find(
@@ -282,8 +283,11 @@ export const SOURCE_RPC_STUBS: NetworkStub[] = rpcStubs(
       return { result: word(0n) };
     }
     return { error: { code: -32601, message: `${method} is not stubbed` } };
-  },
-);
+  });
+}
+
+/** The source chain RPC for an External wallet that is an account a key controls. */
+export const SOURCE_RPC_STUBS: NetworkStub[] = sourceRpcStubs();
 
 /** An indexer item of a Deposit from the fixture External wallet to the fixture Fluent ID. */
 function deposit(
