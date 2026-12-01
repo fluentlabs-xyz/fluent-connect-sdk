@@ -5,24 +5,34 @@
  * fast-path fee and the gas estimate without a public client for the source chain, and a
  * fast-path deposit of a token with no Fluent address, before anything is sent from the wallet.
  * A Deposit with no Fluent ID to credit names the connected wallet's own address as its
- * recipient, unless that address holds a contract on the source chain.
+ * recipient, unless that address holds a contract on the source chain. A Deposit in flight is
+ * followed at the address it was sent to, whatever the form's recipient becomes meanwhile.
  * The fee and the estimate are queries the hook keeps disabled without a public client and
  * returns no `refetch` for, so their tests fetch the query the hook registered, as a manual
  * refetch would.
  *
  * Fakes:
  * - `wagmi@2.19.5`'s hooks, as a wallet whose account is connected or not and whose own reads
- *   have not answered; `usePublicClient` returns the public client below, or `undefined` as wagmi
- *   does for a chain it cannot serve;
+ *   have not answered, the deposit's receipt apart once a test supplies it; `usePublicClient`
+ *   returns the public client below, or `undefined` as wagmi does for a chain it cannot serve;
  * - the source chain's public client, a `viem@2.52.0` `PublicClient` answering the fast-path fee
  *   quote, the allowance read and the wallet's code;
  * - `@rainbow-me/rainbowkit@2.2.8`'s `useConnectModal`, with no modal to open;
- * - `fetch`, standing for every RPC endpoint.
+ * - `fetch`, standing for every RPC endpoint and the bridge indexer: it answers nothing, except
+ *   in the test that follows a Deposit, where Fluent's endpoint answers the balance reads.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { StrictMode, type ReactNode } from "react";
-import { maxUint256, padHex, type Address, type Hash, type Hex, type PublicClient } from "viem";
+import {
+  maxUint256,
+  padHex,
+  toHex,
+  type Address,
+  type Hash,
+  type Hex,
+  type PublicClient,
+} from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getFluentBridgeRoute } from "./route";
@@ -32,6 +42,7 @@ import { useBridgeDeposit } from "./useBridgeDeposit";
 const fakes = vi.hoisted(() => ({
   address: undefined as `0x${string}` | undefined,
   publicClient: undefined as unknown,
+  receipt: undefined as { status: "success" | "reverted" } | undefined,
   writeContractAsync: undefined as unknown as (...args: unknown[]) => Promise<`0x${string}`>,
   refetch: async () => ({}),
 }));
@@ -51,7 +62,7 @@ vi.mock("wagmi", () => ({
     refetch: fakes.refetch,
   }),
   useSendTransaction: () => ({ sendTransactionAsync: async () => `0x${"0".repeat(64)}` }),
-  useWaitForTransactionReceipt: () => ({ data: undefined, isError: false }),
+  useWaitForTransactionReceipt: () => ({ data: fakes.receipt, isError: false }),
   useWriteContract: () => ({ writeContractAsync: fakes.writeContractAsync, isPending: false }),
 }));
 
@@ -72,8 +83,14 @@ function mount(token = usdnr, fluentId: Address | null = recipient) {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   const view = renderHook(
-    () => useBridgeDeposit({ route, network: "mainnet", recipient: fluentId ?? undefined, token }),
-    { wrapper },
+    (props: { fluentId: Address | null }) =>
+      useBridgeDeposit({
+        route,
+        network: "mainnet",
+        recipient: props.fluentId ?? undefined,
+        token,
+      }),
+    { wrapper, initialProps: { fluentId } },
   );
   return { client, ...view };
 }
@@ -92,9 +109,33 @@ function publicClientWithCode(getCode: () => Promise<Hex | undefined>) {
   } as unknown as PublicClient;
 }
 
+/**
+ * Makes Fluent's RPC endpoint answer every balance read with `balance()`, and returns the
+ * accounts whose balance was read, in order. Any other request fails, as the indexer's does.
+ */
+function stubFluentBalances(balance: () => bigint): string[] {
+  const accounts: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body !== "string") throw new Error("the bridge indexer is unreachable");
+      const { id, method, params } = JSON.parse(init.body);
+      if (method !== "eth_call") throw new Error(`${method} is not answered in this test`);
+      // `balanceOf(address)`: the account is the last 20 bytes of the call data.
+      accounts.push(`0x${params[0].data.slice(-40)}`);
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id, result: toHex(balance(), { size: 32 }) }),
+        { headers: { "content-type": "application/json" } },
+      );
+    }),
+  );
+  return accounts;
+}
+
 beforeEach(() => {
   fakes.address = undefined;
   fakes.publicClient = undefined;
+  fakes.receipt = undefined;
   fakes.writeContractAsync = vi.fn(async () => hash);
   vi.stubGlobal(
     "fetch",
@@ -106,6 +147,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -249,6 +291,51 @@ describe("useBridgeDeposit with no Fluent ID to credit", () => {
 
     await waitFor(() => expect(result.current.walletRecipientProblem).toBe("unchecked"));
     expect(result.current.recipient).toBeUndefined();
+  });
+
+  it("keeps the wallet as the recipient when a later read of its code fails", async () => {
+    fakes.address = sender;
+    const getCode = vi.fn<() => Promise<Hex | undefined>>(async () => undefined);
+    fakes.publicClient = publicClientWithCode(getCode);
+    const { client, result } = mount(usdnr, null);
+    await waitFor(() => expect(result.current.recipient).toBe(sender));
+
+    getCode.mockRejectedValue(new Error("the RPC endpoint is down"));
+    // A query tells its observers of a settled fetch one task after the fetch settles.
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["fluent-bridge-wallet-code"] });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+
+    expect(getCode).toHaveBeenCalledTimes(2);
+    expect(result.current.walletRecipientProblem).toBeUndefined();
+    expect(result.current.recipient).toBe(sender);
+  });
+
+  it("follows a deposit in flight at the address it was sent to once a Fluent ID signs in", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fakes.address = sender;
+    fakes.publicClient = publicClientWithCode(async () => undefined);
+    let balance = 0n;
+    const balancesRead = stubFluentBalances(() => balance);
+    const { result, rerender } = mount(usdnr, null);
+
+    await waitFor(() => expect(result.current.recipient).toBe(sender));
+    act(() => result.current.form.setAmount("1"));
+    await waitFor(() => expect(result.current.form.canSubmit).toBe(true));
+    act(() => result.current.submit());
+    await waitFor(() => expect(result.current.state.phase).toBe("submitted"));
+    fakes.receipt = { status: "success" };
+    rerender({ fluentId: null });
+    await waitFor(() => expect(balancesRead).toEqual([sender.toLowerCase()]));
+
+    balance = 1n;
+    rerender({ fluentId: recipient });
+    expect(result.current.recipient).toBe(recipient);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+
+    await waitFor(() => expect(result.current.state.phase).toBe("settled"));
+    expect(new Set(balancesRead)).toEqual(new Set([sender.toLowerCase()]));
   });
 
   it("credits the Fluent ID and leaves the wallet's code unread when there is one", async () => {

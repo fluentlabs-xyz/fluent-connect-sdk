@@ -277,13 +277,14 @@ export function useBridgeDeposit({
     enabled: !fluentId && Boolean(publicClient && address),
     staleTime: 30_000,
   });
-  // A connector may report connected before its account is known: still "checking" then.
+  // A connector may report connected before its account is known: still "checking" then. The
+  // code is judged from the last read that answered, so a later read that fails changes nothing.
   const walletRecipientProblem: BridgeWalletRecipientProblem | undefined =
     fluentId || !isConnected
       ? undefined
       : !address
         ? "checking"
-        : walletCode.isSuccess
+        : walletCode.data !== undefined
           ? isKeyControlledAccount(walletCode.data)
             ? undefined
             : "contract"
@@ -460,6 +461,9 @@ export function useBridgeDeposit({
   // watching the destination does not depend on which chain the shared wallet
   // happens to sit on.
   const relayBaseline = useRef<bigint | undefined>(undefined);
+  // Whom the Deposit in flight is credited to, fixed when it is submitted: `recipient` is the
+  // form's, and becomes another account when a Fluent ID signs in before the funds land.
+  const depositRecipient = useRef<Address | undefined>(undefined);
   const destinationClient = useMemo(
     () =>
       createPublicClient({
@@ -685,6 +689,7 @@ export function useBridgeDeposit({
 
   const reset = useCallback(() => {
     relayBaseline.current = undefined;
+    depositRecipient.current = undefined;
     setState({ phase: "idle", slow: false });
     setAmount("");
   }, []);
@@ -762,6 +767,7 @@ export function useBridgeDeposit({
     if (!publicClient) return;
 
     relayBaseline.current = undefined;
+    depositRecipient.current = recipient;
 
     if (isOrder) {
       const quote = orderQuote.quote;
@@ -1028,7 +1034,8 @@ export function useBridgeDeposit({
   // Polling goes on after `settled` until the indexer has the hash the success screen links to.
   const awaitingReceivedHash = state.phase === "settled" && !state.receivedHash;
   useEffect(() => {
-    if ((state.phase !== "relaying" && !awaitingReceivedHash) || !recipient || !address) return;
+    const creditedTo = depositRecipient.current;
+    if ((state.phase !== "relaying" && !awaitingReceivedHash) || !creditedTo || !address) return;
 
     let active = true;
     let attemptsLeft = awaitingReceivedHash ? 24 : Number.POSITIVE_INFINITY; // ~2 min after landing
@@ -1125,7 +1132,7 @@ export function useBridgeDeposit({
 
     const pollBalance = async () => {
       try {
-        const balance = await readDestinationBalance(recipient);
+        const balance = await readDestinationBalance(creditedTo);
         if (relayBaseline.current === undefined) {
           relayBaseline.current = balance;
           return false;
@@ -1165,7 +1172,6 @@ export function useBridgeDeposit({
     address,
     awaitingReceivedHash,
     readDestinationBalance,
-    recipient,
     route.indexerUrl,
     route.orderApiUrl,
     route.source.id,
