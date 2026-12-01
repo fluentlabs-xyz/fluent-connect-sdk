@@ -10,7 +10,7 @@ import type { Address, Hash } from "viem";
  * the rest is passed through untouched.
  *
  * `address` filters on the sender, not the recipient, so the address to ask about is the
- * External wallet that signs Deposits, not the Fluent ID they are credited to.
+ * External wallet that signs Deposits, not the account they are credited to.
  */
 export const FLUENT_BRIDGE_INDEXER_URLS = {
   testnet: "https://api.gblend.xyz",

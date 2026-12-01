@@ -50,6 +50,7 @@ import { getOrderDeposit, getOrderDeposits } from "./orderDepositApi";
 import type { FluentBridgeRoute } from "./route";
 import { getDeliveredToken, type BridgeToken } from "./tokens";
 import { findBridgeTxBySentHash, getBridgeTransactions, type BridgeTxItem } from "./txHistory";
+import { isKeyControlledAccount, type BridgeWalletRecipientProblem } from "./walletRecipient";
 import { useOrderDepositQuote, useOrderDepositRoute } from "./useOrderDepositQuote";
 import { describeSwitchError, switchWalletChain, type Eip1193Provider } from "./walletChain";
 
@@ -110,6 +111,18 @@ export type UseBridgeDeposit = {
   deliveredToken: BridgeToken;
   connected: boolean;
   address?: Address;
+  /**
+   * Where the Deposit lands on Fluent: the Fluent ID, or without one the connected wallet's own
+   * address. Absent with neither, and while `walletRecipientProblem` is set.
+   */
+  recipient?: Address;
+  /** `recipient` is the wallet that signs the Deposit, not a Fluent ID. */
+  recipientIsWallet: boolean;
+  /**
+   * Set while a wallet is connected with no Fluent ID to credit and the wallet's own address is
+   * not credited either.
+   */
+  walletRecipientProblem?: BridgeWalletRecipientProblem;
   /** Opens RainbowKit's wallet picker. */
   connect: () => void;
   connecting: boolean;
@@ -219,12 +232,13 @@ function readSwappedAmount(receipt: TransactionReceipt, facility: Address): bigi
 export function useBridgeDeposit({
   route,
   network,
-  recipient,
+  recipient: fluentId,
   token,
   onSubmitted,
 }: {
   route: FluentBridgeRoute;
   network: FluentWidgetNetwork;
+  /** The Fluent ID to credit. Without one the Deposit goes to the connected wallet's address. */
   recipient?: Address;
   token: BridgeToken;
   /**
@@ -246,6 +260,38 @@ export function useBridgeDeposit({
   const [switchError, setSwitchError] = useState<string | undefined>(undefined);
   const [switchingChain, setSwitchingChain] = useState(false);
   const { disconnect } = useDisconnect();
+
+  // Without a Fluent ID the Deposit is credited to the wallet that signs it, at the same address
+  // on Fluent. Only an account a key controls is known to own that address there, so the
+  // wallet's code on the source chain is read before its address is used.
+  const walletCode = useQuery({
+    queryKey: ["fluent-bridge-wallet-code", route.source.id, address],
+    queryFn: async () => {
+      if (!publicClient || !address) {
+        const missing = !publicClient ? "publicClient" : "address";
+        throw new Error(`useBridgeDeposit wallet code: ${missing} is missing`);
+      }
+      // `null` for no code: a query may not resolve with `undefined`.
+      return (await publicClient.getCode({ address })) ?? null;
+    },
+    enabled: !fluentId && Boolean(publicClient && address),
+    staleTime: 30_000,
+  });
+  // A connector may report connected before its account is known: still "checking" then.
+  const walletRecipientProblem: BridgeWalletRecipientProblem | undefined =
+    fluentId || !isConnected
+      ? undefined
+      : !address
+        ? "checking"
+        : walletCode.isSuccess
+          ? isKeyControlledAccount(walletCode.data)
+            ? undefined
+            : "contract"
+          : walletCode.isError || !publicClient
+            ? "unchecked"
+            : "checking";
+  const recipientIsWallet = !fluentId && Boolean(address) && !walletRecipientProblem;
+  const recipient = fluentId ?? (recipientIsWallet ? address : undefined);
 
   const isErc20 = token.route !== "native";
   const isSwap = token.route === "swap";
@@ -992,7 +1038,7 @@ export function useBridgeDeposit({
       if (!state.hash) return false;
       try {
         // Filtered by sender: the indexer answers for the wallet that signed the
-        // deposit, not for the Fluent ID it was credited to.
+        // deposit, not for the account it was credited to.
         const history = await getBridgeTransactions({
           baseUrl: route.indexerUrl,
           address,
@@ -1142,6 +1188,9 @@ export function useBridgeDeposit({
     deliveredToken,
     connected: isConnected,
     address,
+    recipient,
+    recipientIsWallet,
+    walletRecipientProblem,
     connect: () => openConnectModal?.(),
     connecting: signing,
     restoring: reconnecting && !restoreTimedOut,

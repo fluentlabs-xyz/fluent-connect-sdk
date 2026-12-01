@@ -86,7 +86,9 @@ Deposit is made, as an element for the App to place: in a modal, a sheet or a pa
 - **When to use it**: an App with `connectButton={false}` that draws its own account screens
   and wants Deposits beside them rather than in the drawer.
 - **Applies to**: a Fluent ID and an External wallet, on both Networks, as the drawer's page.
-  With nobody signed in the page asks for a Fluent ID to credit, as it does in the drawer.
+  A Deposit is credited to the Fluent ID, or with no Fluent ID to the address of the External
+  wallet that signs it. A wallet that is a contract on the source chain is credited nothing,
+  and the page offers a login to a Fluent ID instead, as it does in the drawer.
 
 ## `execution`
 
@@ -273,7 +275,7 @@ the Network's own: the base URL its quote and order requests go to
 ([api.md](api.md#fluentwidgetconfig)).
 
 - **What it does**: on the Bridge page a USDC deposit is sent as one order on Ethereum when the
-  service quotes it, and a solver pays USDnr to the Fluent account. When the service has no
+  service quotes it, and a solver pays USDnr to the account the Deposit credits. When the service has no
   quote, or cannot be reached, USDC is converted to USDnr on Ethereum and crosses over the
   bridge, as it did before this option existed. The Activity list reads the wallet's orders
   from the same service.

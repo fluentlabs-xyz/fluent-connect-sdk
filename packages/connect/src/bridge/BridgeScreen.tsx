@@ -32,9 +32,9 @@ export function BridgeScreen({
   onGoHome,
 }: {
   config: FluentWidgetConfig;
-  /** The Fluent ID the Deposit is credited to. */
+  /** The Fluent ID the Deposit is credited to; without one it goes to the wallet that signs it. */
   recipient?: Address;
-  /** Starts a login to a Fluent ID when there is none to credit yet. */
+  /** Starts a login to a Fluent ID, offered to a wallet whose own address is not credited. */
   onSignIn?: () => void;
   track: FluentAnalyticsTrack;
   /**
