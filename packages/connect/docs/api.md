@@ -75,6 +75,18 @@ export type FluentWidgetProps = {
   tokens?: readonly FluentTokenDefinition[];
   debugLogging?: boolean;
   onSessionChange?: (session: FluentWidgetSession | null) => void;
+  onBalancesChange?: (event: {
+    account: {
+      address: Address;
+      type: FluentAccountType;
+    };
+    chainId: number;
+    changes: readonly {
+      token: FluentTokenDefinition;
+      raw: bigint;
+      previousRaw: bigint | null;
+    }[];
+  }) => void;
 };
 ```
 
@@ -91,6 +103,7 @@ export type FluentWidgetProps = {
 | `tokens` | `readonly FluentTokenDefinition[]` | yes | no | Integrator tokens the widget lists beside its Default tokens; see `FluentTokenDefinition`. |
 | `debugLogging` | `boolean` | yes | no | Whether the widget prints its connect, smart-account and signing diagnostics to the console and shows the debug panel in `mode="home"`. Off by default; turn it on only while debugging an integration. |
 | `onSessionChange` | `(session: FluentWidgetSession \| null) => void` | yes | no | Called each time the widget writes its stored session: with the new `FluentWidgetSession` when a Fluent ID signs in by Direct login, and with `null` on a disconnect through the widget. It is not called for a session restored from storage on mount, nor when an External wallet connects; read the render context's `session` and `widget.account` for those. |
+| `onBalancesChange` | `(event: { account: { address: Address; type: FluentAccountType; }; chainId: number; changes: readonly { token: FluentTokenDefinition; raw: bigint; previousRaw: bigint \| null; }[]; }) => void` | yes | no | Reports successful Display token reads when a raw balance changes, including the first read with `previousRaw: null`. With this callback, balances are read on connect, after `refreshBalances()` and confirmed Batch operations, and every 10 seconds even with the drawer closed; scheduled reads pause while the page is hidden. Unchanged or failed reads emit nothing. Callback failures do not fail the widget. See [Balance changes](guides/balances.md). |
 
 ### `FluentWidgetRenderContext`
 

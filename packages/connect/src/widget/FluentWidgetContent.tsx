@@ -110,6 +110,7 @@ import { useAccountMenu } from "./hooks/useAccountMenu";
 import { useAuthToken, type AuthTokenState } from "./hooks/useAuthToken";
 import { useUserSettings, type UserSettingsRef } from "./hooks/useUserSettings";
 import { FluentAccountDrawer } from "./components/FluentAccountDrawer";
+import { FluentBalanceObserver } from "./FluentBalanceObserver";
 import { FluentConnectButtonSlot } from "./components/FluentConnectButtonSlot";
 import { DebugPanel } from "./components/DebugPanel";
 import type { FluentWidgetProps, FluentWidgetRenderContext } from "./FluentWidget";
@@ -307,6 +308,7 @@ export function FluentWidgetContent({
   tokens,
   debugLogging = false,
   onSessionChange,
+  onBalancesChange,
   accountOpen,
   setAccountOpen,
   walletMenuTab,
@@ -1918,6 +1920,17 @@ export function FluentWidgetContent({
 
   const widget = (
     <FluentPortalContainerProvider>
+      {onBalancesChange && widgetAccount.address && widgetAccount.type && hasConnectedAccount ? (
+        <FluentBalanceObserver
+          key={`${chain.id}:${widgetAccount.type}:${widgetAccount.address.toLowerCase()}`}
+          address={widgetAccount.address}
+          accountType={widgetAccount.type}
+          tokens={tokens}
+          userTokenStore={userTokenStore}
+          revisionCounter={balanceRevisionCounter}
+          onBalancesChange={onBalancesChange}
+        />
+      ) : null}
       <FluentTopLayerBridge />
       {!session && connectedWalletAddress !== undefined ? (
         <LinkXSiweSource source={linkXSiwe} />

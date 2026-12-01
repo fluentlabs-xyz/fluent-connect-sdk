@@ -539,6 +539,7 @@ describe("the guides ship in docs/ and link only to what ships", () => {
       "docs/experimental.md",
       "docs/getting-started.md",
       "docs/guides/backend-auth.md",
+      "docs/guides/balances.md",
       "docs/guides/iframe.md",
       "docs/guides/link-x.md",
       "docs/guides/signing.md",
