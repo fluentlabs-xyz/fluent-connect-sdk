@@ -515,6 +515,22 @@ export function FluentWidgetContent({
     walletUserPrivySession,
   });
   const walletConnected = Boolean(activeWallet?.connected);
+  // The External wallet as the App is told of it: connected only while it is the Widget account.
+  // One that funds Deposits beside a Fluent ID would read as the account an App sends from.
+  const appWallet = useMemo<FluentWidgetRenderContext["wallet"]>(
+    () =>
+      activeWallet?.connected && derivedAccount.fluentIdTakesPrecedence
+        ? {
+            ...activeWallet,
+            connected: false,
+            address: undefined,
+            chainId: undefined,
+            walletClient: undefined,
+            reconnecting: false,
+          }
+        : activeWallet,
+    [activeWallet, derivedAccount.fluentIdTakesPrecedence],
+  );
   // The account as the button, the drawer and the App see it. `presentWidgetAccount` leaves
   // `widgetAccount` and `fluentAccountReady` as derived, and the settings read `derivedAccount`.
   const account = presentWidgetAccount({
@@ -1098,11 +1114,11 @@ export function FluentWidgetContent({
     () =>
       resolveFluentTransferGasContext({
         fluentAccountAddress,
-        walletConnected,
+        externalWalletIsAccount: widgetAccount.type === "eoa",
         sponsorshipUrl: resolvedConfig.sponsorshipUrl,
         appId: resolvedConfig.appId,
       }),
-    [fluentAccountAddress, walletConnected, resolvedConfig.appId, resolvedConfig.sponsorshipUrl],
+    [fluentAccountAddress, widgetAccount.type, resolvedConfig.appId, resolvedConfig.sponsorshipUrl],
   );
 
   const { getAuthToken, requestSponsorshipToken, endAuthSession } = useAuthToken(
@@ -1513,9 +1529,9 @@ export function FluentWidgetContent({
    * decides who is here; a stored session naming somebody else is re-issued from it.
    *
    * `waiting`: anything else, such as Privy still restoring, or the smart account, the wallet's
-   * client or the X account still to come. A Fluent ID whose smart account is not back reads as
-   * `eoa` beside a connected External wallet, but its session names the subject, so it waits.
-   * The marker's age is not read.
+   * client or the X account still to come. A Fluent ID whose smart account is not back has no
+   * account kind, with an External wallet connected or not, and it waits. The marker's age is
+   * not read.
    */
   const linkXReturnState = (subject: string): LinkXReturnState => {
     const live = linkXInputs.current;
@@ -1686,12 +1702,13 @@ export function FluentWidgetContent({
 
   const sessionPrivyUserId = session?.user?.id;
   /**
-   * Whether a Fluent ID is signed in and its smart account is not ready: while it connects or
-   * restores, and while a failed initialization is retried. With an External wallet connected
-   * beside it the account derives `eoa`, and the User settings subject would turn to the wallet,
-   * whose settings read mints an Auth token and can open a Sign-in challenge. This holds the
-   * subject on the Fluent ID until the smart account arrives or the stored session stops naming
-   * a Fluent ID. Read from the stored session, which hydrates synchronously, not from Privy.
+   * Whether the stored session names a Fluent ID whose smart account is not ready: while it
+   * connects or restores, while a failed initialization is retried, and once Privy has settled
+   * signed out. In that last case a connected External wallet derives `eoa`, and the User
+   * settings subject would turn to the wallet, whose settings read mints an Auth token and can
+   * open a Sign-in challenge. This holds the subject on the Fluent ID until the smart account
+   * arrives or the stored session stops naming a Fluent ID. Read from the stored session, which
+   * hydrates synchronously, not from Privy.
    */
   const fluentIdRebuilding =
     Boolean(sessionPrivyUserId) &&
@@ -1700,7 +1717,8 @@ export function FluentWidgetContent({
   /**
    * The account kind the User settings controller and the Settings screen agree on: whose Quick
    * sign and Gas token these are, and which of the two controls the screen offers. `undefined`
-   * while `fluentIdRebuilding`, where the Fluent ID would read as `eoa` and lose both controls.
+   * while `fluentIdRebuilding`, where a connected External wallet could read as `eoa` and take
+   * both controls from the Fluent ID.
    */
   const settingsAccountKind = fluentIdRebuilding ? undefined : widgetAccount.type;
   const {
@@ -1847,7 +1865,7 @@ export function FluentWidgetContent({
       userXDisplayName,
       userXHandle,
       userGoogleName,
-      wallet: activeWallet,
+      wallet: appWallet,
       widget: appWidgetApi,
       openConnect,
       openAccount: openAccountMenu,
@@ -1884,7 +1902,7 @@ export function FluentWidgetContent({
       userXDisplayName,
       userXHandle,
       userGoogleName,
-      activeWallet,
+      appWallet,
       appWidgetApi,
       openConnect,
       openAccountMenu,

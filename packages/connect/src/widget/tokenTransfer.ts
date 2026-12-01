@@ -268,20 +268,23 @@ export type FluentTransferGasContext = {
  * Returns what can pay a transfer's fee, for the Send form's selector and its warnings.
  *
  * It asks which account pays, not `FluentWidgetAccount.capabilities.erc20Gas`, which stays false
- * until the smart account is ready: a Fluent ID can be charged an ERC-20 by the paymaster, an
- * External wallet always pays its own native gas, and where both are connected the widget shows
- * the wallet's balances and routes to it, so the answer is the wallet's.
+ * until the smart account is ready: a Fluent ID can be charged an ERC-20 by the paymaster, and an
+ * External wallet always pays its own native gas. Where both are connected the Fluent ID sends,
+ * so the answer is the Fluent ID's unless the wallet is the Widget account.
  */
 export function resolveFluentTransferGasContext(params: {
   /** The Fluent ID's address, when this widget has one. */
   fluentAccountAddress?: string;
-  /** An External wallet is connected and fronting the account. */
-  walletConnected: boolean;
+  /**
+   * The Widget account is the External wallet. Not whether one is connected: beside a Fluent ID
+   * it funds Deposits and sends nothing.
+   */
+  externalWalletIsAccount: boolean;
   sponsorshipUrl?: string;
   appId?: string;
 }): FluentTransferGasContext {
   return {
-    erc20Gas: Boolean(params.fluentAccountAddress) && !params.walletConnected,
+    erc20Gas: Boolean(params.fluentAccountAddress) && !params.externalWalletIsAccount,
     sponsorshipAvailable: Boolean(params.sponsorshipUrl && params.appId),
   };
 }

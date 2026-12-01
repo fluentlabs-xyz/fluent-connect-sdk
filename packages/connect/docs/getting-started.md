@@ -221,14 +221,15 @@ The render context, and `useFluentWidget()`, tell your App who is connected:
   connected now.
 - **`widget.account`**, a `FluentWidgetAccount`: `address` (the Fluent ID's address, or the
   External wallet's; `undefined` while there is none), `type` (`"smart"` for a Fluent ID whose
-  account is ready, `"eoa"` for a connected External wallet, `undefined` otherwise),
+  account is ready, `"eoa"` for an External wallet that is the Widget account, `undefined`
+  otherwise),
   `executionReady` (whether the account can send now), `executionStatus` (`"ready"`, or why it
   cannot send: `"disconnected"`, which is also what a Fluent ID still being prepared, or whose
-  account failed, reads; `"unavailable"` or `"error"` only for a connected External wallet whose
-  client is not ready), and `capabilities` (`atomicBatch` and `erc20Gas`, both `true` only for a
-  Fluent ID). While no External wallet is connected, `address` falls back to the address of the
-  stored Widget session, so it can be set while `status` is not `"connected"`: branch on
-  `status` before you use it.
+  account failed, reads; `"unavailable"` or `"error"` only for an External wallet that is the
+  Widget account and whose client is not ready), and `capabilities` (`atomicBatch` and
+  `erc20Gas`, both `true` only for a Fluent ID). While the External wallet is not the Widget
+  account, `address` falls back to the address of the stored Widget session, so it can be set
+  while `status` is not `"connected"`: branch on `status` before you use it.
 - **`session`**, a `FluentWidgetSession` or `null`: the Widget session, which holds the Fluent ID's
   `account` (`address` and `type`) and `issuedAt`. It is `null` until a Fluent ID connects, and
   an External wallet never sets it: read an External wallet from `widget.account`. A session
@@ -303,6 +304,33 @@ export function Root() {
   );
 }
 ```
+
+### A Fluent ID beside an External wallet
+
+A person with a Fluent ID can have an External wallet connected too: the Bridge page connects the
+wallet that funds a Deposit, and the widget reconnects it on a later page load as
+`reconnectOnMount` sets ([configuration.md](configuration.md#external-wallets)). That wallet is
+not the Widget account. The Fluent ID takes precedence over it:
+
+- Once the Fluent ID's account is ready, `widget.account` is the Fluent ID's, with `type`
+  `"smart"`.
+- On a page load where the stored Widget session names a Fluent ID, the wallet does not stand in
+  while that Fluent ID is restored. `status` moves through `"restoring"` and `"connecting"` to
+  `"connected"` as it does with no wallet connected, `widget.account.type` stays `undefined`
+  until the account is ready, and `getAuthToken()` rejects with `not_connected` instead of asking
+  the wallet to sign. The same holds while the Fluent ID's account fails to prepare. It ends when
+  the widget finds the login behind that session signed out: the wallet is then the Widget
+  account.
+- In both cases the render context's experimental `wallet` reports `connected: false`, with no
+  `address`, `chainId` or `walletClient`.
+
+A person who connects an External wallet first and then logs in to a Fluent ID, with no Widget
+session stored yet, keeps the wallet as the Widget account until the Fluent ID's account is
+ready.
+
+So read the account from `widget.account`, and send and sign through `widget`
+(`createBatchOp`, `signMessage`, `signTypedData`), which act for the Widget account. A page that
+sends through `wallet.walletClient` itself does so only while `widget.account.type` is `"eoa"`.
 
 ### Account name
 

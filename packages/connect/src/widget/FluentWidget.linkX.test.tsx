@@ -2012,11 +2012,11 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     expect(JSON.parse(String(storedMarker())).subject).toBe(WALLET_PRIVY_USER);
   });
 
-  it("rejects link_failed, signing nothing, on a page holding a Fluent session Privy has not restored yet", async () => {
+  it("rejects not_authenticated, signing nothing, on a page holding a Fluent session Privy has not restored yet", async () => {
     // The same Fluent ID's page a moment earlier: the stored session names them, Privy is still
-    // restoring, and the external wallet beside them already reads as `eoa`. The page has no
-    // SIWE to offer — signing the wallet in would put a second user under the Fluent ID's own
-    // session — so the call is refused where SIWE would have started.
+    // restoring, and the external wallet beside them is not the account. Signing the wallet in
+    // would put a second user under the Fluent ID's own session, so the call is refused as on
+    // any page whose account is not connected yet.
     seedSession(PRIVY_USER);
     privyRestoring();
     fixture.wallet.connected = true;
@@ -2024,11 +2024,11 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     fixture.smartAccountReady = false;
     renderWidget({ withHook: false });
     await flush();
-    expect(probe.account?.type).toBe("eoa");
+    expect(probe.account?.type).toBeUndefined();
 
     const error = await linkXRefusal();
 
-    expect(error.code).toBe("link_failed");
+    expect(error.code).toBe("not_authenticated");
     expect(fixture.logoutCalls).toBe(0);
     expectNoSiwe();
     expectNoWork();
@@ -2036,10 +2036,10 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     expect(sessionChanges).toEqual([]);
   });
 
-  it("rejects link_failed, calling neither logout nor any SIWE step, when the Fluent session names that user", async () => {
+  it("rejects not_authenticated, calling neither logout nor any SIWE step, when the Fluent session names that user", async () => {
     // A Fluent ID whose smart account is still arriving, with an external wallet connected
-    // beside it: the account reads as `eoa`, and the Privy session is the Fluent ID's. Signing
-    // it out from under the person is not this call's to do.
+    // beside it: the wallet is not the account, and the Privy session is the Fluent ID's.
+    // Signing it out from under the person is not this call's to do.
     seedSession(PRIVY_USER);
     fixture.privy.linkedAccounts = [{ type: "google_oauth" }, walletEntry(SIGNER)];
     fixture.wallet.connected = true;
@@ -2047,11 +2047,11 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     fixture.smartAccountReady = false;
     renderWidget({ withHook: false });
     await flush();
-    expect(probe.account?.type).toBe("eoa");
+    expect(probe.account?.type).toBeUndefined();
 
     const error = await linkXRefusal();
 
-    expect(error.code).toBe("link_failed");
+    expect(error.code).toBe("not_authenticated");
     expect(fixture.logoutCalls).toBe(0);
     expectNoSiwe();
     expectNoWork();

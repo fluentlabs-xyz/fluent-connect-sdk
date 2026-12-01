@@ -66,7 +66,10 @@ connects itself ([api.md](api.md#fluentexternalwalletstate)).
 
 `FluentWidgetRenderContext.wallet` (also on `useFluentWidget()`) is the External wallet state the
 widget is using: the host's when the prop is passed, the widget's own otherwise
-([api.md](api.md#fluentwidgetrendercontext)).
+([api.md](api.md#fluentwidgetrendercontext)). One thing differs from that state: a wallet
+connected beside a Fluent ID is not the Widget account, and the render context then reports it
+with `connected` set to `false` and without `address`, `chainId` and `walletClient`
+([getting-started.md](getting-started.md#a-fluent-id-beside-an-external-wallet)).
 
 ## `renderBridge`
 

@@ -83,8 +83,10 @@ export type FluentWidgetAccount = {
    */
   executionError?: string;
   /**
-   * The Widget account's kind. Undefined until a Fluent ID's smart account is ready or an
-   * External wallet is connected.
+   * The Widget account's kind: `"smart"` once a Fluent ID's smart account is ready, `"eoa"`
+   * while an External wallet is the Widget account, undefined otherwise. An External wallet
+   * connected beside a Fluent ID is not the Widget account: this is not `"eoa"` once the Fluent
+   * ID's account is ready, nor on a page load while its stored Widget session is restored.
    */
   type?: FluentAccountType;
   /** What the Widget account can do. */

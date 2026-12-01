@@ -1075,8 +1075,8 @@ describe("requestLinkX: a live Privy session that is not the connected wallet's"
     "rejects link_failed, calling neither logout nor any SIWE step, when the Privy " +
       "session is the Fluent ID's",
     async () => {
-      // A Fluent ID whose smart account is still arriving reads as `eoa` while an External wallet
-      // is connected. Signing it out from under the person is not this call's to do.
+      // The widget asks as no account kind for a Fluent ID whose smart account is still arriving.
+      // Asked as `eoa` all the same, signing it out from under the person is not this call's to do.
       const { params, journal, fetchMock, storage } = arrangeWallet({
         session: fluentIdUser(SUBJECT),
         fluentSessionUserId: SUBJECT,
