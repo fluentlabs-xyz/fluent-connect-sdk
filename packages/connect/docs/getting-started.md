@@ -146,7 +146,7 @@ the widget server-side returns markup rather than an error, with no client-only 
 
 For the Next.js App Router, both entries carry `"use client"`, so a Server Component may import
 the package. Function props cannot cross a React Server Components boundary, though — and
-`renderPage`, `renderHome`, `renderConnectButton` and `onSessionChange` are function props — so
+`renderPage`, `renderHome`, `renderConnectButton`, `onSessionChange` and `onBalancesChange` are function props — so
 mount the widget from a Client Component of your own and compose your pages below it.
 
 ## The connect button

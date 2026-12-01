@@ -32,7 +32,8 @@ import { clearPrivyRecentLoginMethod, hasStoredWidgetSession } from "../utils";
 import type { FluentTokenDefinition } from "../core/tokenDefinition";
 import { ReownProvider } from "./reownAppKit";
 import { FluentWidgetNetworkProvider } from "./widgetNetworkContext";
-import type { FluentBatchApi } from "./batchOperation";
+import type { FluentAccountType, FluentBatchApi } from "./batchOperation";
+import type { Address } from "viem";
 import { FluentWidgetContent } from "./FluentWidgetContent";
 import { setDebugLogging } from "../core/debugLogger";
 import type { FluentGasTokenSymbol } from "../core/gasPayment";
@@ -287,6 +288,33 @@ export type FluentWidgetProps = {
    * wallet connects; read the render context's `session` and `widget.account` for those.
    */
   onSessionChange?: (session: FluentWidgetSession | null) => void;
+  /**
+   * Reports successful Display token reads when a raw balance changes, including the first
+   * read with `previousRaw: null`. With this callback, balances are read on connect, after
+   * `refreshBalances()` and confirmed Batch operations, and every 10 seconds even with the
+   * drawer closed; scheduled reads pause while the page is hidden. Unchanged or failed reads
+   * emit nothing. Callback failures do not fail the widget. See [Balance changes](guides/balances.md).
+   */
+  onBalancesChange?: (event: {
+    /** The Widget account whose balances were read. */
+    account: {
+      /** The Fluent ID's or External wallet's address. */
+      address: Address;
+      /** The Widget account's kind. */
+      type: FluentAccountType;
+    };
+    /** The chain on which these balances were read. */
+    chainId: number;
+    /** The successfully read tokens whose raw balances differ from their last successful read. */
+    changes: readonly {
+      /** The Display token's public metadata; its chain and address identify it. */
+      token: FluentTokenDefinition;
+      /** Its balance in base units. Zero is a successful balance, not a failed read. */
+      raw: bigint;
+      /** Its last successfully read raw balance, or `null` for the first read in this account. */
+      previousRaw: bigint | null;
+    }[];
+  }) => void;
 };
 
 /**

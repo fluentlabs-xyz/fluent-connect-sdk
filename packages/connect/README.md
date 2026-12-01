@@ -88,6 +88,9 @@ release may add a value. Every code is listed in [docs/errors.md](docs/errors.md
 
 ## Documentation
 
+Use [`onBalancesChange`](docs/guides/balances.md) to refresh an App's purchase eligibility when
+the Widget account's Display token balances change, including while the account drawer is closed.
+
 - [docs/getting-started.md](docs/getting-started.md): what to ask Fluent for, install, Network,
   mounting the widget, the connect button, reading the account.
 - [docs/concepts.md](docs/concepts.md): Fluent ID, External wallet, Widget account, Widget

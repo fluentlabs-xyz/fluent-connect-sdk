@@ -237,6 +237,12 @@ never becomes a Gas token.
 **`debugLogging`**. `true` prints the widget's diagnostics to the console, and shows the debug
 panel in `mode="home"`. Off by default; turn it on only while debugging an integration.
 
+**`onBalancesChange`**. Receives the Widget account, chain id and changed raw token balances,
+including their first successful read. Opts into ten-second balance reads even with the drawer
+closed, and reads after confirmed Batch operations or `refreshBalances()`. Scheduled reads pause
+in hidden pages. Unchanged or failed reads emit nothing. See [Balance changes](guides/balances.md)
+for token identity, account changes and cache invalidation.
+
 **`onSessionChange`**. Called with the new Widget session when a Fluent ID connects by Direct
 login, and with `null` on a disconnect through the widget. It is not called for a Widget session
 restored from storage when the widget mounts, nor when an External wallet connects: read
