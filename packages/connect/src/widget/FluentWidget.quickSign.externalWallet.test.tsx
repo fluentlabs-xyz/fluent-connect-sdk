@@ -287,8 +287,7 @@ describe("FluentWidget: Quick sign with an additional external wallet", () => {
     render(<FluentWidget config={CONFIG} renderHome={() => <KeyedSubtreeProbe />} />);
     // Let this person's stored Quick sign be applied first, and the smart
     // account catch up: the mock builds it a tick after mount, and the frames
-    // before that are the ones where the derived account kind can be the
-    // wallet's.
+    // before that are the ones where the account has no kind yet.
     await vi.waitFor(() => expect(fixture.readCalls).toBe(1), WAIT);
     await pass(400);
 

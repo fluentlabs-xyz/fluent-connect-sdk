@@ -85,8 +85,11 @@ export type FluentWidgetRenderContext = {
    */
   userGoogleName?: string;
   /**
-   * The External wallet as the widget sees it, a `FluentExternalWalletState` whose inline
-   * choices are `FluentWalletChoice`s, or `null`.
+   * The External wallet as the App is told of it, a `FluentExternalWalletState` whose inline
+   * choices are `FluentWalletChoice`s, or `null`. A wallet connected beside a Fluent ID funds
+   * Deposits and is not the Widget account: once the Fluent ID's account is ready, and on a
+   * page load while its stored Widget session is restored, this reads `connected: false` with
+   * no `address`, `chainId` or `walletClient`.
    *
    * @experimental May change or be removed in a minor release: an App that brings its own wallet
    * connection is not a 0.6.0 commitment.

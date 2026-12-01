@@ -49,6 +49,13 @@ export type DerivedWidgetAccount = {
    */
   accountMenuIsExternalWallet: boolean;
   fluentAccountReady: boolean;
+  /**
+   * A Fluent ID is the Widget account or is on its way to being it: its smart account is ready,
+   * or the stored Widget session names one that Privy has restored or has not answered for yet.
+   * A connected External wallet is then not the Widget account, whatever state the smart account
+   * is in: it funds Deposits, and nothing executes or signs in through it.
+   */
+  fluentIdTakesPrecedence: boolean;
   hasConnectedAccount: boolean;
   connecting: boolean;
   status: FluentWidgetStatus;
@@ -89,7 +96,18 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
   const fluentAccountReady = Boolean(
     smartAccount.smartAccountReady && smartAccount.smartAccountAddress && localPrivySignerReady,
   );
-  const hasConnectedAccount = Boolean(externalConnected || fluentAccountReady);
+  // The stored session is the widget's record of a Fluent ID login, stale once Privy has settled
+  // signed out or on an External wallet's own session. Without one, as while a wallet's owner
+  // logs in to a first Fluent ID, the wallet stays the account until the smart account is ready.
+  const storedFluentIdLive = Boolean(
+    sessionSmartAccountAddress &&
+      (!smartAccount.privyReady || (smartAccount.privyAuthenticated && !walletUserPrivySession)),
+  );
+  const fluentIdTakesPrecedence = fluentAccountReady || storedFluentIdLive;
+  // Beside a Fluent ID the wallet only funds a Deposit: as the account it would execute and
+  // sign in for an address the person is not shown.
+  const externalIsAccount = externalConnected && !fluentIdTakesPrecedence;
+  const hasConnectedAccount = Boolean(externalIsAccount || fluentAccountReady);
   // The window between Privy signing in and the ZeroDev smart account being ready, which the
   // button shows as pending. Not for a wallet user's Privy session: no smart account follows
   // it, so nothing would resolve that `connecting`.
@@ -120,14 +138,14 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
 
   // A Fluent ID takes precedence; otherwise a connected External wallet executes, without
   // atomic batches or Gas token fees.
-  const externalReady = Boolean(externalConnected && wallet?.hasWalletClient);
+  const externalReady = Boolean(externalIsAccount && wallet?.hasWalletClient);
   const type: FluentAccountType | undefined = fluentAccountReady
     ? "smart"
-    : externalConnected
+    : externalIsAccount
       ? "eoa"
       : undefined;
   const executionReady = fluentAccountReady || externalReady;
-  const connected = Boolean(externalConnected || executionReady);
+  const connected = Boolean(externalIsAccount || executionReady);
 
   const widgetAccount: FluentWidgetAccount = {
     address: (type === "eoa" ? externalAddress : fluentAccountAddress) as Address | undefined,
@@ -155,6 +173,7 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
     accountMenuAddress,
     accountMenuIsExternalWallet,
     fluentAccountReady,
+    fluentIdTakesPrecedence,
     hasConnectedAccount,
     connecting,
     status,

@@ -70,8 +70,8 @@ Before offering the action, read the Widget account from `widget.account`:
 - `executionReady` is `true` when the account can send now.
 - `executionStatus` says why it cannot: `"disconnected"` when no Widget account can send, which
   includes a Fluent ID still being prepared or whose account failed; `"unavailable"` or
-  `"error"` (with a reason in `executionError`) only for a connected External wallet whose client
-  is not ready. Keep a `default` branch in any `switch` over it.
+  `"error"` (with a reason in `executionError`) only for an External wallet that is the Widget
+  account and whose client is not ready. Keep a `default` branch in any `switch` over it.
 - The operation's own `canExecute` is read once, when the operation is built, and is not
   updated afterwards; read `widget.account.executionReady` for the live value.
 

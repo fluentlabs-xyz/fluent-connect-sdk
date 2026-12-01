@@ -110,9 +110,8 @@ vi.mock("./reownAppKit", () => ({
   REOWN_PROJECT_ID: "test",
   reownConfigured: true,
   ReownProvider: ({ children }: { children: unknown }) => children,
-  // The External wallet AppKit reconnects on this page load, with its client in hand, so
-  // `deriveWidgetAccount` calls it an executable EOA. Its `signTypedData` is what a Sign-in
-  // challenge would reach.
+  // The External wallet AppKit reconnects on this page load, with its client in hand. Its
+  // `signTypedData` is what a Sign-in challenge would reach.
   useReownWallet: () => ({
     configured: true,
     connected: true,
@@ -299,8 +298,6 @@ describe("FluentWidget: a Fluent ID whose smart account fails, with an External 
     const config = configFor(1);
     storeSession(config);
     render(<FluentWidget config={config} />);
-    // What the person sees: their Fluent ID, named by the session, on the button.
-    await vi.waitFor(() => screen.getByRole("button", { name: /0x092A/ }), WAIT);
     await pass(STILL_MS);
 
     // The settings belong to the Fluent ID, which cannot read them yet; a read as the wallet's
@@ -309,7 +306,9 @@ describe("FluentWidget: a Fluent ID whose smart account fails, with an External 
       challenges: [],
       signatures: [],
     });
-    expect(screen.getByRole("button", { name: /0x092A/ })).toBeTruthy();
+    // The wallet does not stand in for the Fluent ID either: the button offers a connect, as it
+    // does when the same failure meets a Fluent ID with no wallet beside it.
+    expect(screen.getByRole("button", { name: "Connect Wallet" })).toBeTruthy();
   });
 
   it("reads the Fluent ID's own settings once it is back, with no challenge", async () => {

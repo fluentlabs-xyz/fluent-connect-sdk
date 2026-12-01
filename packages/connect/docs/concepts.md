@@ -14,8 +14,10 @@ widget's actions target.
 holds its own balances, independently of any Fluent ID.
 
 Read the kind from `widget.account.type` (`useFluentWidget().widget`, or `widget` in the render
-context): `"smart"` for a Fluent ID once its account is ready, `"eoa"` for a connected External
-wallet (even before its client is ready to sign), and absent otherwise. `FluentAccountType` may gain
+context): `"smart"` for a Fluent ID once its account is ready, `"eoa"` for an External wallet
+that is the Widget account (even before its client is ready to sign), and absent otherwise. A
+Fluent ID takes precedence over an External wallet connected beside it
+([getting-started.md](getting-started.md#a-fluent-id-beside-an-external-wallet)). `FluentAccountType` may gain
 values in a later release, so keep a `default` branch in any `switch` over it. To adapt your UI
 without branching on the kind, read `widget.account.capabilities`
 ([api.md](api.md#fluentaccountcapabilities)).
@@ -128,7 +130,11 @@ sends that over the bridge instead. The service's URL is the experimental
 `orderDepositUrl` option ([experimental.md](experimental.md#orderdepositurl)).
 
 The page connects the External wallet that holds the funds by itself, on both
-networks. A desktop browser offers the wallet extensions it announces; a phone
+networks. For a person with a Fluent ID that wallet funds the Deposit and nothing
+else: the Widget account stays the Fluent ID, and the render context's `wallet`
+does not report it as connected
+([getting-started.md](getting-started.md#a-fluent-id-beside-an-external-wallet)).
+A desktop browser offers the wallet extensions it announces; a phone
 offers MetaMask, Trust Wallet and Rainbow, each opened through a link that
 carries the WalletConnect pairing. An App that wants the page outside the drawer,
 in a modal of its own, gets the same page from the render context's experimental

@@ -19,7 +19,7 @@ A third-party wallet a user connects themselves. Acts both as a Signer and as an
 _Avoid_: injected wallet, browser wallet, connected wallet
 
 **Widget account**:
-The unified account the widget renders, resolved from a Fluent ID and an optionally connected External wallet.
+The unified account the widget renders, resolved from a Fluent ID and an optionally connected External wallet. A Fluent ID takes precedence: an External wallet connected beside one funds a Deposit and is not the Widget account.
 _Avoid_: active account, current account
 
 ### Tokens

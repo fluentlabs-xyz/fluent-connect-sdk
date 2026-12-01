@@ -141,27 +141,27 @@ describe("resolveFluentTransferGasContext", () => {
     expect(
       resolveFluentTransferGasContext({
         fluentAccountAddress: FLUENT_ID,
-        walletConnected: false,
+        externalWalletIsAccount: false,
       }),
     ).toMatchObject({ erc20Gas: true });
   });
 
   it("offers none to an External wallet, which has no paymaster", () => {
-    expect(resolveFluentTransferGasContext({ walletConnected: true })).toMatchObject({
+    expect(resolveFluentTransferGasContext({ externalWalletIsAccount: true })).toMatchObject({
       erc20Gas: false,
     });
-    // Both connected: the widget shows the wallet's balances and routes to it,
-    // so a Gas token chosen here would be ignored.
+    // The wallet is the account beside a stored Fluent ID that is not signed in: the wallet
+    // sends, so a Gas token chosen here would be ignored.
     expect(
       resolveFluentTransferGasContext({
         fluentAccountAddress: FLUENT_ID,
-        walletConnected: true,
+        externalWalletIsAccount: true,
       }),
     ).toMatchObject({ erc20Gas: false });
   });
 
   it("reports sponsorship only when the App configured both halves of it", () => {
-    const sponsoring = { fluentAccountAddress: FLUENT_ID, walletConnected: false };
+    const sponsoring = { fluentAccountAddress: FLUENT_ID, externalWalletIsAccount: false };
     expect(
       resolveFluentTransferGasContext({ ...sponsoring, sponsorshipUrl: "https://p", appId: "a" }),
     ).toMatchObject({ sponsorshipAvailable: true });

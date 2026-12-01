@@ -574,9 +574,9 @@ export async function requestLinkX(params: RequestLinkXParams): Promise<FluentLi
  * - A live session that owns the connected wallet (`privyUserOwnsWallet`) is used as it is. This
  *   is the repeat call, and the return from X: no logout, no signature, no second SIWE.
  * - A live session that does not own it is somebody else's. When the stored session on this page
- *   names that Privy user it is a Fluent ID, one whose smart account may still be arriving
- *   (the account then reads as `eoa` with an External wallet beside it), and signing it out from
- *   under the person is not this call's to do: `link_failed`, with nothing touched. Otherwise it
+ *   names that Privy user it is a Fluent ID, one whose smart account may still be arriving,
+ *   and signing it out from under the person is not this call's to do: `link_failed`, with
+ *   nothing touched. The widget asks as no account kind in that state, not as `eoa`. Otherwise it
  *   is a leftover, such as the Privy session of a wallet the user switched away from in
  *   MetaMask, and it is replaced: Privy's `logout()`, awaited to the signed-out commit, then
  *   SIWE. The wallet stays connected and its Service session is not ended; a Privy session
