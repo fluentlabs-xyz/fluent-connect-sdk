@@ -1,13 +1,8 @@
-import {
-  FluentWidget,
-  createChessFluentWidgetConfig,
-  FLUENT_CONNECT_DEFAULT_ASSETS,
-} from "./fluentSdk";
+import fluentLogo from "./assets/fluent-logo.svg";
 import { ChessDemo } from "./components/ChessDemo";
+import { FluentWidget, createChessFluentWidgetConfig } from "./fluentSdk";
 
 const fluentWidgetConfig = createChessFluentWidgetConfig();
-const fluentLogo =
-  fluentWidgetConfig.assets?.fluentLogo ?? FLUENT_CONNECT_DEFAULT_ASSETS.fluentLogo;
 
 function ChessAppShell() {
   return (
