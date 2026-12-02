@@ -9,7 +9,7 @@
  * The real `@reown/appkit` 1.8.20 runs: `createAppKit`, its controllers and the `<w3m-modal>`
  * element. The dialog's `showModal` and `close` are the stand-ins of `test/jsdomPolyfills.ts`.
  */
-import { useAppKit } from "@reown/appkit/react";
+import { modal as appKit, useAppKit } from "@reown/appkit/react";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +24,10 @@ describe("AppKit's modal in the wallet dialog", () => {
     );
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // `open` loads AppKit's UI by itself, so the test can end while `createAppKit` is still
+    // initializing, and that initialization reads `document`.
+    await appKit?.ready();
     vi.unstubAllGlobals();
     localStorage.clear();
   });

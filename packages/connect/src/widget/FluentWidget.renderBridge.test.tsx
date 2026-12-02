@@ -11,8 +11,9 @@
  * - `fetch`, for the price and fee reads the Bridge page starts.
  */
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
 import type { FluentWidgetConfig } from "../core/config";
 
 // The whole widget mounts per case; under the full parallel suite that can pass Vitest's 5 s
@@ -72,6 +73,8 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+afterAll(rainbowKitResizeSettled);
 
 describe("renderBridge in the render context", () => {
   it("renders the Bridge page inside the App's own element", async () => {
