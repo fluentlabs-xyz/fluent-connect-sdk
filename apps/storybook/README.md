@@ -50,7 +50,8 @@ where they do inside `<FluentWidget>`.
   media queries follow the frame and not the window, and draws it at 1:1, cropped on the left, the
   right and the bottom to what the story drew plus the decorator's 24 px margin; while a dialog is
   open in the frame, the crop takes only the dialog. A story that fills the content width keeps a
-  frame about as wide as its viewport, and at Both the Mobile frame wraps below it. Each frame
+  frame about as wide as its viewport, and at Both the Mobile frame wraps below it. On a canvas
+  narrower than a frame, the panel's row of frames scrolls sideways and the page does not. Each frame
   loads lazily (`loading="lazy"`), only as it scrolls near the window, and has a link that opens
   the story on its own. Below the gallery it shows the
   live instance, the component as the file's `Playground` story draws it. `componentEntry` in
@@ -168,10 +169,16 @@ The `Catalog/` group is first in the sidebar (`parameters.options.storySort` in
 `Catalog/Clickable UI` (`src/catalog/Account.stories.tsx`) shows the widget's components assembled
 as the widget assembles them, so a person can click through them together. Its entry shows the
 account first, its `Playground` story in an `iframe` per width the presentation switch shows,
-opened with the entry's args (`args=account:…;screen:…`) and kept at its full size, 1280 × 800 or
-390 × 844, since the drawer opens and closes inside it; the gallery of its seven states follows
+opened with the entry's args (`args=account:…;screen:…`); the gallery of its seven states follows
 below. `clickableEntry` in `src/states.tsx` builds the entry. The meta sets `id: "screens-account"`,
 so its story ids, and the links made to them, stay `screens-account--…`.
+
+The account's frame is not cropped, since the drawer opens and closes inside it. It is 1280 × 800 or
+390 × 844 where the canvas, the area beside the sidebar, has room for it: from 1364 px for the
+Desktop frame, whose panel and margins take 84 px. On a narrower canvas, as on a laptop, the frame
+keeps its height and narrows to its panel, still at 1:1, so the drawer stays in view and the page
+does not scroll sideways. A frame narrower than 768 px, on a canvas below 852 px, shows the widget's
+mobile layout (`MOBILE_BREAKPOINT` in `packages/connect/src/hooks/use-mobile.ts`), at Desktop too.
 
 The account is the opened widget, `FluentAccountDrawer` holding the wallet
 menu card, the Review or the Bridge page by tab, with the tab, the Home panel, the Review and the
@@ -229,8 +236,8 @@ args, and that each `AllStates` story has one panel per `· Desktop` state. It r
 the `Desktop 1280` frame at `desktop`, unset or an unknown value, the `Mobile 390` frame at
 `mobile`, and both, held by one `flex-wrap` element, at `both`, each opening that state's story,
 1280 px or 390 px wide, loading lazily, scaled by no inline `transform`, inside a cropping box of
-the frame's full size until it loads. For each `AllStates` story but the clickable account's it
-also checks that the live instance (`data-live-instance`) comes below the gallery, that the story
+the frame's full size until it loads, in a row with the classes that let it scroll sideways.
+For each `AllStates` story but the clickable account's it also checks that the live instance (`data-live-instance`) comes below the gallery, that the story
 declares the `Playground`'s args and argTypes and keeps its Controls panel on, and that changing an
 arg that changes the `Playground` changes the live instance as well. For the clickable account it
 checks the frames of its `Playground` (`data-clickable-account`) at each width, above the gallery
@@ -238,7 +245,8 @@ and following its args; for the Component map, a row per component. jsdom loads 
 frame's attributes and inline styles, not what it shows. `test/states.test.ts` checks the crop
 itself: `frameCrop` over fixture documents whose elements report fixed boxes, and a gallery frame
 that crops, shifts and measures again when the test gives its document a body and fires `load`,
-and the clickable account's frames, which keep their full size and their place.
+and the clickable account's frames, which loading neither resizes nor shifts and which their
+panel's width limits.
 
 After each story renders, the test runs axe-core over the page with the WCAG 2.0 and 2.1 level A
 and AA rules and fails on any violation. It skips `color-contrast`, because jsdom computes no

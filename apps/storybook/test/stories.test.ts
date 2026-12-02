@@ -17,6 +17,7 @@
  * `mobile`, one of its `· Mobile` story; at `both`, the Desktop then the Mobile one, held by one
  * `flex-wrap` element. Each frame loads lazily, is drawn at its layout size with no `scale(` on it
  * or between it and its panel, and sits in a cropping box of the frame's full size until it loads.
+ * The element that holds a panel's frames carries the classes that let it scroll sideways.
  *
  * Each component's `--all-states` story, its one sidebar entry, shows the gallery and then, in the
  * element marked `data-live-instance`, a live instance of the component that its `Playground`
@@ -241,6 +242,8 @@ type Panel = {
   frames: Frame[];
   /** Whether the panel's frames are held by one element whose class list contains `flex-wrap`. */
   framesWrap: boolean;
+  /** Whether that element's class list limits it to the panel's width and lets it scroll sideways. */
+  framesScroll: boolean;
 };
 
 /** What an `AllStates` story shows at one value of the switch. */
@@ -911,6 +914,9 @@ function readPanels(): Panel[] {
         };
       }),
       framesWrap: commonAncestor(iframes)?.classList.contains("flex-wrap") ?? false,
+      framesScroll: ["max-w-full", "overflow-x-auto"].every((name) =>
+        commonAncestor(iframes)?.classList.contains(name),
+      ),
     };
   });
 }
@@ -1405,6 +1411,18 @@ describe("each AllStates gallery under the presentation switch", () => {
       frames: switchProblems("both", ["Desktop", "Mobile"]),
       unwrapped,
     }).toEqual({ frames: [], unwrapped: [] });
+  });
+
+  it("lets each panel's row of frames scroll sideways within the panel", () => {
+    const rows = galleries("both", COMPONENTS).flatMap(({ component, panels }) =>
+      panels.map((panel) => ({
+        where: `${component} / ${panel.state}`,
+        scrolls: panel.framesScroll,
+      })),
+    );
+
+    expect(rows).not.toEqual([]);
+    expect(rows.filter((row) => !row.scrolls)).toEqual([]);
   });
 });
 

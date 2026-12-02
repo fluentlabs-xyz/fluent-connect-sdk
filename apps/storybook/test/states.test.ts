@@ -8,7 +8,7 @@
  * frame left by the crop's left edge, and measures again when the frame's document changes. The
  * clickable account's frames, drawn by the `Catalog/Clickable UI` entry through Storybook's portable
  * stories with the project annotations of `.storybook/preview.tsx`, keep their full size and their
- * place when they load.
+ * place when they load, and carry the class that limits them to their panel's width.
  *
  * Fakes: the layout, each fixture element's `getBoundingClientRect` returning a fixed box, since
  * jsdom computes no layout; the frame's document, which jsdom does not load, given an `html` and a
@@ -280,6 +280,15 @@ describe("the clickable account's frames", () => {
 
     expect(frames.map((frame) => frame.style.width)).toEqual(["1280px", "390px"]);
     expect(frames.map(shownSize)).toEqual(frames.map((frame) => FULL_SIZE[frame.style.width]));
+  });
+
+  it("limits each frame to its panel's width, less the 2 px of its border", () => {
+    const frames = loadedFrames();
+
+    expect(frames.map((frame) => frame.classList.contains("max-w-[calc(100%-2px)]"))).toEqual([
+      true,
+      true,
+    ]);
   });
 
   it("leaves each frame unshifted after it loads, with a margin-left of 0 and no translateX", () => {

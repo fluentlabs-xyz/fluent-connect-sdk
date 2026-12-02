@@ -124,6 +124,8 @@ function StateFrame({ id, variant }: { id: string; variant: Variant }) {
 /**
  * The body of an `AllStates` story: one panel per state, headed by the state name its `· Desktop`
  * and `· Mobile` stories carry, holding the frame of each width `presentation` shows, side by side.
+ * Where a frame is wider than its panel, as each Desktop one can be until it loads, the panel's row
+ * of frames scrolls sideways and the page does not.
  *
  * @param title - What the state stories' ids start with: the story file's component id, from the
  * story context, which is its meta's `id` when it sets one and its title otherwise.
@@ -148,7 +150,7 @@ export function StatePanels({
           className="flex flex-col items-start gap-3 rounded-xl border border-border p-4"
         >
           <h2 className="text-xs font-medium text-muted-foreground">{state}</h2>
-          <div className="flex flex-wrap items-start gap-4">
+          <div className="flex max-w-full flex-wrap items-start gap-4 overflow-x-auto">
             {variantsOf(presentation).map((variant) => (
               <StateFrame key={variant} id={toId(title, `${state} ${variant}`)} variant={variant} />
             ))}
@@ -207,7 +209,9 @@ export function componentEntry(states: Record<string, unknown>, playground: Play
 /**
  * The clickable account: the file's `Playground` story in an `iframe` per width `presentation`
  * shows, opened with `args` in its `src`, so a person clicks through the whole account at that
- * width. Unlike a gallery frame it keeps its full size, since the drawer it holds opens and closes.
+ * width. Unlike a gallery frame it is not cropped, since the drawer it holds opens and closes. In a
+ * panel narrower than the frame, the frame takes the panel's width and the account is laid out to
+ * it, so the drawer at its right edge stays in view; below 768 px that is the mobile layout.
  */
 function ClickableAccount({
   id,
@@ -237,8 +241,9 @@ function ClickableAccount({
               key={variant}
               src={`iframe.html?id=${id}&viewMode=story&args=${argsParam}`}
               title={`Clickable account, ${variant} ${frame.width}`}
-              // `box-content`: the border sits outside the frame, so the story gets its full size.
-              className="box-content rounded-lg border border-border"
+              // `box-content`: the border sits outside the frame, so the story gets its full size;
+              // the limit leaves room for the border's 2 px.
+              className="box-content max-w-[calc(100%-2px)] rounded-lg border border-border"
               style={{ width: `${frame.width}px`, height: `${frame.height}px` }}
             />
           );
