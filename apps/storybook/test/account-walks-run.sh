@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the stories of src/screens/Account.stories.tsx as browser tests, through `test:stories` in
+# Runs the stories of src/catalog/Account.stories.tsx as browser tests, through `test:stories` in
 # headless Chromium, and checks that each walk named on the command line passed at both widths:
 # its `Walk: <walk> · Desktop` and `Walk: <walk> · Mobile` stories each have a passed test. The
 # walks are the `ACCOUNT_WALKS` of test/account-walks.ts. Prints every walk story without a passed
@@ -15,7 +15,7 @@ fi
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPORT="$APP_DIR/tmp/account-walks-run.json"
-STORY_FILE="screens/Account.stories.tsx"
+STORY_FILE="catalog/Account.stories.tsx"
 
 # The walks as one alternation for `-t`, each with its regex characters escaped.
 pattern=""

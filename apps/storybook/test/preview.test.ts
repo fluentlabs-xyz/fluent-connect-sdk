@@ -3,7 +3,10 @@
  *
  * The Storybook preview fails a story's browser test on any axe-core violation, and its decorators
  * give a story the full viewport's height only in the story view mode: a story rendered inline in
- * the docs view mode is only as tall as its content.
+ * the docs view mode is only as tall as its content. It declares the `presentation` global, the
+ * switch the galleries and the clickable account follow, with a Desktop, Mobile and Both toolbar
+ * starting at Desktop, and sorts the sidebar with `Catalog/` first, `Clickable UI` then
+ * `Component map` at its top.
  */
 import { render } from "@testing-library/react";
 import { createElement, type ReactElement } from "react";
@@ -73,5 +76,36 @@ describe("the preview", () => {
     const inDocs = viewportMinHeights(docs.container).length;
 
     expect({ inStory: inStory > 0, inDocs }).toEqual({ inStory: true, inDocs: 0 });
+  });
+
+  it("declares the presentation global with a Desktop, Mobile and Both toolbar, starting at Desktop", async () => {
+    const preview = record((await import("../.storybook/preview")).default);
+    const presentation = record(record(preview.globalTypes).presentation);
+    const items = record(presentation.toolbar).items;
+
+    expect({
+      items: (Array.isArray(items) ? items : []).map((item) => ({
+        value: record(item).value,
+        title: record(item).title,
+      })),
+      initial: record(preview.initialGlobals).presentation,
+    }).toEqual({
+      items: [
+        { value: "desktop", title: "Desktop" },
+        { value: "mobile", title: "Mobile" },
+        { value: "both", title: "Both" },
+      ],
+      initial: "desktop",
+    });
+  });
+
+  it("sorts the sidebar with Catalog first, Clickable UI then Component map at its top", async () => {
+    const preview = record((await import("../.storybook/preview")).default);
+    const order = record(record(record(preview.parameters).options).storySort).order;
+
+    expect((Array.isArray(order) ? order : []).slice(0, 2)).toEqual([
+      "Catalog",
+      ["Clickable UI", "Component map", "*"],
+    ]);
   });
 });

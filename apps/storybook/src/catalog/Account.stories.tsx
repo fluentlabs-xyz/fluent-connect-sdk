@@ -46,7 +46,7 @@ import {
   PRICE_STUBS,
   SOURCE_RPC_STUBS,
 } from "../serviceStubs";
-import { componentEntry, DESKTOP, MOBILE } from "../states";
+import { clickableEntry, DESKTOP, MOBILE } from "../states";
 import { withWagmi } from "../wagmiStub";
 
 /*
@@ -379,7 +379,10 @@ const states = {
 };
 
 const meta: Meta = {
-  title: "Screens/Account",
+  title: "Catalog/Clickable UI",
+  // The prefix of this file's story ids, which published links point to; the title would make it
+  // `catalog-clickable-ui`.
+  id: "screens-account",
   tags: ["!dev"],
   decorators: [withWagmi, withNetworkStubs],
   parameters: { stubs: STUBS },
@@ -398,9 +401,9 @@ export const Playground: StoryObj<typeof AccountScreen> = {
   render: (args) => <AccountScreen key={`${args.account}:${args.screen}`} {...args} />,
 };
 export const AllStates: Story = {
-  name: "Account",
+  name: "Clickable UI",
   tags: ["dev"],
-  ...componentEntry(states, Playground),
+  ...clickableEntry(states, Playground),
 };
 
 export const TokensDesktop: Story = { name: "Tokens · Desktop", ...DESKTOP, render: states.Tokens };

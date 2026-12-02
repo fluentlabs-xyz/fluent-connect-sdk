@@ -14,6 +14,23 @@ const VIEWPORTS = {
 };
 
 /**
+ * The width a gallery and the clickable account show their frames at, chosen in the toolbar:
+ * `desktop`, `mobile` or `both`. `src/states.tsx` reads it; a value it does not know shows Desktop.
+ */
+const PRESENTATION = {
+  description: "The width the galleries and the clickable account show",
+  toolbar: {
+    title: "Presentation",
+    items: [
+      { value: "desktop", title: "Desktop" },
+      { value: "mobile", title: "Mobile" },
+      { value: "both", title: "Both" },
+    ],
+    dynamicTitle: true,
+  },
+};
+
+/**
  * The project annotations: each story renders inside the widget's style scope, Network context
  * and portal root, as it does inside `<FluentWidget>`, with no login and no service. In the story
  * view mode it fills the viewport; rendered inline on a docs page it is only as tall as its content.
@@ -32,8 +49,12 @@ const preview: Preview = {
       </FluentWidgetNetworkProvider>
     ),
   ],
+  globalTypes: { presentation: PRESENTATION },
+  initialGlobals: { presentation: "desktop" },
   parameters: {
     layout: "fullscreen",
+    // The sidebar opens on the whole product: the clickable account, then every component.
+    options: { storySort: { order: ["Catalog", ["Clickable UI", "Component map", "*"]] } },
     viewport: { options: VIEWPORTS },
     // An axe-core violation fails the story's browser test, not only shows in the panel.
     a11y: { test: "error" },

@@ -1,5 +1,5 @@
 /**
- * The walks of the `Screens/Account` story file: each is the `play` function of a story pair
+ * The walks of the `Catalog/Clickable UI` story file: each is the `play` function of a story pair
  * `Walk: <walk> · Desktop` and `Walk: <walk> · Mobile`, which `test:stories` runs in headless
  * Chromium at 1280 px and 390 px. A walk starts on the screen its `from` names, acts as a person
  * would, with the story context's `userEvent`, and asserts what the drawer shows. The `Opens on`

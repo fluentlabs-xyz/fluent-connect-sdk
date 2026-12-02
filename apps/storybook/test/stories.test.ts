@@ -4,13 +4,19 @@
  * Every story file under `apps/storybook`, found by a glob at run time, renders in jsdom through
  * Storybook's portable stories with the project annotations of `.storybook/preview.tsx`: it
  * mounts, logs no `console.error`, requests only what it stubs, sets the viewport its name
- * promises, and each component's `AllStates` story shows one panel per state holding an `iframe` of
- * that state's `· Desktop` story and one of its `· Mobile` story, a story named `Walk: …` being a
- * walk and not a state, with the Controls panel on and
- * args to edit; each component's `Playground` story sets props through its `args`; and axe-core
- * finds no WCAG 2.1 A or AA violation in what it drew, but for the rules its
- * `parameters.a11y.config.rules` disables, each beside a comment giving the reason. jsdom loads no
- * iframe document, so the frames are read by their `src`, label and width, not their content.
+ * promises, and each component's `AllStates` story shows one panel per state, a story named
+ * `Walk: …` being a walk and not a state, with the Controls panel on and args to edit; each
+ * component's `Playground` story sets props through its `args`; and axe-core finds no WCAG 2.1 A or
+ * AA violation in what it drew, but for the rules its `parameters.a11y.config.rules` disables, each
+ * beside a comment giving the reason. jsdom loads no iframe document, so the frames are read by
+ * their attributes and inline styles, not their content.
+ *
+ * Each `AllStates` story is rendered again at each value of the preview's `presentation` global,
+ * the switch, set through the story's `globals`: at `desktop`, with none set and at a value the
+ * switch does not know, each panel holds one `iframe` of that state's `· Desktop` story; at
+ * `mobile`, one of its `· Mobile` story; at `both`, the Desktop then the Mobile one, held by one
+ * `flex-wrap` element. Each frame loads lazily, is drawn at its layout size with no `scale(` on it
+ * or between it and its panel, and sits in a cropping box of the frame's full size until it loads.
  *
  * Each component's `--all-states` story, its one sidebar entry, shows the gallery and then, in the
  * element marked `data-live-instance`, a live instance of the component that its `Playground`
@@ -18,6 +24,12 @@
  * keeps the Controls panel on, and the live instance changes when an arg that changes the
  * `Playground` does. The `--all-states` story of each modal Review leaves no dialog open in its
  * own document as it loads, so a person can click the gallery's frames.
+ *
+ * The `Catalog/Clickable UI` entry, the clickable account, shows instead of a live instance, in the
+ * element marked `data-clickable-account` and above its gallery, its `Playground` story in an
+ * `iframe` per width the switch chooses, carrying the entry's args in its `src`. The
+ * `Catalog/Component map` story lists every other component in a row naming its group, its name
+ * and its states and linking to its `--all-states` entry.
  *
  * Every story of the components that load their own data mounts and completes its render, keeps
  * the preview's `a11y.test` of `"error"`, and reaches no Privy host; no story leaves a request to
@@ -67,13 +79,19 @@ const DATA_LOADING_COMPONENTS = [
   "Connect/InlineConnectModal",
 ];
 
-/** The screens: the widget's components assembled as the widget assembles them. */
-const SCREENS = ["Screens/Account"];
+/**
+ * The clickable account: the widget's components assembled as the widget assembles them, shown in
+ * frames of its `Playground` story.
+ */
+const CLICKABLE_UI = "Catalog/Clickable UI";
+
+/** The page that lists every component outside `Catalog/` in one list. */
+const COMPONENT_MAP = "Catalog/Component map";
 
 /**
  * The story titles the convention checks hold to: the primitives of
  * `packages/connect/src/components/ui/`, the widget product components that render from props,
- * then those that load their own data, then the screens.
+ * then those that load their own data, then the clickable account.
  */
 const COMPONENTS = [
   "Primitives/Button",
@@ -108,8 +126,26 @@ const COMPONENTS = [
   "Bridging/DepositSteps",
   "Bridging/SwapperOnRampDialog",
   ...DATA_LOADING_COMPONENTS,
-  ...SCREENS,
+  CLICKABLE_UI,
 ];
+
+/** The components the Component map lists: every one but those under `Catalog/`. */
+const MAPPED_COMPONENTS = COMPONENTS.filter((title) => !title.startsWith("Catalog/"));
+
+/** The components whose `--all-states` entry draws its live instance inline, below the gallery. */
+const INLINE_LIVE_COMPONENTS = COMPONENTS.filter((title) => title !== CLICKABLE_UI);
+
+/** The values of the preview's `presentation` global each `AllStates` story is rendered at. */
+const PRESENTATIONS = {
+  unset: undefined,
+  desktop: "desktop",
+  mobile: "mobile",
+  both: "both",
+  // A value a hand-edited URL can set, `globals=presentation:tablet`.
+  tablet: "tablet",
+} as const;
+
+type Presentation = keyof typeof PRESENTATIONS;
 
 /** The RPC URLs of the Fluent chains and of each bridge route's source chain, on both Networks. */
 const RPC_URLS = (["testnet", "mainnet"] as const).flatMap((network) => [
@@ -163,9 +199,15 @@ const LIVE_INSTANCE = "[data-live-instance]";
 const PORTAL_LAYERS =
   "[data-fluent-portal-root], [data-fluent-toast-layer], [data-fluent-top-layer]";
 
-/** Whether `element` belongs to the gallery's page rather than to a live instance's markup. */
+/** The element of the `Catalog/Clickable UI` entry that holds the clickable account's frames. */
+const CLICKABLE_ACCOUNT = "[data-clickable-account]";
+
+/**
+ * Whether `element` belongs to the gallery's page rather than to a live instance's markup or to
+ * the clickable account.
+ */
 const outsideLiveInstance = (element: Element) =>
-  !element.closest(`${LIVE_INSTANCE}, ${PORTAL_LAYERS}`);
+  !element.closest(`${LIVE_INSTANCE}, ${CLICKABLE_ACCOUNT}, ${PORTAL_LAYERS}`);
 
 const VIEWPORT_WIDTHS = { Desktop: "1280px", Mobile: "390px" } as const;
 const FRAME_LABELS = { Desktop: "Desktop 1280", Mobile: "Mobile 390" } as const;
@@ -193,6 +235,29 @@ type PortableStories = {
   composeStory: (story: unknown, meta: unknown) => ComposedStory;
 };
 
+type Panel = {
+  state: string | null;
+  heading: string | null;
+  frames: Frame[];
+  /** Whether the panel's frames are held by one element whose class list contains `flex-wrap`. */
+  framesWrap: boolean;
+};
+
+/** What an `AllStates` story shows at one value of the switch. */
+type Shown = {
+  panels: Panel[];
+  /** The frames of the clickable account, in document order. */
+  account: Array<{ src: string | null; styleWidth: string }>;
+  /** Whether the clickable account's frames are held by one element whose class list contains `flex-wrap`. */
+  accountWrap: boolean;
+  /** Whether the clickable account's first frame comes before the first state panel. */
+  accountFirst: boolean;
+  thrown: unknown;
+};
+
+/** A link a story drew, with the text of its row: its largest ancestor holding no other link. */
+type Link = { href: string | null; target: string | null; row: string };
+
 /** An `iframe` of an `AllStates` panel, as jsdom holds it. */
 type Frame = {
   src: string | null;
@@ -200,6 +265,14 @@ type Frame = {
   label: string | null;
   /** Its inline width, from its style or its `width` attribute. */
   width: string | null;
+  /** Its width in its inline style alone. */
+  styleWidth: string;
+  /** Its `loading` attribute. */
+  loading: string | null;
+  /** Whether it or an element between it and its state panel has `scale(` in its inline `transform`. */
+  scaled: boolean;
+  /** The inline width and height of its cropping box, the element that holds it. */
+  box: { width: string; height: string } | null;
 };
 
 type Rendered = {
@@ -228,7 +301,9 @@ type Rendered = {
   unanswered: string[];
   viewportWidth: string | undefined;
   text: string;
-  panels: Array<{ state: string | null; heading: string | null; frames: Frame[] }>;
+  /** The state panels it drew at the switch's initial value. */
+  panels: Panel[];
+  links: Link[];
   /**
    * The text of every heading the story drew, inside a state panel or not, but for those of its
    * live instance and the portal layers.
@@ -254,6 +329,9 @@ type Rendered = {
 };
 
 const rendered: Rendered[] = [];
+
+/** What each `AllStates` story shows at each value of the switch, by its meta title. */
+const shown = new Map<Presentation, Map<string, Shown>>();
 
 /** Whether `axe-core` resolved from this app when the suite ran. */
 let axeLoaded = false;
@@ -622,7 +700,8 @@ beforeAll(async () => {
       let completed = false;
       let drawn = 0;
       let text = "";
-      let panels: Rendered["panels"] = [];
+      let panels: Panel[] = [];
+      let links: Link[] = [];
       let headings: string[] = [];
       let strayFrames = 0;
       let liveInstances = 0;
@@ -639,17 +718,11 @@ beforeAll(async () => {
         });
         drawn = countDrawn(container) - decoratorsDrawn;
         text = document.body.textContent ?? "";
-        panels = Array.from(document.body.querySelectorAll("[data-state-panel]")).map((panel) => ({
-          state: panel.getAttribute("data-state-panel"),
-          heading: panel.querySelector("h1, h2, h3, h4, h5, h6")?.textContent ?? null,
-          frames: Array.from(panel.querySelectorAll("iframe")).map((frame) => {
-            const width = frame.getAttribute("width");
-            return {
-              src: frame.getAttribute("src"),
-              label: frame.getAttribute("aria-label") ?? frame.getAttribute("title"),
-              width: frame.style.width || (width ? `${width}px` : null),
-            };
-          }),
+        panels = readPanels();
+        links = Array.from(document.body.querySelectorAll("a[href]")).map((link) => ({
+          href: link.getAttribute("href"),
+          target: link.getAttribute("target"),
+          row: rowOf(link).textContent ?? "",
         }));
         headings = Array.from(document.body.querySelectorAll("h1, h2, h3, h4, h5, h6"))
           .filter(outsideLiveInstance)
@@ -723,6 +796,7 @@ beforeAll(async () => {
         viewportWidth: viewportWidth(module[exportName], meta, preview, Story.parameters),
         text,
         panels,
+        links,
         headings,
         strayFrames,
         liveInstances,
@@ -734,7 +808,46 @@ beforeAll(async () => {
       });
     }
   }
-}, 120_000);
+
+  // Each AllStates story again at each value of the switch, set as the story's own global.
+  for (const [title, module] of modules) {
+    if (title.startsWith("Render test/") || module.AllStates === undefined) continue;
+    const raw = record(module.AllStates);
+    for (const [key, presentation] of Object.entries(PRESENTATIONS) as Array<
+      [Presentation, string | undefined]
+    >) {
+      const Story = portable.composeStory(
+        { ...raw, globals: { ...record(raw.globals), presentation } },
+        module.default,
+      );
+      fakeNetwork(stubsOf(Story.parameters));
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      let result: Shown = {
+        panels: [],
+        account: [],
+        accountWrap: false,
+        accountFirst: false,
+        thrown: undefined,
+      };
+      try {
+        rtl.render(react.createElement(Story));
+        await rtl.act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        result = readShown();
+      } catch (error) {
+        result.thrown = error;
+      }
+      rtl.cleanup();
+      document.body.innerHTML = "";
+      consoleError.mockRestore();
+      vi.unstubAllGlobals();
+      const byTitle = shown.get(key) ?? new Map<string, Shown>();
+      byTitle.set(title, result);
+      shown.set(key, byTitle);
+    }
+  }
+}, 240_000);
 
 afterAll(() => {
   vi.useRealTimers();
@@ -743,6 +856,129 @@ afterAll(() => {
 });
 
 const label = (story: Rendered) => `${story.title} / ${story.name}`;
+
+/** `element` and its ancestors below `stop`, nearest first. */
+function elementsUpTo(element: Element, stop: Element): Element[] {
+  const chain: Element[] = [];
+  for (
+    let current: Element | null = element;
+    current && current !== stop;
+    current = current.parentElement
+  ) {
+    chain.push(current);
+  }
+  return chain;
+}
+
+/** The nearest element that contains every one of `elements`, `null` when there are none. */
+function commonAncestor(elements: Element[]): Element | null {
+  let ancestor = elements[0]?.parentElement ?? null;
+  while (ancestor && !elements.every((element) => ancestor?.contains(element))) {
+    ancestor = ancestor.parentElement;
+  }
+  return ancestor;
+}
+
+/** `link` and its ancestors while they hold no other link: the row it belongs to. */
+function rowOf(link: Element): Element {
+  let row = link;
+  while (row.parentElement && row.parentElement.querySelectorAll("a[href]").length === 1) {
+    row = row.parentElement;
+  }
+  return row;
+}
+
+/** The state panels drawn in the document, each with its frames as jsdom holds them. */
+function readPanels(): Panel[] {
+  return Array.from(document.body.querySelectorAll("[data-state-panel]")).map((panel) => {
+    const iframes = Array.from(panel.querySelectorAll("iframe"));
+    return {
+      state: panel.getAttribute("data-state-panel"),
+      heading: panel.querySelector("h1, h2, h3, h4, h5, h6")?.textContent ?? null,
+      frames: iframes.map((frame) => {
+        const width = frame.getAttribute("width");
+        const box = frame.parentElement;
+        return {
+          src: frame.getAttribute("src"),
+          label: frame.getAttribute("aria-label") ?? frame.getAttribute("title"),
+          width: frame.style.width || (width ? `${width}px` : null),
+          styleWidth: frame.style.width,
+          loading: frame.getAttribute("loading"),
+          scaled: elementsUpTo(frame, panel).some((element) =>
+            (element as HTMLElement).style.transform.includes("scale("),
+          ),
+          box: box ? { width: box.style.width, height: box.style.height } : null,
+        };
+      }),
+      framesWrap: commonAncestor(iframes)?.classList.contains("flex-wrap") ?? false,
+    };
+  });
+}
+
+/** The state panels and the clickable account's frames drawn in the document. */
+function readShown(): Shown {
+  const account = Array.from(document.body.querySelectorAll(`${CLICKABLE_ACCOUNT} iframe`));
+  const firstPanel = document.body.querySelector("[data-state-panel]");
+  return {
+    panels: readPanels(),
+    account: account.map((frame) => ({
+      src: frame.getAttribute("src"),
+      styleWidth: (frame as HTMLElement).style.width,
+    })),
+    accountWrap:
+      account.length > 1 && (commonAncestor(account)?.classList.contains("flex-wrap") ?? false),
+    accountFirst:
+      account[0] !== undefined &&
+      firstPanel !== null &&
+      (account[0].compareDocumentPosition(firstPanel) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    thrown: undefined,
+  };
+}
+
+/** The args a frame's `src` carries in its `args` parameter, `key:value` pairs joined by `;`. */
+function frameArgs(src: string | null): Record<string, string> {
+  if (src === null) return {};
+  const args = new URL(src, "https://storybook.invalid/").searchParams.get("args") ?? "";
+  return Object.fromEntries(
+    args
+      .split(";")
+      .filter((pair) => pair.includes(":"))
+      .map((pair) => [pair.slice(0, pair.indexOf(":")), pair.slice(pair.indexOf(":") + 1)]),
+  );
+}
+
+/** The titles whose story file has an `AllStates` story: every gallery, listed or not. */
+function galleryTitles(): string[] {
+  return [
+    ...new Set(
+      rendered
+        .filter(
+          (story) => story.exportName === "AllStates" && !story.title.startsWith("Render test/"),
+        )
+        .map((story) => story.title),
+    ),
+  ];
+}
+
+/**
+ * What `check` finds wrong with each frame of every gallery at `both`, `<component> / <state> ·
+ * <label>: <problem>`, and each gallery that holds no frame, so a check never passes on nothing.
+ */
+function frameProblems(check: (frame: Frame) => string | null): string[] {
+  return galleries("both").flatMap(({ component, panels }) => {
+    const frames = panels.flatMap((panel) =>
+      panel.frames.map((frame) => ({
+        where: `${component} / ${panel.state} · ${frame.label}`,
+        frame,
+      })),
+    );
+    if (frames.length === 0) return [`${component}: no gallery frame`];
+    return frames.flatMap(({ where, frame }) => {
+      const problem = check(frame);
+      return problem === null ? [] : [`${where}: ${problem}`];
+    });
+  });
+}
 
 /** The story id a frame's `src` opens, when it is `iframe.html?id=<id>&viewMode=story`. */
 function frameStoryId(src: string | null): string | null {
@@ -753,12 +989,15 @@ function frameStoryId(src: string | null): string | null {
   return opensStory ? url.searchParams.get("id") : null;
 }
 
-/** Each component's AllStates panels, with the ids of the `· Desktop` and `· Mobile` story per state. */
-function galleries() {
-  return COMPONENTS.map((component) => {
+/**
+ * The AllStates panels of each of `titles` at a value of the switch, with the ids of the
+ * `· Desktop` and `· Mobile` story per state.
+ */
+function galleries(presentation: Presentation, titles: string[] = galleryTitles()) {
+  return titles.map((component) => {
     const stories = rendered.filter((story) => story.title === component);
     const idOf = (name: string) => stories.find((story) => story.name === name)?.id;
-    const panels = stories.find((story) => story.exportName === "AllStates")?.panels ?? [];
+    const panels = shown.get(presentation)?.get(component)?.panels ?? [];
     return {
       component,
       panels: panels.map((panel) => ({
@@ -820,28 +1059,8 @@ describe("the stories under apps/storybook", () => {
     expect(mismatches).toEqual([]);
   });
 
-  it("hold in each AllStates panel a Desktop 1280 and a Mobile 390 iframe opening that state's stories", () => {
-    const wrong = galleries().flatMap(({ component, panels }) => {
-      if (panels.length === 0) return [`${component}: no AllStates panel`];
-      return panels.flatMap((panel) => {
-        const where = `${component} / ${panel.state}`;
-        if (panel.frames.length !== 2) return [`${where}: ${panel.frames.length} iframes`];
-        return (["Desktop", "Mobile"] as const).flatMap((variant) => {
-          const frame = panel.frames.find((candidate) => candidate.label === FRAME_LABELS[variant]);
-          if (!frame) return [`${where}: no iframe labelled ${FRAME_LABELS[variant]}`];
-          const id = frameStoryId(frame.src);
-          return id !== null && id === panel.ids[variant]
-            ? []
-            : [`${where}: ${FRAME_LABELS[variant]} opens ${frame.src}, not ${panel.ids[variant]}`];
-        });
-      });
-    });
-
-    expect(wrong).toEqual([]);
-  });
-
   it("lay out each Desktop iframe 1280 px wide and each Mobile iframe 390 px wide", () => {
-    const wrong = galleries().flatMap(({ component, panels }) => {
+    const wrong = galleries("both").flatMap(({ component, panels }) => {
       const frames = panels.flatMap((panel) =>
         (["Desktop", "Mobile"] as const).map((variant) => ({
           where: `${component} / ${panel.state} · ${variant}`,
@@ -862,13 +1081,56 @@ describe("the stories under apps/storybook", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("cover every story file under src in the component list", () => {
+  it("keep each gallery iframe's inline style width at 1280px for Desktop and 390px for Mobile", () => {
+    const widths: Record<string, string> = {
+      [FRAME_LABELS.Desktop]: VIEWPORT_WIDTHS.Desktop,
+      [FRAME_LABELS.Mobile]: VIEWPORT_WIDTHS.Mobile,
+    };
+    const wrong = frameProblems((frame) =>
+      frame.label !== null && frame.styleWidth === widths[frame.label]
+        ? null
+        : `style width ${frame.styleWidth || "unset"}`,
+    );
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("load every gallery iframe lazily, as it scrolls near the window", () => {
+    const wrong = frameProblems((frame) =>
+      frame.loading === "lazy" ? null : `loading=${frame.loading}`,
+    );
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("draw every gallery iframe at its layout size, with no scale( on it or up to its panel", () => {
+    const wrong = frameProblems((frame) => (frame.scaled ? "scaled" : null));
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("size each frame's cropping box to the frame's full size until the frame loads", () => {
+    const fullSize: Record<string, { width: string; height: string }> = {
+      [FRAME_LABELS.Desktop]: { width: "1280px", height: "800px" },
+      [FRAME_LABELS.Mobile]: { width: "390px", height: "844px" },
+    };
+    const wrong = frameProblems((frame) => {
+      const expected = frame.label === null ? undefined : fullSize[frame.label];
+      return expected !== undefined && JSON.stringify(frame.box) === JSON.stringify(expected)
+        ? null
+        : `cropping box ${JSON.stringify(frame.box)}`;
+    });
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("cover every story file under src in the component list and the Component map", () => {
     const titles = [...modules.entries()]
       .filter(([, module]) => module !== undefined)
       .map(([title]) => title)
       .filter((title) => !title.startsWith("Render test/"));
 
-    expect([...titles].sort()).toEqual([...COMPONENTS].sort());
+    expect([...titles].sort()).toEqual([...COMPONENTS, COMPONENT_MAP].sort());
   });
 
   it("mount and complete their render", () => {
@@ -910,7 +1172,7 @@ describe("the stories under apps/storybook", () => {
 
   it("set a 1280 px viewport on every Desktop story and a 390 px one on every Mobile story", () => {
     const sized = rendered.filter((story) => / · (Desktop|Mobile)$/.test(story.name));
-    for (const component of COMPONENTS) {
+    for (const component of galleryTitles()) {
       expect(
         sized.some((story) => story.title === component),
         component,
@@ -1089,6 +1351,277 @@ describe("the stories under apps/storybook", () => {
   });
 });
 
+/**
+ * What is wrong with the panels of every component's gallery at `presentation`, against panels
+ * holding exactly the frames of `variants`, in order, each opening its state's story of that width.
+ */
+function switchProblems(
+  presentation: Presentation,
+  variants: ReadonlyArray<"Desktop" | "Mobile">,
+): string[] {
+  return galleries(presentation, COMPONENTS).flatMap(({ component, panels }) => {
+    const thrown = shown.get(presentation)?.get(component)?.thrown;
+    if (thrown !== undefined) return [`${component}: threw ${String(thrown)}`];
+    if (panels.length === 0) return [`${component}: no AllStates panel`];
+    return panels.flatMap((panel) => {
+      const where = `${component} / ${panel.state}`;
+      const labels = panel.frames.map((frame) => frame.label);
+      const expected = variants.map((variant) => FRAME_LABELS[variant]);
+      if (JSON.stringify(labels) !== JSON.stringify(expected))
+        return [`${where}: frames ${JSON.stringify(labels)}`];
+      return variants.flatMap((variant, index) => {
+        const frame = panel.frames[index];
+        const id = frameStoryId(frame?.src ?? null);
+        return id !== null && id === panel.ids[variant]
+          ? []
+          : [`${where}: ${FRAME_LABELS[variant]} opens ${frame?.src}, not ${panel.ids[variant]}`];
+      });
+    });
+  });
+}
+
+describe("each AllStates gallery under the presentation switch", () => {
+  it("shows only each state's Desktop 1280 frame at desktop and with no presentation set", () => {
+    expect({
+      desktop: switchProblems("desktop", ["Desktop"]),
+      unset: switchProblems("unset", ["Desktop"]),
+    }).toEqual({ desktop: [], unset: [] });
+  });
+
+  it("shows only each state's Mobile 390 frame at mobile", () => {
+    expect(switchProblems("mobile", ["Mobile"])).toEqual([]);
+  });
+
+  it("shows only each state's Desktop 1280 frame at a presentation the switch does not offer", () => {
+    expect(switchProblems("tablet", ["Desktop"])).toEqual([]);
+  });
+
+  it("shows each state's Desktop 1280 then Mobile 390 frame in one flex-wrap element at both", () => {
+    const unwrapped = galleries("both", COMPONENTS).flatMap(({ component, panels }) =>
+      panels.filter((panel) => !panel.framesWrap).map((panel) => `${component} / ${panel.state}`),
+    );
+
+    expect({
+      frames: switchProblems("both", ["Desktop", "Mobile"]),
+      unwrapped,
+    }).toEqual({ frames: [], unwrapped: [] });
+  });
+});
+
+/** The seven states of the clickable account's gallery, in its order. */
+const ACCOUNT_GALLERY = ["Tokens", "Send", "Review", "Transfer", "Activity", "Bridge", "Settings"];
+
+describe("the Catalog/Clickable UI entry", () => {
+  const entry = () =>
+    rendered.find((story) => story.title === CLICKABLE_UI && story.exportName === "AllStates");
+  const playgroundId = () =>
+    rendered.find((story) => story.title === CLICKABLE_UI && story.name === "Playground")?.id;
+  const at = (presentation: Presentation) => shown.get(presentation)?.get(CLICKABLE_UI);
+
+  /** What is wrong with the clickable account's frames at `presentation`, against `widths`. */
+  function accountProblems(presentation: Presentation, widths: string[]): string[] {
+    const story = entry();
+    const account = at(presentation);
+    if (!story || !account) return [`${CLICKABLE_UI}: no AllStates story`];
+    if (account.thrown !== undefined) return [`threw ${String(account.thrown)}`];
+    const expectedArgs = { account: story.args.account, screen: story.args.screen };
+    return [
+      ...(JSON.stringify(account.account.map((frame) => frame.styleWidth)) ===
+      JSON.stringify(widths)
+        ? []
+        : [`frame widths ${JSON.stringify(account.account.map((frame) => frame.styleWidth))}`]),
+      ...account.account.flatMap((frame) => [
+        ...(frameStoryId(frame.src) === playgroundId() && playgroundId() !== undefined
+          ? []
+          : [`${frame.src} does not open ${playgroundId()}`]),
+        ...(JSON.stringify(frameArgs(frame.src)) === JSON.stringify(expectedArgs)
+          ? []
+          : [`${frame.src} carries args ${JSON.stringify(frameArgs(frame.src))}`]),
+      ]),
+    ];
+  }
+
+  it("shows the clickable account as one 1280px frame of its Playground with the entry's args at desktop", () => {
+    expect(accountProblems("desktop", ["1280px"])).toEqual([]);
+  });
+
+  it("shows the clickable account as one 390px frame of its Playground with the entry's args at mobile", () => {
+    expect(accountProblems("mobile", ["390px"])).toEqual([]);
+  });
+
+  it("shows the clickable account as a 1280px then a 390px frame in one flex-wrap element at both", () => {
+    expect(accountProblems("both", ["1280px", "390px"])).toEqual([]);
+    expect(at("both")?.accountWrap).toBe(true);
+  });
+
+  it("puts the clickable account before the first state panel", () => {
+    expect(
+      (["desktop", "mobile", "both"] as const).map((presentation) => [
+        presentation,
+        at(presentation)?.accountFirst ?? false,
+      ]),
+    ).toEqual([
+      ["desktop", true],
+      ["mobile", true],
+      ["both", true],
+    ]);
+  });
+
+  it("keeps the gallery of the account's seven states below the clickable account, following the switch", () => {
+    const labels = {
+      desktop: [FRAME_LABELS.Desktop],
+      mobile: [FRAME_LABELS.Mobile],
+      both: [FRAME_LABELS.Desktop, FRAME_LABELS.Mobile],
+    };
+    const seen = (["desktop", "mobile", "both"] as const).map((presentation) => {
+      const account = at(presentation);
+      return {
+        presentation,
+        states: account?.panels.map((panel) => panel.state) ?? [],
+        frames: (account?.panels ?? []).every(
+          (panel) =>
+            JSON.stringify(panel.frames.map((frame) => frame.label)) ===
+            JSON.stringify(labels[presentation]),
+        ),
+        below: account?.accountFirst ?? false,
+      };
+    });
+
+    expect(seen).toEqual(
+      (["desktop", "mobile", "both"] as const).map((presentation) => ({
+        presentation,
+        states: ACCOUNT_GALLERY,
+        frames: true,
+        below: true,
+      })),
+    );
+  });
+
+  it("carries a changed screen arg into the clickable account frame's src", async () => {
+    const module = modules.get(CLICKABLE_UI);
+    expect(module, `${CLICKABLE_UI} story file`).toBeDefined();
+    if (!module) return;
+    const portable = (await load("@storybook/react-vite")) as PortableStories;
+    const react = (await load("react")) as typeof import("react");
+    const rtl = (await load("@testing-library/react")) as typeof import("@testing-library/react");
+    const Story = portable.composeStories(module).AllStates as unknown as ComponentType<
+      Record<string, unknown>
+    > & { args: Record<string, unknown>; parameters: Record<string, unknown> };
+    const options = record(record(record(module.Playground).argTypes).screen).options;
+    const initial = Story.args.screen;
+    const next = Array.isArray(options) ? options.find((option) => option !== initial) : undefined;
+    expect(next, "another screen option").toBeDefined();
+    const screens = () =>
+      Array.from(document.body.querySelectorAll(`${CLICKABLE_ACCOUNT} iframe`)).map(
+        (frame) => frameArgs(frame.getAttribute("src")).screen,
+      );
+    fakeNetwork(stubsOf(Story.parameters));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const view = rtl.render(react.createElement(Story, {}));
+      await rtl.act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const before = screens();
+      view.rerender(react.createElement(Story, { screen: next }));
+      await rtl.act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect({ before, after: screens() }).toEqual({ before: [initial], after: [next] });
+    } finally {
+      rtl.cleanup();
+      document.body.innerHTML = "";
+      consoleError.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("the Catalog/Component map story", () => {
+  const map = () => rendered.filter((story) => story.title === COMPONENT_MAP);
+  const allStatesId = (title: string) =>
+    rendered.find((story) => story.title === title && story.exportName === "AllStates")?.id;
+  /** The map's links to a story entry, by the href each component's `--all-states` entry takes. */
+  const rows = () =>
+    new Map(
+      (map()[0]?.links ?? [])
+        .filter((link) => link.href?.startsWith("./?path=/story/"))
+        .map((link) => [link.href, link]),
+    );
+
+  it("lists one row per component outside Catalog/, naming its group and component and linking to its --all-states entry", () => {
+    expect(map().length, `${COMPONENT_MAP} stories rendered`).toBe(1);
+    const links = (map()[0]?.links ?? []).filter((link) =>
+      link.href?.startsWith("./?path=/story/"),
+    );
+    const expected = MAPPED_COMPONENTS.map((title) => `./?path=/story/${allStatesId(title)}`);
+
+    expect(links.map((link) => link.href).sort()).toEqual([...expected].sort());
+    const wrong = MAPPED_COMPONENTS.flatMap((title) => {
+      const link = rows().get(`./?path=/story/${allStatesId(title)}`);
+      if (!link) return [`${title}: no row`];
+      const [group, name] = title.split("/");
+      return [
+        ...(link.target === "_top" ? [] : [`${title}: target ${link.target}`]),
+        ...[group, name].flatMap((part) =>
+          link.row.includes(String(part)) ? [] : [`${title}: its row does not name ${part}`],
+        ),
+      ];
+    });
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("names in each row the states of the component's Desktop stories", () => {
+    expect(map().length, `${COMPONENT_MAP} stories rendered`).toBe(1);
+    const wrong = MAPPED_COMPONENTS.flatMap((title) => {
+      const states = [
+        ...new Set(
+          rendered
+            .filter((story) => story.title === title)
+            .flatMap((story) => {
+              const match = /^(?!Walk: )(.+) · Desktop$/.exec(story.name);
+              return match ? [match[1]] : [];
+            }),
+        ),
+      ];
+      const row = rows().get(`./?path=/story/${allStatesId(title)}`)?.row;
+      if (row === undefined) return [`${title}: no row`];
+      if (states.length === 0) return [`${title}: no Desktop story`];
+      return states.flatMap((state) =>
+        row.includes(String(state)) ? [] : [`${title}: its row does not name ${state}`],
+      );
+    });
+
+    expect(wrong).toEqual([]);
+  });
+
+  it("mounts and logs no console.error", () => {
+    expect(
+      map().map((story) => ({
+        completed: story.completed,
+        thrown: story.thrown,
+        uncaught: story.uncaught,
+        drew: story.drawn > 0,
+        errors: story.errors.map((call) => String(call[0])),
+      })),
+    ).toEqual([{ completed: true, thrown: undefined, uncaught: [], drew: true, errors: [] }]);
+  });
+
+  it("shows axe-core no WCAG 2.1 A or AA violation", () => {
+    expect(axeLoaded, "axe-core resolves from apps/storybook").toBe(true);
+
+    expect(
+      map().map((story) => ({
+        audited: story.audited,
+        violations: story.violations,
+        unexplained: story.unexplained,
+      })),
+    ).toEqual([{ audited: true, violations: [], unexplained: [] }]);
+  });
+});
+
 /** React's `useId` values, which differ from one mount of a tree to the next. */
 const REACT_ID = /[:«]r[0-9a-z]*[:»]/g;
 
@@ -1203,7 +1736,7 @@ describe("the --all-states story of each component", () => {
 
   beforeAll(async () => {
     const portable = (await load("@storybook/react-vite")) as PortableStories;
-    for (const component of COMPONENTS) {
+    for (const component of INLINE_LIVE_COMPONENTS) {
       const module = modules.get(component);
       if (!module) {
         follows.push({ component, problem: "no story file" });
@@ -1235,7 +1768,7 @@ describe("the --all-states story of each component", () => {
   }, 300_000);
 
   it("shows the gallery, then one live instance of the component, from top to bottom", () => {
-    const wrong = COMPONENTS.flatMap((component) => {
+    const wrong = INLINE_LIVE_COMPONENTS.flatMap((component) => {
       const story = rendered.find(
         (candidate) => candidate.title === component && candidate.exportName === "AllStates",
       );
@@ -1280,7 +1813,7 @@ describe("the --all-states story of each component", () => {
   });
 
   it("changes its live instance when an arg that changes the Playground changes", () => {
-    expect(follows.map(({ component }) => component)).toEqual(COMPONENTS);
+    expect(follows.map(({ component }) => component)).toEqual(INLINE_LIVE_COMPONENTS);
     // Components whose args show only once an overlay opens have no arg to compare on first render.
     expect(follows.filter(({ arg }) => arg !== undefined).length).toBeGreaterThan(0);
 
