@@ -27,6 +27,7 @@ import { toast } from "../components/ui/toast";
 import { debugError, debugLog } from "../core/debugLogger";
 import type { FluentWidgetNetwork } from "../core/network";
 import { createFluentRpcTransport } from "../core/rpc";
+import { isSafeWaitStoppedError } from "../widget/safeWait";
 import {
   erc20GatewayAbi,
   fastPathPortalAbi,
@@ -696,6 +697,16 @@ export function useBridgeDeposit({
 
   const fail = useCallback(
     (error: unknown, fallback: string) => {
+      // Before the rejection: viem reports a stopped Safe wait as one, but here something was sent.
+      if (isSafeWaitStoppedError(error)) {
+        setState({ phase: "idle", slow: false });
+        toast.add({
+          type: "info",
+          title:
+            "Stopped tracking. Your Safe may still execute this transaction; check Safe{Wallet} before you send again.",
+        });
+        return;
+      }
       if (isUserRejection(error)) {
         // A rejected signature is a decision, not a failure: the form comes back with its
         // amount kept, and a toast says nothing was sent.

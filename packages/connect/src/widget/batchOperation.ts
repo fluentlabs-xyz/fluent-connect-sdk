@@ -374,6 +374,12 @@ export type FluentBatchOperation = {
   /**
    * Executes the operation for the Widget account and resolves once it is included.
    *
+   * For an External wallet that is a Safe, `execute()` resolves after the Safe executes the
+   * transaction of each call, with the on-chain hash of each, when the Safe is connected through
+   * WalletConnect. It stays pending, with no time limit, until the Safe's owners have signed, and
+   * rejects when the execution fails or the person presses `Stop tracking` in the widget; after
+   * `Stop tracking` the Safe may still execute the transaction.
+   *
    * @throws `FluentReviewRejectedError` with `code` `transaction_review_rejected` when the
    * person dismisses the Review, which a Fluent ID shows in Prompt mode; an External wallet's
    * refusal in its own prompt rejects with the wallet's error.

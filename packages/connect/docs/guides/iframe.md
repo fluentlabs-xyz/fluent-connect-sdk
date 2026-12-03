@@ -219,7 +219,7 @@ later, for example once the person confirms a Review left open that long.
 | `eth_chainId` | The chain id of the widget's Network. |
 | `personal_sign` | `widget.signMessage(…)`; a hex message is signed as raw bytes. |
 | `eth_signTypedData_v4`, `eth_signTypedData_v3`, `eth_signTypedData` | `widget.signTypedData(…)`. |
-| `eth_sendTransaction` | One Batch operation with one call, `widget.createBatchOp({ calls }).execute()`, answered with the operation's `hash` once it is included. `to` is required; `data` and `value` are passed on; gas fields are ignored, because the widget prices the operation itself. |
+| `eth_sendTransaction` | One Batch operation with one call, `widget.createBatchOp({ calls }).execute()`, answered with the operation's `hash` once it is included. For a Safe connected through WalletConnect that is [after its owners have signed](transactions.md#a-safe-signs-with-several-owners), which can outlast a timeout the embedded page sets. `to` is required; `data` and `value` are passed on; gas fields are ignored, because the widget prices the operation itself. |
 | `eth_blockNumber`, `eth_call`, `eth_estimateGas`, `eth_feeHistory`, `eth_gasPrice`, `eth_getBalance`, `eth_getBlockByHash`, `eth_getBlockByNumber`, `eth_getCode`, `eth_getLogs`, `eth_getStorageAt`, `eth_getTransactionByHash`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, `eth_maxPriorityFeePerGas`, `net_version` | Forwarded to the Network's chain as they are. |
 
 The signing and sending methods must name the connected Widget account (`from`, or the address

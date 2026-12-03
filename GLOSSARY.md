@@ -102,6 +102,10 @@ _Avoid_: auto-confirm, one-click signing, session signing, silent signing
 An ordered list of contract calls the widget executes for the Widget account as one unit: atomically in one transaction for a Fluent ID, one transaction per call for an External wallet. The one way an App sends anything.
 _Avoid_: transaction, tx, bundle, UserOp, send
 
+**Safe wait**:
+The time from a Safe's answer to a send over WalletConnect until the Safe has executed it on chain, during which the widget keeps the send pending. A Safe is an External wallet that is a contract with one or more owners: where it needs several signatures, it answers with the hash of a proposal and executes it once enough owners have signed. The wait has no time limit; the person can stop it, which does not withdraw the proposal.
+_Avoid_: multisig confirmation, pending signature, Safe timeout
+
 **Review**:
 The widget's own screen that shows what a Batch operation or a signature will do and waits for the person to confirm or dismiss it. Shown in Prompt mode, skipped in Silent mode.
 _Avoid_: confirmation, confirmation popup, approval screen, signature request

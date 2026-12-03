@@ -85,6 +85,25 @@ Sponsorship the rejection can be a `FluentSponsorshipFallbackError`
 ([sponsorship.md](sponsorship.md)). For an External wallet the calls that landed before the
 reverted one stay applied, and the calls after it are not sent.
 
+### A Safe signs with several owners
+
+For an External wallet that is a Safe, `execute()` resolves after the Safe executes the transaction
+of each call, with the on-chain hash of each in `hashes`. This holds for a Safe connected through
+WalletConnect. The Safe proposes the transaction to its owners first, so `execute()` stays pending
+for as long as their signatures take: the widget sets no time limit, and the next call is proposed
+only once the one before it is executed. Show the person that the operation is waiting, and keep
+the page open: a reload ends the wait, not the transaction in the Safe.
+
+Meanwhile the widget says that the transaction was sent to the Safe and offers `Stop tracking`. When
+the person presses it, `execute()` rejects with the error of a refusal in the wallet, but the Safe
+may still execute the transaction: ask the person to check Safe{Wallet} before you send it again.
+When the Safe executes the transaction and it fails, `execute()` rejects too. `receipt.from` is the
+account that executed the transaction, not the Safe.
+
+The widget follows the Safe on the chain itself. If it cannot read the chain when the transaction is
+sent, it does not wait for the owners' signatures: `execute()` rejects when no receipt arrives in two
+minutes, while the Safe may still execute the transaction.
+
 ## Example: approve and deposit in one Batch operation
 
 The App deposits 10 tokens into an ERC-4626 vault: an `approve` of the vault, then the vault's
@@ -223,7 +242,8 @@ Branch on the error's class with `instanceof`, then on its `code`, never on its 
 | `FluentUserOperationGasError` | see [errors.md](../errors.md#fluentuseroperationgaserror) | Experimental, with the `userOperationGas` option ([experimental.md](../experimental.md#useroperationgas)). |
 
 An External wallet shows no widget Review: when the person refuses in the wallet's own prompt,
-`execute()` rejects with the wallet's error, not with a `FluentReviewRejectedError`. Which
+`execute()` rejects with the wallet's error, not with a `FluentReviewRejectedError`. `Stop tracking`
+rejects the same way for [a Safe](#a-safe-signs-with-several-owners). Which
 failures under Sponsorship become a `FluentSponsorshipFallbackError` and which arrive as they were
 thrown: [sponsorship.md](sponsorship.md).
 Keep a `default` branch in every `switch` over a `code`: a later release may add one.
