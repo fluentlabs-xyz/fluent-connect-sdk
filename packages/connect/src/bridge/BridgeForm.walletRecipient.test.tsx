@@ -14,11 +14,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { custom, type Address, type Hex } from "viem";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WagmiProvider, createConfig, type Config } from "wagmi";
 import { connect } from "wagmi/actions";
 import { mock } from "wagmi/connectors";
 
+import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
 import { getFluentChainForNetwork } from "../core/network";
 import { BridgeForm } from "./BridgeForm";
 import { BridgeWalletPicker } from "./BridgeWalletPicker";
@@ -91,6 +92,8 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+afterAll(rainbowKitResizeSettled);
 
 describe("BridgeForm's recipient with a wallet connected", () => {
   it("is the wallet's own address when there is no Fluent ID", async () => {

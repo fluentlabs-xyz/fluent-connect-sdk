@@ -6,7 +6,7 @@ Widget account and no `fluent-connect-service`.
 ```bash
 pnpm app:storybook                          # dev server on http://localhost:6006
 pnpm --filter app-storybook build           # static Storybook in storybook-static/
-pnpm --filter app-storybook test            # the render test
+pnpm --filter app-storybook test            # the render test and the crop test
 pnpm --filter app-storybook run test:stories # the stories as browser tests
 ```
 
@@ -44,11 +44,16 @@ where they do inside `<FluentWidget>`.
   `Primitives/`, for example `Primitives/Button`.
 - **AllStates.** Each component has one story exported as `AllStates` (its id ends in
   `--all-states`) and named after the component (`name: "Button"`). It shows the gallery: one panel
-  per state, headed by the state's name and holding two `iframe`s side by side, `Desktop 1280` and
-  `Mobile 390`, each opening that state's `· Desktop` or `· Mobile` story
-  (`iframe.html?id=<story id>&viewMode=story`). Each frame lays the story out at its full width, so
-  media queries follow the frame and not the window, then draws it at half size, cropped to what
-  the story drew, with a link that opens the story at full size. Below the gallery it shows the
+  per state, headed by the state's name and holding the `iframe` of each width the presentation
+  switch shows, `Desktop 1280`, `Mobile 390` or both side by side, each opening that state's
+  `· Desktop` or `· Mobile` story (`iframe.html?id=<story id>&viewMode=story`). Each frame lays the story out at its full width, so
+  media queries follow the frame and not the window, and draws it at 1:1, cropped on the left, the
+  right and the bottom to what the story drew plus the decorator's 24 px margin; while a dialog is
+  open in the frame, the crop takes only the dialog. A story that fills the content width keeps a
+  frame about as wide as its viewport, and at Both the Mobile frame wraps below it. On a canvas
+  narrower than a frame, the panel's row of frames scrolls sideways and the page does not. Each frame
+  loads lazily (`loading="lazy"`), only as it scrolls near the window, and has a link that opens
+  the story on its own. Below the gallery it shows the
   live instance, the component as the file's `Playground` story draws it. `componentEntry` in
   `src/states.tsx` builds both from the same `states` record the other stories render and from the
   `Playground` story, so `AllStates` is written below `Playground`:
@@ -125,8 +130,8 @@ where they do inside `<FluentWidget>`.
 The sidebar entry of each component is its `--all-states` story, the `AllStates` export. From top
 to bottom it shows:
 
-1. **The gallery** of every state at Desktop and Mobile width. Its frames stay live: each is an
-   `iframe` of a state's `· Desktop` or `· Mobile` story.
+1. **The gallery** of every state at the width the presentation switch shows. Its frames stay
+   live: each is an `iframe` of a state's `· Desktop` or `· Mobile` story.
 2. **The live instance**, under the `Playground` heading: the component as the file's `Playground`
    story draws it, from the story's `args`.
 
@@ -137,11 +142,45 @@ function, which the browser tests run.
 The preview's wrapper fills the viewport only in the story view mode (`min-h-screen`). A story
 rendered inline in the docs view mode is only as tall as its content.
 
-## Screens
+## The presentation switch
 
-The `Screens/` group shows the widget's components assembled as the widget assembles them, so a
-person can click through them together. It holds one title, `Screens/Account`
-(`src/screens/Account.stories.tsx`): the opened widget, `FluentAccountDrawer` holding the wallet
+The toolbar's Desktop / Mobile / Both switch is the preview's `presentation` global, and its
+default is Desktop. Every gallery and the clickable account follow it: `desktop` shows the Desktop 1280
+frame of each state, `mobile` the Mobile 390 frame, and `both` the two side by side. A value the
+switch does not offer, as a hand-edited URL can set (`globals=presentation:tablet`), shows
+Desktop. The URL carries the choice as `globals=presentation:<value>`, so a link opens at the
+width it was copied at. The switch chooses which of the `· Desktop` and `· Mobile` stories a
+frame opens; those stories keep their own viewport, and Storybook's viewport toolbar stays.
+
+## Catalog
+
+The `Catalog/` group is first in the sidebar (`parameters.options.storySort` in
+`.storybook/preview.tsx`), so a reader starts from the whole product. It holds two titles, in
+`src/catalog/`:
+
+- **`Catalog/Clickable UI`**, the clickable account, described below.
+- **`Catalog/Component map`** (`ComponentMap.stories.tsx`): one table row per component outside
+  `Catalog/`, giving its group, its name linked to its `--all-states` entry and its states, the
+  `<State>` names of its `· Desktop` stories. It reads every story file at build time, so a new
+  component appears in it with no edit.
+
+## The clickable account
+
+`Catalog/Clickable UI` (`src/catalog/Account.stories.tsx`) shows the widget's components assembled
+as the widget assembles them, so a person can click through them together. Its entry shows the
+account first, its `Playground` story in an `iframe` per width the presentation switch shows,
+opened with the entry's args (`args=account:…;screen:…`); the gallery of its seven states follows
+below. `clickableEntry` in `src/states.tsx` builds the entry. The meta sets `id: "screens-account"`,
+so its story ids, and the links made to them, stay `screens-account--…`.
+
+The account's frame is not cropped, since the drawer opens and closes inside it. It is 1280 × 800 or
+390 × 844 where the canvas, the area beside the sidebar, has room for it: from 1364 px for the
+Desktop frame, whose panel and margins take 84 px. On a narrower canvas, as on a laptop, the frame
+keeps its height and narrows to its panel, still at 1:1, so the drawer stays in view and the page
+does not scroll sideways. A frame narrower than 768 px, on a canvas below 852 px, shows the widget's
+mobile layout (`MOBILE_BREAKPOINT` in `packages/connect/src/hooks/use-mobile.ts`), at Desktop too.
+
+The account is the opened widget, `FluentAccountDrawer` holding the wallet
 menu card, the Review or the Bridge page by tab, with the tab, the Home panel, the Review and the
 sent transfer held in the story. Its seven states are Tokens, Send, Review, Transfer, Activity,
 Bridge and Settings, each the screen the drawer opens on; its `Playground` takes the `account`
@@ -192,12 +231,22 @@ browser. The render test runs the same axe-core over every story in jsdom, as de
 story file needs no edit to the test. It renders each story in jsdom with the project annotations
 of `.storybook/preview.tsx` and checks that the story mounts, logs no `console.error`, requests
 only URLs its stubs answer, sets the viewport its name promises, that each `Playground` story has
-args, and that each `AllStates` story has one panel per `· Desktop` state holding a
-`Desktop 1280` and a `Mobile 390` frame of that state's stories, 1280 px and 390 px wide. For each
-`AllStates` story it also checks that the live instance (`data-live-instance`) comes below the
-gallery, that the story declares the `Playground`'s args and argTypes and keeps its Controls panel
-on, and that changing an arg that changes the `Playground` changes the live instance as well. jsdom loads no frame's document, so the test reads each
-frame's `src`, label and width, not what it shows.
+args, and that each `AllStates` story has one panel per `· Desktop` state. It renders each
+`AllStates` story again at each value of the presentation switch and checks that each panel holds
+the `Desktop 1280` frame at `desktop`, unset or an unknown value, the `Mobile 390` frame at
+`mobile`, and both, held by one `flex-wrap` element, at `both`, each opening that state's story,
+1280 px or 390 px wide, loading lazily, scaled by no inline `transform`, inside a cropping box of
+the frame's full size until it loads, in a row with the classes that let it scroll sideways.
+For each `AllStates` story but the clickable account's it also checks that the live instance (`data-live-instance`) comes below the gallery, that the story
+declares the `Playground`'s args and argTypes and keeps its Controls panel on, and that changing an
+arg that changes the `Playground` changes the live instance as well. For the clickable account it
+checks the frames of its `Playground` (`data-clickable-account`) at each width, above the gallery
+and following its args; for the Component map, a row per component. jsdom loads no frame's document, so the test reads each
+frame's attributes and inline styles, not what it shows. `test/states.test.ts` checks the crop
+itself: `frameCrop` over fixture documents whose elements report fixed boxes, and a gallery frame
+that crops, shifts and measures again when the test gives its document a body and fires `load`,
+and the clickable account's frames, which loading neither resizes nor shifts and which their
+panel's width limits.
 
 After each story renders, the test runs axe-core over the page with the WCAG 2.0 and 2.1 level A
 and AA rules and fails on any violation. It skips `color-contrast`, because jsdom computes no
@@ -249,6 +298,6 @@ jsdom render test and starts no browser.
   | `color-contrast` | `Bridging/DepositSteps` | The steps' captions and a waiting step's label sit below 4.5:1. |
   | `color-contrast` | `Connect/FluentBranch` | The wallet row's note is 4.42:1. |
   | `color-contrast` | `Connect/InlineConnectModal` | The SDK version badge under the dialog is 3.18:1. |
-  | `definition-list`, `dlitem` | `Review/TransactionReviewScreen`, `Screens/Account` (`Review`) | Each call's row is wrapped in a `div` inside the calls `dl`. |
-  | `label-content-name-mismatch` | `Tokens/SendTokenForm`, `Bridging/BridgeForm`, `Bridging/BridgeScreen`, `Screens/Account` (`Send`, `Bridge`) | The token pill's `aria-label` leaves out the symbol it shows. |
-  | `button-name` | `Wallet menu/WalletMenuActionCard` (`Settings`), `Screens/Account` (`Settings`) | The Gas payment select's trigger has no accessible name. |
+  | `definition-list`, `dlitem` | `Review/TransactionReviewScreen`, `Catalog/Clickable UI` (`Review`) | Each call's row is wrapped in a `div` inside the calls `dl`. |
+  | `label-content-name-mismatch` | `Tokens/SendTokenForm`, `Bridging/BridgeForm`, `Bridging/BridgeScreen`, `Catalog/Clickable UI` (`Send`, `Bridge`) | The token pill's `aria-label` leaves out the symbol it shows. |
+  | `button-name` | `Wallet menu/WalletMenuActionCard` (`Settings`), `Catalog/Clickable UI` (`Settings`) | The Gas payment select's trigger has no accessible name. |

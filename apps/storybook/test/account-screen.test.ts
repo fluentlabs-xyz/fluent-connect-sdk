@@ -1,15 +1,16 @@
 /**
  * @vitest-environment jsdom
  *
- * The `Screens/Account` story file, read through Storybook's portable stories with the project
- * annotations of `.storybook/preview.tsx`: its seven state stories keep `play` undefined, its
- * `Playground` takes an `account` and a `screen` arg with their options, each walk of
- * `test/account-walks.ts` is the `play` of a `Walk: <walk> · Desktop` and `· Mobile` pair that
- * starts where the walk says, its `--all-states` story is `componentEntry(states, Playground)` and
- * shows the seven state panels above a live instance that follows the `screen` and `account` args,
- * and every story mounts and completes its render with the account drawer open, keeps the
- * preview's `a11y.test` of `"error"`, requests nothing from a Privy host and reaches Privy's hooks
- * only under the Privy stub.
+ * The `Catalog/Clickable UI` story file, the clickable account, read through Storybook's portable
+ * stories with the project annotations of `.storybook/preview.tsx`: its seven state stories keep
+ * `play` undefined, its `Playground` takes an `account` and a `screen` arg with their options and
+ * shows the screen and the account they name, each walk of `test/account-walks.ts` is the `play`
+ * of a `Walk: <walk> · Desktop` and `· Mobile` pair that starts where the walk says, its
+ * `--all-states` story takes the `Playground`'s args and argTypes and shows the clickable account
+ * above the seven state panels, and every story mounts and completes its render, draws the account
+ * drawer open but for the `--all-states` story, which shows it in frames, keeps the preview's
+ * `a11y.test` of `"error"`, requests nothing from a Privy host and reaches Privy's hooks only under
+ * the Privy stub.
  *
  * Fakes: the network, a `fetch` that answers only from the story's `parameters.stubs`
  * (`{ url, status?, body? }`, `url` matched as a prefix, `body` sent as JSON or, when it is a
@@ -17,16 +18,17 @@
  * answers nothing; both record every URL requested. A spy on the widget's Privy seam,
  * `widget/privyAdapter`, records each call of its hooks and passes it on unchanged.
  */
-import { globSync, readFileSync } from "node:fs";
+import { globSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { composeStories, type composeStory, setProjectAnnotations } from "@storybook/react-vite";
 import { act, cleanup, render } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { formatAddress } from "@fluent.xyz/connect/internal/utils/formatAddress";
 
+import { rainbowKitResizeSettled } from "../../../packages/connect/test/rainbowKitResize";
 import preview from "../.storybook/preview";
 import { FLUENT_ID } from "../src/fixtures";
 import { withPrivyStub } from "../src/privyStub";
@@ -51,7 +53,8 @@ vi.mock("@fluent.xyz/connect/internal/widget/privyAdapter", async (importOrigina
 });
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const TITLE = "Screens/Account";
+const TITLE = "Catalog/Clickable UI";
+const CLICKABLE_ACCOUNT = "[data-clickable-account]";
 const DRAWER = '[role="dialog"][aria-label="Connected account"]';
 const PAGE_TITLE = '[data-slot="drawer-title"]';
 const ACCOUNT_ACTIONS = '[aria-label="Account actions"]';
@@ -87,7 +90,6 @@ type Stub = { url: string; status?: number; body?: unknown };
 type Story = { exportName: string; raw: Raw; composed: Composed };
 
 let meta: Raw | undefined;
-let source = "";
 let stories: Story[] = [];
 
 /** What each story did as it rendered, by story name. */
@@ -107,7 +109,7 @@ const rendered = new Map<string, Rendered>();
 /** The story named `name`, or `undefined`. */
 const named = (name: string) => stories.find((story) => story.raw.name === name);
 
-/** The `Screens/Account` story module, found by its meta's title, as the render test finds files. */
+/** The `Catalog/Clickable UI` story module, found by its meta's title, as the render test finds files. */
 async function accountModule(): Promise<{ file: string; module: StoryModule } | undefined> {
   const files = globSync("src/**/*.stories.tsx", { cwd: APP_DIR }).map((file) =>
     path.join(APP_DIR, file),
@@ -172,8 +174,7 @@ beforeAll(async () => {
   setProjectAnnotations(preview);
   const found = await accountModule();
   if (!found) return;
-  const { file, module } = found;
-  source = readFileSync(file, "utf8");
+  const { module } = found;
   meta = module.default as Raw;
   const composed = composeStories(module) as Record<string, Composed>;
   stories = Object.entries(module)
@@ -217,7 +218,9 @@ beforeAll(async () => {
 
 afterEach(reset);
 
-describe("Screens/Account", () => {
+afterAll(rainbowKitResizeSettled);
+
+describe("Catalog/Clickable UI", () => {
   it("has the seven state stories at Desktop and Mobile, each leaving play undefined", () => {
     const states = stories.filter(
       ({ raw }) =>
@@ -276,29 +279,24 @@ describe("Screens/Account", () => {
     expect(unbound).toEqual([]);
   });
 
-  it("shows the seven state panels in order, each framing its two stories, above the live instance", async () => {
+  it("shows the clickable account above the seven state panels, each framing its Desktop story", async () => {
     const allStates = stories.find(({ composed }) => composed.id.endsWith("--all-states"));
-    expect(allStates?.raw.name).toBe("Account");
+    expect(allStates).toBeDefined();
     if (!allStates) return;
     await show(allStates.composed);
 
     const panels = Array.from(document.body.querySelectorAll("[data-state-panel]"));
-    const live = document.body.querySelector("[data-live-instance]");
+    const account = document.body.querySelector(`${CLICKABLE_ACCOUNT} iframe`);
     expect(panels.map((panel) => panel.getAttribute("data-state-panel"))).toEqual([
       ...ACCOUNT_STATES,
     ]);
-    expect(live).not.toBeNull();
+    expect(account).not.toBeNull();
+    expect(document.body.querySelector("[data-live-instance]")).toBeNull();
     for (const panel of panels) {
       const state = panel.getAttribute("data-state-panel");
       expect(named(`${state} · Desktop`), `${state} · Desktop`).toBeDefined();
       expect(named(`${state} · Mobile`), `${state} · Mobile`).toBeDefined();
       expect(panel.querySelector("h2")?.textContent, String(state)).toBe(state);
-      expect(
-        Array.from(panel.querySelectorAll("figcaption")).map(
-          (caption) => caption.querySelector("span")?.textContent,
-        ),
-        String(state),
-      ).toEqual(["Desktop 1280", "Mobile 390"]);
       const frames = Array.from(panel.querySelectorAll("iframe")).map((frame) => [
         frame.title,
         frame.getAttribute("src"),
@@ -308,22 +306,21 @@ describe("Screens/Account", () => {
           "Desktop 1280",
           `iframe.html?id=${named(`${state} · Desktop`)?.composed.id}&viewMode=story`,
         ],
-        ["Mobile 390", `iframe.html?id=${named(`${state} · Mobile`)?.composed.id}&viewMode=story`],
       ]);
       expect(
-        live && panel.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING,
+        account && account.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING,
         String(state),
       ).toBeTruthy();
     }
   });
 
   it.each([...ACCOUNT_STATES])(
-    "shows the %s screen in the live instance when the screen arg names it",
+    "shows the %s screen in the Playground when the screen arg names it",
     async (state) => {
-      const allStates = stories.find(({ composed }) => composed.id.endsWith("--all-states"));
-      expect(allStates).toBeDefined();
-      if (!allStates) return;
-      await show(allStates.composed, { screen: state });
+      const playground = named("Playground");
+      expect(playground).toBeDefined();
+      if (!playground) return;
+      await show(playground.composed, { screen: state });
 
       const drawer = document.body.querySelector(DRAWER);
       expect(drawer).not.toBeNull();
@@ -337,14 +334,11 @@ describe("Screens/Account", () => {
     },
   );
 
-  it("builds its --all-states story with componentEntry from its states and its Playground", () => {
+  it("gives its --all-states story the args and argTypes of its Playground, with Controls on", () => {
     const allStates = stories.find(({ composed }) => composed.id.endsWith("--all-states"))?.raw;
     const playground = named("Playground")?.raw;
 
-    expect(source).toMatch(/import \{[^}]*\bcomponentEntry\b[^}]*\} from "\.\.\/states";/);
-    expect(source).toMatch(
-      /export const AllStates\b[^=]*=\s*\{[^}]*\.\.\.componentEntry\(states, Playground\),?\s*\};/,
-    );
+    expect(allStates).toBeDefined();
     expect(allStates?.args).toEqual(playground?.args);
     expect(allStates?.argTypes).toEqual(playground?.argTypes);
     expect(
@@ -356,12 +350,12 @@ describe("Screens/Account", () => {
     ["Fluent ID", FLUENT_ID],
     ["Fluent ID with External wallet", FLUENT_ID],
   ] as const)(
-    "shows the address of %s in the live instance's account header when the account arg names it",
+    "shows the address of %s in the Playground's account header when the account arg names it",
     async (account, address) => {
-      const allStates = stories.find(({ composed }) => composed.id.endsWith("--all-states"));
-      expect(allStates).toBeDefined();
-      if (!allStates) return;
-      await show(allStates.composed, { account, screen: "Tokens" });
+      const playground = named("Playground");
+      expect(playground).toBeDefined();
+      if (!playground) return;
+      await show(playground.composed, { account, screen: "Tokens" });
 
       expect(document.body.querySelector(`${DRAWER} ${ACCOUNT_ACTIONS}`)?.textContent).toContain(
         formatAddress(address),
@@ -407,8 +401,9 @@ describe("Screens/Account", () => {
     expect(bypassing).toEqual([]);
   });
 
-  it("draws the account drawer open in every story", () => {
+  it("draws the account drawer open in every story but its --all-states entry", () => {
     const closed = stories
+      .filter(({ composed }) => !composed.id.endsWith("--all-states"))
       .map(({ raw }) => String(raw.name))
       .filter((name) => !rendered.get(name)?.drawerOpen);
 

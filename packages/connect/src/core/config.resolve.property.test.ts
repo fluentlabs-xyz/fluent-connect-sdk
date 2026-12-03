@@ -100,9 +100,10 @@ describe("a config resolves or is refused with FluentWidgetConfigError", () => {
           expect(error).toBeInstanceOf(FluentWidgetConfigError);
         }
       }),
-      // Each run is a synchronous call, so a wider sample costs milliseconds. A missing config
-      // is tried on every run, not left to the generator: it is the slip a host makes first.
+      // A missing config is tried on every run, not left to the generator: it is the slip a host
+      // makes first.
       { numRuns: 1000, examples: [[null], [undefined]] },
     );
-  });
+    // Generating the 1000 configs takes 0.2 s alone and seconds beside the whole monorepo's tests.
+  }, 30_000);
 });
