@@ -177,8 +177,16 @@ async function readExecution(
       ? { hash: log.transactionHash }
       : { failed: true };
   }
-  // A Safe that needs one signature, or another contract wallet, answers with an on-chain hash.
-  return receipt ? { hash: returnedHash } : undefined;
+  if (!receipt) return undefined;
+  // A Safe that needs one signature, or another contract wallet, answers with an on-chain hash. The
+  // Safe's event then names the proposal instead, and its failure need not revert the transaction.
+  // The cast is of a node's receipt, whose logs have the shape `eth_getLogs` answers with.
+  const failed = (receipt as { logs?: ExecutionLog[] }).logs?.some(
+    ({ address, topics }) =>
+      address.toLowerCase() === safe.toLowerCase() &&
+      topics[0]?.toLowerCase() === EXECUTION_FAILURE,
+  );
+  return failed ? { failed: true } : { hash: returnedHash };
 }
 
 /** Polls, with no time limit, until the Safe executes the returned hash or the wait is stopped. */

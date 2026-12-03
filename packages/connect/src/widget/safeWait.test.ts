@@ -129,7 +129,11 @@ function fakeChain(code = SAFE_CODE) {
             return code;
           case "eth_getTransactionReceipt":
             return chain.receipts.has(String(params[0]))
-              ? { transactionHash: params[0], status: "0x1", logs: [] }
+              ? {
+                  transactionHash: params[0],
+                  status: "0x1",
+                  logs: chain.logs.filter((log) => log.transactionHash === params[0]),
+                }
               : null;
           case "eth_getLogs":
             return chain.ignoresFilter
@@ -234,6 +238,28 @@ describe("a send from a Safe", () => {
     await advance(8_000);
     expect(outcome).toEqual({ settled: true, value: RETURNED_A });
     expect(chain.logs).toEqual([]);
+  });
+
+  it("rejects when the receipt of the returned hash holds the Safe's ExecutionFailure", async () => {
+    const chain = fakeChain();
+    const outcome = send(chain);
+
+    chain.emit(indexedLog(EXECUTION_FAILURE, RETURNED_B, RETURNED_A));
+    chain.receipts.add(RETURNED_A);
+    await advance(8_000);
+
+    expect(outcome.error).toMatchObject({ message: FAILURE_MESSAGE });
+  });
+
+  it("resolves when the receipt of the returned hash holds an ExecutionFailure of another address", async () => {
+    const chain = fakeChain();
+    const outcome = send(chain);
+
+    chain.emit(indexedLog(EXECUTION_FAILURE, RETURNED_B, RETURNED_A, OTHER_CONTRACT));
+    chain.receipts.add(RETURNED_A);
+    await advance(8_000);
+
+    expect(outcome.value).toBe(RETURNED_A);
   });
 
   it("stays pending on an ExecutionSuccess log of another address that names the returned hash", async () => {
