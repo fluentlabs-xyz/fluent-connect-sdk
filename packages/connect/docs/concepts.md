@@ -225,8 +225,9 @@ Five consequences reach your integration:
   come first: an `approve` of exactly what is sold, on the token, and the swap
   on the FluxFlow router (`0x23a8…3701`). An Order withdrawal is two calls the
   Order deposit service writes: an `approve` of the amount on the USDnr token,
-  and the order on the order book (`0xe39B…D3E4`); the widget refuses a quote of
-  any other shape, or one whose order does not name the recipient. With
+  and the order on the order book (`0xe39B…D3E4`); the widget signs nothing
+  that goes to another contract, and refuses a quote whose order does not say
+  the tokens, the amounts, the sender and the recipient the page showed. With
   `quickSign.whitelistAddresses` set ([configuration.md](configuration.md)),
   those targets have to be on the list for Quick sign to cover a Withdrawal.
   A Fluent ID that withdraws its own Gas token is charged its gas in that token

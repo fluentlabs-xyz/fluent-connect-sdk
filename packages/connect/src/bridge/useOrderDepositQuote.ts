@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { parseUnits, type Address } from "viem";
 
 import { debugWarn } from "../core/debugLogger";
-import { findOrderDepositQuoteFault } from "./orderDeposit";
+import { findOrderDepositQuoteFault, findOrderWithdrawalQuoteFault } from "./orderDeposit";
 import { getOrderDepositQuote, type OrderDepositQuote } from "./orderDepositApi";
 import type { FluentBridgeRoute } from "./route";
 import type { BridgeToken } from "./tokens";
@@ -36,6 +36,8 @@ type OrderDepositPair = {
   destinationChainId: number;
   tokenIn: Address;
   tokenOut: Address;
+  /** Set for a Withdrawal, whose order is held to the order book on Fluent, where there is one. */
+  withdrawal?: { orderBook?: Address };
 };
 
 function readOrderDepositPair(
@@ -55,6 +57,7 @@ function readOrderDepositPair(
     destinationChainId: to.chainId,
     tokenIn: from.token,
     tokenOut: to.token,
+    withdrawal: direction === "withdrawal" ? { orderBook: route.withdrawal?.orderBook } : undefined,
   };
 }
 
@@ -64,15 +67,13 @@ async function readSignableQuote(
   request: { amountIn: bigint; sender: Address; recipient: Address },
   signal: AbortSignal,
 ): Promise<OrderDepositQuote | null> {
-  const quote = await getOrderDepositQuote({ ...pair, ...request, signal });
+  const { withdrawal, ...asked } = pair;
+  const quote = await getOrderDepositQuote({ ...asked, ...request, signal });
   if (!quote) return null;
-  const fault = findOrderDepositQuoteFault({
-    quote,
-    sourceChainId: pair.sourceChainId,
-    tokenIn: pair.tokenIn,
-    amountIn: request.amountIn,
-    recipient: request.recipient,
-  });
+  const expected = { quote, ...asked, ...request };
+  const fault = withdrawal
+    ? findOrderWithdrawalQuoteFault({ ...expected, orderBook: withdrawal.orderBook })
+    : findOrderDepositQuoteFault(expected);
   if (fault) {
     debugWarn(`[FluentBridge] refused an Order deposit quote: ${fault}`, quote);
     return null;

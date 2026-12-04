@@ -573,14 +573,18 @@ describe("useFluentWithdrawal: the payout", () => {
 
 describe("useFluentWithdrawal: an Order withdrawal", () => {
   /** Presses Withdraw for forty USDnr to be paid out as USDC to `recipient`. */
-  async function withdrawAsUsdc(view: View, recipient: Address = WALLET) {
+  async function withdrawAsUsdc(
+    view: View,
+    recipient: Address = WALLET,
+    quote: OrderDepositQuote = ORDER_QUOTE,
+  ) {
     await act(async () => {
       await view.result.current.send({
         token: usdnr,
         amount: 40_000_000n,
         amountText: "40",
         recipient,
-        order: { quote: ORDER_QUOTE, delivered: usdc },
+        order: { quote, delivered: usdc },
       });
     });
   }
@@ -638,6 +642,41 @@ describe("useFluentWithdrawal: an Order withdrawal", () => {
     expect(view.result.current.state).toEqual({
       phase: "idle",
       error: "The withdrawal's quote was refused: its order does not name the recipient",
+    });
+  });
+
+  it("sends nothing for a quote whose approval and order go to another contract", async () => {
+    const { view, created } = mount();
+    const [approval, order] = ORDER_QUOTE.payloads;
+    if (!approval || !order) throw new Error("the captured quote lacks a payload");
+    const elsewhere = padHex(OTHER_FLUENT_ID, { size: 32 }).slice(2).toLowerCase();
+    const orderBook = padHex(ORDER_BOOK, { size: 32 }).slice(2).toLowerCase();
+
+    await withdrawAsUsdc(view, WALLET, {
+      ...ORDER_QUOTE,
+      payloads: [
+        { ...approval, data: approval.data.replace(orderBook, elsewhere) as Hex },
+        { ...order, to: OTHER_FLUENT_ID },
+      ],
+    });
+
+    expect(created).toEqual([]);
+    expect(view.result.current.state).toEqual({
+      phase: "idle",
+      error: "The withdrawal's quote was refused: its order does not go to the order book",
+    });
+  });
+
+  it("sends nothing for a quote that promises more than its order pays", async () => {
+    const { view, created } = mount();
+
+    await withdrawAsUsdc(view, WALLET, { ...ORDER_QUOTE, amountOut: 39_000_000n });
+
+    expect(created).toEqual([]);
+    expect(view.result.current.state).toEqual({
+      phase: "idle",
+      error:
+        "The withdrawal's quote was refused: its order pays another amount than the quote says",
     });
   });
 

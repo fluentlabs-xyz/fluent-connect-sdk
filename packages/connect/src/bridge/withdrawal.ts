@@ -15,7 +15,7 @@ import type { FluentBatchCallInput } from "../widget/batchOperation";
 import { erc20GatewayAbi, fastPathPortalAbi, fluentBridgeFeeAbi, nativeGatewayAbi } from "./abi";
 import { errorTexts } from "./depositError";
 import { readFastPathFeeWei } from "./fastPathFee";
-import { findOrderDepositQuoteFault, readOrderDepositApproval } from "./orderDeposit";
+import { findOrderWithdrawalQuoteFault, readOrderDepositApproval } from "./orderDeposit";
 import type { OrderDepositQuote } from "./orderDepositApi";
 import type { FluentBridgeRoute } from "./route";
 import { isBridgeTokenAvailable, type BridgeToken } from "./tokens";
@@ -272,9 +272,9 @@ export function buildFluentWithdrawalCalls({
  * `quote.amountOut` of `delivered` to `recipient`. Nothing carries ETH: the solver keeps its
  * fee out of the amount sent.
  *
- * The transactions come from a service, so they are held to that one shape first. Throws an
- * `Error` naming the fault for a quote of any other shape, and when `token` has no address on
- * Fluent.
+ * The transactions come from a service, so they are held to that one shape first, down to the
+ * order book the order goes to and every argument of the order that the form showed. Throws an
+ * `Error` naming the fault for any other quote, and when either token lacks its address.
  */
 export function buildOrderWithdrawalCalls({
   route,
@@ -282,6 +282,7 @@ export function buildOrderWithdrawalCalls({
   token,
   amount,
   delivered,
+  sender,
   recipient,
 }: {
   route: FluentBridgeRoute;
@@ -292,15 +293,23 @@ export function buildOrderWithdrawalCalls({
   amount: bigint;
   /** The token the solver pays on Ethereum. */
   delivered: BridgeToken;
+  /** The Widget account that opens the order. */
+  sender: Address;
   /** Who is paid on Ethereum. */
   recipient: Address;
 }): FluentBatchCallInput[] {
-  if (!token.l2Address) throw new Error(`${token.symbol} cannot be withdrawn on this network`);
-  const fault = findOrderDepositQuoteFault({
+  if (!token.l2Address || !delivered.l1Address) {
+    throw new Error(`${token.symbol} cannot be withdrawn on this network`);
+  }
+  const fault = findOrderWithdrawalQuoteFault({
     quote,
+    orderBook: route.withdrawal?.orderBook,
     sourceChainId: route.destination.id,
+    destinationChainId: route.source.id,
     tokenIn: token.l2Address,
+    tokenOut: delivered.l1Address,
     amountIn: amount,
+    sender,
     recipient,
   });
   if (fault) throw new Error(`The withdrawal's quote was refused: ${fault}`);

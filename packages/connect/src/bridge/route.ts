@@ -19,6 +19,17 @@ export type FluentWithdrawalContracts = {
   fastPathPortal?: Address;
   /** Prices the cross-chain message; the Withdrawal sends it as extra `value`. */
   bridge: Address;
+  /**
+   * The order book an Order withdrawal opens its order on. The order's calls are written by a
+   * service, and the widget signs none that goes anywhere else; absent, no Order withdrawal is
+   * signed.
+   */
+  orderBook?: Address;
+};
+
+/** The order book on Fluent, per Network that has one. */
+const FLUENT_ORDER_BOOK: Partial<Record<FluentWidgetNetwork, Address>> = {
+  mainnet: "0xe39B012AB3b20E94a9beEa557eB0DE4171D4D3E4",
 };
 
 /**
@@ -101,6 +112,7 @@ export function getFluentBridgeRoute(
             // One portal at one address on both chains, which the registry lists under the L1.
             fastPathPortal,
             bridge: l2Bridge,
+            orderBook: FLUENT_ORDER_BOOK[network],
           }
         : undefined,
   };
