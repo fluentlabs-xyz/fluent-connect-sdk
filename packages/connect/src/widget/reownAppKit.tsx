@@ -3,7 +3,7 @@ import { WagmiAdapter } from "@reown/appkit-adapter-wagmi";
 import { createAppKit } from "@reown/appkit/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo } from "react";
-import type { Chain } from "viem";
+import { type Chain, createPublicClient } from "viem";
 import { type Connector, WagmiContext, WagmiProvider } from "wagmi";
 import { hydrate } from "@wagmi/core";
 import { reconnect } from "wagmi/actions";
@@ -11,9 +11,11 @@ import { useAccount, useConnect, useDisconnect, useSwitchChain, useWalletClient 
 import { baseAccount, coinbaseWallet } from "wagmi/connectors";
 import { FLUENT_CONNECT_DEFAULT_ASSETS, FLUENT_CONNECT_REOWN_PROJECT_ID } from "../core/config";
 
+import { createFluentRpcTransport } from "../core/rpc";
 import { useFluentWidgetNetwork } from "./widgetNetworkContext";
 import type { FluentExternalWalletState } from "../core/types";
 import { getFluentBridgeRoute } from "../bridge/route";
+import { withSafeWait } from "./safeWait";
 import { mountWalletModal } from "./walletModalHost";
 
 export const REOWN_PROJECT_ID = FLUENT_CONNECT_REOWN_PROJECT_ID;
@@ -53,8 +55,34 @@ function canReconnectSilently(connector: Pick<Connector, "type">): boolean {
   return connector.type === "injected" || connector.type === "walletConnect";
 }
 
+/**
+ * Returns a client of the chain `chainId`, when it is a Network's chain or the one its Deposits leave
+ * from, else `undefined`. It covers both Networks: AppKit holds one WalletConnect provider per page,
+ * which an App that changes the Network keeps using.
+ */
+function getSafeWaitClient(chainId: number) {
+  const chain = (["testnet", "mainnet"] as const)
+    .flatMap((network) => [
+      getFluentChainForNetwork(network),
+      getFluentBridgeRoute(network)?.source,
+    ])
+    .find((candidate) => candidate?.id === chainId);
+  return chain && createPublicClient({ chain, transport: createFluentRpcTransport(chain) });
+}
+
+/**
+ * The wagmi adapter whose WalletConnect connector hands out a provider that waits for a Safe.
+ * AppKit gives the adapter its WalletConnect provider here, and the adapter builds the connector
+ * from it.
+ */
+class SafeWaitAdapter extends WagmiAdapter {
+  override setUniversalProvider(provider: Parameters<WagmiAdapter["setUniversalProvider"]>[0]) {
+    return super.setUniversalProvider(withSafeWait(provider, getSafeWaitClient));
+  }
+}
+
 /** AppKit owns startup reconnection; wagmi only hydrates before that allowlisted pass. */
-class SilentReconnectAdapter extends WagmiAdapter {
+class SilentReconnectAdapter extends SafeWaitAdapter {
   private hydration?: Promise<void>;
   private reconnection?: Promise<void>;
 
@@ -104,7 +132,7 @@ function getReownWagmiAdapter(
   const existing = appKitByKey.get(key);
   if (existing) return existing;
 
-  const Adapter = reconnectOnMount === undefined ? SilentReconnectAdapter : WagmiAdapter;
+  const Adapter = reconnectOnMount === undefined ? SilentReconnectAdapter : SafeWaitAdapter;
   const adapter = new Adapter({
     // Hydrate in a mount effect. In client-render mode Wagmi reruns hydration
     // on every render and reconnectOnMount=false clears even live connections

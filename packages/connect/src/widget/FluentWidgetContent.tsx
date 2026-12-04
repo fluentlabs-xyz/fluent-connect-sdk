@@ -113,6 +113,7 @@ import { FluentAccountDrawer } from "./components/FluentAccountDrawer";
 import { FluentBalanceObserver } from "./FluentBalanceObserver";
 import { FluentConnectButtonSlot } from "./components/FluentConnectButtonSlot";
 import { DebugPanel } from "./components/DebugPanel";
+import { SafeWaitNotice } from "./components/SafeWaitNotice";
 import type { FluentWidgetProps, FluentWidgetRenderContext } from "./FluentWidget";
 
 // In `sessionStorage`, so it survives the OAuth redirect of a Direct login: the widget tells a
@@ -1953,6 +1954,7 @@ export function FluentWidgetContent({
       {!session && connectedWalletAddress !== undefined ? (
         <LinkXSiweSource source={linkXSiwe} />
       ) : null}
+      <SafeWaitNotice />
       <Toaster>
         {/* Two scopes, with App content between them: one wrapper around everything
         would put the App inside the widget's colour scheme, and reordering to
