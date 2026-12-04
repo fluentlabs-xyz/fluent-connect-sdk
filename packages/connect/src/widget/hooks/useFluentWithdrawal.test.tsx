@@ -1,9 +1,9 @@
 /**
  * @vitest-environment jsdom
  *
- * A Withdrawal from the press to its payout on Ethereum: the fee is read at the press, the
- * Widget account sends one Batch operation, and the bridge indexer or the recipient's balance
- * says when it arrived.
+ * A Withdrawal from the press to its payout on Ethereum: the fee and the recipient's balance
+ * are read at the press, the Widget account sends one Batch operation, and the bridge indexer
+ * or a rise of that balance says when it arrived.
  *
  * Fakes:
  * - `fetch`, carrying the JSON-RPC reads of Ethereum and Fluent as `viem@2.52.0`'s `http`
@@ -482,6 +482,33 @@ describe("useFluentWithdrawal: the payout", () => {
       phase: "settled",
       receivedHash: RECEIVED_HASH,
     });
+  });
+
+  it("settles a payout that reached Ethereum before the send came back", async () => {
+    const { view } = mount(async () => {
+      world.ethereumBalance = 40_000_000n;
+      return mined;
+    });
+    await withdraw(view, usdnr);
+    await elapse(0);
+
+    expect(view.result.current.state).toMatchObject({
+      phase: "settled",
+      withdrawal: { baseline: 0n },
+    });
+  });
+
+  it("keeps following when the balance rises by less than half of what is paid out", async () => {
+    const { view } = mount();
+    await withdraw(view);
+
+    world.ethereumBalance = parseEther("0.01");
+    await elapse(FLUENT_WITHDRAWAL_POLL_MS);
+    expect(view.result.current.state.phase).toBe("relaying");
+
+    world.indexer = [{ sent_tx_hash: SENT_HASH, status: "failed", successful_call: false }];
+    await elapse(FLUENT_WITHDRAWAL_POLL_MS);
+    expect(view.result.current.state.phase).toBe("failed");
   });
 
   it("follows a fast-path Withdrawal by the balance alone, never asking the indexer", async () => {

@@ -66,8 +66,10 @@ const contracts = mainnetRoute.withdrawal;
 const swapContracts = getFluentSwapContracts("mainnet");
 if (!swapContracts) throw new Error("mainnet has no swap contracts");
 const { router: swapRouter, multicall } = swapContracts;
-/** What every account holds of every ERC-20. */
+/** What every account holds of every ERC-20 when a test starts. */
 const TOKEN_BALANCE = parseEther("100");
+/** What every account holds of every ERC-20 now; a test moves it. */
+let tokenBalance = TOKEN_BALANCE;
 /** How many smallest units of a token FluxFlow's 0.3% pool takes for one wei: 0.00002 ETH a BLEND. */
 const TOKEN_UNITS_PER_WEI = 50_000n;
 
@@ -168,7 +170,7 @@ function quoterMulticall(data: Hex): Hex {
 function contractRead({ to, data }: { to?: Address; data?: Hex }): Hex | string {
   if (to?.toLowerCase() === multicall.toLowerCase() && data) return quoterMulticall(data);
   // `balanceOf(address)`.
-  if (data?.startsWith("0x70a08231")) return word(TOKEN_BALANCE);
+  if (data?.startsWith("0x70a08231")) return word(tokenBalance);
   return word(FEE);
 }
 
@@ -227,11 +229,19 @@ const track = vi.fn();
 const refreshBalances = vi.fn();
 
 /** The Bridge page as the widget mounts it, with the Withdrawal held above it. */
-function Page({ widget, offerWithdrawal }: { widget: FluentBatchApi; offerWithdrawal: boolean }) {
+function Page({
+  widget,
+  offerWithdrawal,
+  gasSymbol,
+}: {
+  widget: FluentBatchApi;
+  offerWithdrawal: boolean;
+  gasSymbol: string;
+}) {
   const withdrawal = useFluentWithdrawal({
     widget,
     network: "mainnet",
-    gasSymbol: "ETH",
+    gasSymbol,
     track,
     refreshBalances,
   });
@@ -255,12 +265,15 @@ async function renderPage({
   ethBalance = parseEther("1"),
   connectWallet = true,
   offerWithdrawal = true,
+  gasSymbol = "ETH",
 }: {
   account?: { address: Address; type: "smart" | "eoa" };
   code?: Hex;
   ethBalance?: bigint;
   connectWallet?: boolean;
   offerWithdrawal?: boolean;
+  /** The Gas token in User settings. */
+  gasSymbol?: string;
 } = {}) {
   const config = widgetConfig(code, ethBalance);
   const stub = widgetStub(account);
@@ -269,7 +282,7 @@ async function renderPage({
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <Page widget={stub.widget} offerWithdrawal={offerWithdrawal} />
+        <Page widget={stub.widget} offerWithdrawal={offerWithdrawal} gasSymbol={gasSymbol} />
       </QueryClientProvider>
     </WagmiProvider>,
   );
@@ -304,6 +317,7 @@ class SignalFreeRequest extends Request {
 }
 
 beforeEach(() => {
+  tokenBalance = TOKEN_BALANCE;
   vi.stubGlobal("Request", SignalFreeRequest);
   vi.stubGlobal(
     "fetch",
@@ -451,6 +465,37 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
     expect(
       (screen.getByRole("button", { name: "Withdraw to Ethereum" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  it("keeps the gas reserve's worth of BLEND when a Fluent ID pays its gas in BLEND", async () => {
+    await renderPage({ gasSymbol: "BLEND" });
+    const input = await openBlend();
+
+    // At 0.00002 ETH a BLEND the reserve of 0.0002 ETH costs 10.150753 BLEND.
+    const max = screen.getByRole("button", { name: "Max" });
+    await vi.waitFor(() => expect((max as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(max);
+    expect((input as HTMLInputElement).value).toBe("89.849246231155778894");
+
+    fireEvent.change(input, { target: { value: "95" } });
+    expect(await screen.findByText(/^Maximum 89\.849246\d* BLEND$/)).toBeTruthy();
+  });
+
+  it("shows what the account holds after a Withdrawal when another one is started", async () => {
+    await renderPage();
+    const input = await openBlend();
+    expect(await screen.findByText("100 BLEND")).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "10" } });
+    const press = screen.getByRole("button", { name: "Withdraw to Ethereum" });
+    await vi.waitFor(() => expect((press as HTMLButtonElement).disabled).toBe(false));
+    tokenBalance = parseEther("90");
+    await act(async () => {
+      fireEvent.click(press);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Make another withdrawal" }));
+
+    expect(await screen.findByText("90 BLEND")).toBeTruthy();
   });
 
   it("asks an External wallet whose ETH falls short of the bridge fee to add ETH", async () => {

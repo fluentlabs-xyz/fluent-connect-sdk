@@ -1,7 +1,7 @@
 import { fluentTokenIdentity, type FluentTokenDefinition } from "@fluent.xyz/connect-sdk";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
-import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { erc20Abi, formatUnits, parseEther } from "viem";
 import { useAccount, useBalance, useDisconnect, usePublicClient, useReadContract } from "wagmi";
 
@@ -41,10 +41,11 @@ import {
 } from "./withdrawal";
 
 /**
- * ETH left behind when ETH itself is withdrawn, so the Widget account can still pay for the
- * send. Only needed where neither Sponsorship nor an ERC-20 Gas token covers the operation, but
- * the form cannot know which of those will answer before the operation is sent, so the reserve
- * is always kept.
+ * What is left behind for the send's gas. Of ETH when ETH itself is withdrawn: only needed where
+ * neither Sponsorship nor an ERC-20 Gas token covers the operation, but the form cannot know
+ * which of those will answer before the operation is sent, so the reserve is always kept. Its
+ * worth of the token when a Fluent ID withdraws its own Gas token, which the paymaster charges
+ * on top of the amount.
  */
 const WITHDRAWAL_GAS_RESERVE_WEI = parseEther("0.0002");
 
@@ -203,7 +204,7 @@ export function BridgeWithdrawForm({
 }) {
   const fluent = route.destination;
   const ethereum = route.source;
-  const { account, state, draft } = withdrawal;
+  const { account, state, draft, gasSymbol } = withdrawal;
   const tokens = getWithdrawalTokens(network);
   // A refused Review remounts this form: it opens on the token and amount of that press.
   const [symbol, setSymbol] = useState<BridgeTokenSymbol>(
@@ -264,12 +265,20 @@ export function BridgeWithdrawForm({
         : "checking";
   const recipient = recipientProblem ? undefined : candidate;
 
-  const { data: ethBalance, isLoading: ethBalanceLoading } = useBalance({
+  const {
+    data: ethBalance,
+    isLoading: ethBalanceLoading,
+    queryKey: ethBalanceKey,
+  } = useBalance({
     address: sender,
     chainId: fluent.id,
     query: { enabled: Boolean(sender) },
   });
-  const { data: tokenBalance, isLoading: tokenBalanceLoading } = useReadContract({
+  const {
+    data: tokenBalance,
+    isLoading: tokenBalanceLoading,
+    queryKey: tokenBalanceKey,
+  } = useReadContract({
     address: token.l2Address,
     abi: erc20Abi,
     functionName: "balanceOf",
@@ -277,6 +286,17 @@ export function BridgeWithdrawForm({
     chainId: fluent.id,
     query: { enabled: isErc20 && Boolean(sender && token.l2Address) },
   });
+  // A Withdrawal that was sent took its amount, fee and gas out of these balances: the form a
+  // person returns to for another one must not offer what has already left.
+  const queryClient = useQueryClient();
+  const sentHash =
+    state.phase === "idle" || state.phase === "sending" ? undefined : state.withdrawal.hash;
+  const balanceKeys = useRef([ethBalanceKey, tokenBalanceKey]);
+  balanceKeys.current = [ethBalanceKey, tokenBalanceKey];
+  useEffect(() => {
+    if (!sentHash) return;
+    for (const queryKey of balanceKeys.current) void queryClient.invalidateQueries({ queryKey });
+  }, [queryClient, sentHash]);
   const sourceBalance = isErc20 ? tokenBalance : ethBalance?.value;
   const balanceLoading = isErc20 ? tokenBalanceLoading || ethBalanceLoading : ethBalanceLoading;
 
@@ -347,6 +367,31 @@ export function BridgeWithdrawForm({
     refetchInterval: 30_000,
     retry: false,
   });
+
+  // A Fluent ID that pays its gas in the token it withdraws is charged that token on top of the
+  // amount, so the reserve's worth of it is kept back, priced by what Fluent's swap asks for it.
+  const gasInToken = isErc20 && !senderIsWallet && gasSymbol === token.symbol;
+  const gasReserveQuery = useQuery({
+    queryKey: ["fluent-bridge-withdrawal-gas-reserve", fluent.id, token.symbol],
+    queryFn: async () => {
+      if (!fluentClient) {
+        throw new Error("BridgeWithdrawForm gas reserve: the Fluent client is missing");
+      }
+      const swap = await quoteWithdrawalFeeSwap({
+        client: fluentClient,
+        network,
+        token,
+        fee: WITHDRAWAL_GAS_RESERVE_WEI,
+      });
+      return swap?.quote.amountIn ?? null;
+    },
+    enabled: gasInToken && Boolean(fluentClient),
+    staleTime: 60_000,
+    retry: false,
+  });
+  // Without a price the reserve cannot be counted in the token, and nothing is kept.
+  const gasReserve = (gasInToken ? gasReserveQuery.data : undefined) ?? 0n;
+  const gasReserveLoading = gasInToken && gasReserveQuery.isLoading;
 
   const priceTokens = useMemo(() => {
     const defaults = getFluentTokenDefaults(network) as Record<
@@ -436,13 +481,15 @@ export function BridgeWithdrawForm({
       ? undefined
       : `${formatAmount(feeCost, token.decimals, token.symbol)} ${token.symbol}`;
   // ETH pays its own fee, and a reserve stays for gas, so both come off the top; an ERC-20 can
-  // go out whole, less what is sold for the fee, with a fee in ETH checked on the side.
+  // go out whole, less what is sold for the fee and what pays gas in it, with a fee in ETH
+  // checked on the side.
   const ethReserve = (fee ?? 0n) + WITHDRAWAL_GAS_RESERVE_WEI;
+  const tokenReserve = (feeBudget ?? 0n) + gasReserve;
   const spendable = isErc20
-    ? tokenBalance === undefined || feeBudget === undefined
-      ? tokenBalance
-      : tokenBalance > feeBudget
-        ? tokenBalance - feeBudget
+    ? tokenBalance === undefined
+      ? undefined
+      : tokenBalance > tokenReserve
+        ? tokenBalance - tokenReserve
         : 0n
     : ethBalance === undefined
       ? undefined
@@ -606,7 +653,7 @@ export function BridgeWithdrawForm({
                   <button
                     type="button"
                     className="font-medium text-foreground/70 transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={balanceLoading || !spendable}
+                    disabled={balanceLoading || gasReserveLoading || !spendable}
                     onClick={() => {
                       if (spendable) setAmount(formatUnits(spendable, token.decimals));
                     }}

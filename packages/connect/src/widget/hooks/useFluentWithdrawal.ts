@@ -43,6 +43,33 @@ export const FLUENT_WITHDRAWAL_SLOW_AFTER_MS = {
 /** How many more reads look for the payout's hash once the balance says it arrived. */
 const RECEIVED_HASH_ATTEMPTS = 24;
 
+/** The recipient's balance on Ethereum of the token a Withdrawal pays out. */
+function readReceivedBalance(
+  ethereum: PublicClient,
+  token: FluentWithdrawalToken,
+  recipient: Address,
+): Promise<bigint> {
+  return token.l1Address
+    ? ethereum.readContract({
+        address: token.l1Address,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [recipient],
+      })
+    : ethereum.getBalance({ address: recipient });
+}
+
+/**
+ * Reports whether `balance` says the Withdrawal was paid out: it rose above the baseline by at
+ * least half of what is paid. Half, because the recipient's address is a wallet in use: a
+ * payment out of it, or ETH's payout drifting with the bridge fee, must not hide the arrival,
+ * and a small transfer that has nothing to do with the Withdrawal must not pass for it.
+ */
+function hasPayoutArrived(withdrawal: FluentSentWithdrawal, balance: bigint): boolean {
+  if (withdrawal.baseline === undefined) return false;
+  return (balance - withdrawal.baseline) * 2n >= withdrawal.received.amount;
+}
+
 /** What the Bridge page asks to be withdrawn. */
 export type FluentWithdrawalRequest = {
   token: BridgeToken;
@@ -99,8 +126,9 @@ export type FluentSentWithdrawal = {
   /** When it was mined on Fluent, in epoch milliseconds. */
   startedAt: number;
   /**
-   * The recipient's balance of the token on Ethereum before the Withdrawal could be paid out.
-   * Absent until the first read after the send comes back.
+   * The recipient's balance of the token on Ethereum before the Withdrawal could be paid out,
+   * read at the press. Absent where that read failed, until the first read after the send
+   * comes back.
    */
   baseline?: bigint;
 };
@@ -125,6 +153,8 @@ export type FluentWithdrawal = {
   available: boolean;
   /** The Widget account a Withdrawal leaves. */
   account: FluentWidgetAccount;
+  /** The Gas token a Fluent ID pays the send in, from User settings. */
+  gasSymbol: FluentGasTokenSymbol;
   /**
    * The token and amount of the last press, until that Withdrawal is sent or the draft is
    * dropped: the Review unmounts the Bridge page, and a refused one returns to this.
@@ -224,8 +254,14 @@ export function useFluentWithdrawal({
           : "bridge";
       setDraft({ symbol: token.symbol, amountText, receive: received.token.symbol });
       commit(subjectKey, { phase: "sending", token: sent, amount });
+      // Asked before anything is sent: a payout that lands ahead of the first read after the
+      // send would otherwise be taken for the balance the recipient started with.
+      const baselineRead = readReceivedBalance(clients.ethereum, received.token, recipient).catch(
+        () => undefined,
+      );
 
-      const finish = (hash: Hash, feeSymbol: string) => {
+      const finish = async (hash: Hash, feeSymbol: string) => {
+        const baseline = await baselineRead;
         track("bridge_withdrawal_sent", {
           symbol: token.symbol,
           received_symbol: received.token.symbol,
@@ -245,6 +281,7 @@ export function useFluentWithdrawal({
             received,
             via,
             startedAt: Date.now(),
+            baseline,
           },
         });
         refreshBalances();
@@ -266,7 +303,7 @@ export function useFluentWithdrawal({
             }),
           });
           const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
-          finish(hash, token.symbol);
+          await finish(hash, token.symbol);
           return;
         }
         if (!canWithdrawBridgeToken(route, token)) {
@@ -306,7 +343,7 @@ export function useFluentWithdrawal({
         // Always explicit: the executor drops its default for native ETH when the App sets no
         // sponsorship policy, and this operation pays with the choice in User settings, ETH too.
         const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
-        finish(hash, feeSwap ? token.symbol : "ETH");
+        await finish(hash, feeSwap ? token.symbol : "ETH");
       } catch (error) {
         if (error instanceof FluentReviewRejectedError) {
           // A refused Review is a decision, not a failure: the form comes back as it was.
@@ -355,22 +392,13 @@ export function useFluentWithdrawal({
 
   useEffect(() => {
     if (!followed || !route || !clients || !subjectKey) return;
-    const { l1Address } = followed.received.token;
-
     let active = true;
     let reading = false;
     let attemptsLeft = awaitingReceivedHash ? RECEIVED_HASH_ATTEMPTS : Number.POSITIVE_INFINITY;
     const controller = new AbortController();
 
     const readBalance = () =>
-      l1Address
-        ? clients.ethereum.readContract({
-            address: l1Address,
-            abi: erc20Abi,
-            functionName: "balanceOf",
-            args: [followed.recipient],
-          })
-        : clients.ethereum.getBalance({ address: followed.recipient });
+      readReceivedBalance(clients.ethereum, followed.received.token, followed.recipient);
 
     type Delivery = { status: "paid" | "failed"; receivedHash?: Hash; message?: string };
 
@@ -485,7 +513,7 @@ export function useFluentWithdrawal({
             phase: "relaying",
             withdrawal: { ...followed, baseline: balance },
           });
-        } else if (balance > followed.baseline) {
+        } else if (hasPayoutArrived(followed, balance)) {
           commit(subjectKey, { phase: "settled", withdrawal: followed });
         }
       } finally {
@@ -527,7 +555,7 @@ export function useFluentWithdrawal({
   const available = Boolean(route?.withdrawal);
   const { account } = widget;
   return useMemo(
-    () => ({ state, slow, available, account, draft, send, dropDraft, reset }),
-    [state, slow, available, account, draft, send, dropDraft, reset],
+    () => ({ state, slow, available, account, gasSymbol, draft, send, dropDraft, reset }),
+    [state, slow, available, account, gasSymbol, draft, send, dropDraft, reset],
   );
 }

@@ -209,9 +209,10 @@ Ethereum is paid:
 - **An External wallet that is the Widget account** withdraws to its own address.
 
 The page shows that address before the user presses, and the Review names it
-again, linked to its page in Ethereum's explorer. A wallet whose address holds contract code on Fluent or on Ethereum is
-paid nothing, because that address may belong to nobody on the other chain: the
-page says so and links to the Fluent Portal, where the user names the recipient.
+again, linked to its page in Ethereum's explorer. A wallet whose address holds
+contract code on Fluent or on Ethereum is paid nothing, because that address may
+belong to nobody on the other chain: the page says so and links to the Fluent
+Portal, where the user names the recipient.
 
 Five consequences reach your integration:
 
@@ -228,6 +229,9 @@ Five consequences reach your integration:
   any other shape, or one whose order does not name the recipient. With
   `quickSign.whitelistAddresses` set ([configuration.md](configuration.md)),
   those targets have to be on the list for Quick sign to cover a Withdrawal.
+  A Fluent ID that withdraws its own Gas token is charged its gas in that token
+  on top of the amount, so on mainnet the page keeps the worth of 0.0002 ETH of
+  it out of the most a user can withdraw.
 - **An Order withdrawal needs no ETH**: the solver's fee comes out of the amount
   sent, so a Fluent ID that holds USDnr alone can withdraw. The fee is the
   solver's to set and is read off each quote.
@@ -245,7 +249,10 @@ Five consequences reach your integration:
   fee: when the fee moves between the press and the send, the bridge refuses
   the Withdrawal, nothing leaves the account, and the page asks the user to try
   again.
-- **The page follows a Withdrawal while it stays open.** Nothing is stored: after
+- **The page follows a Withdrawal while it stays open.** It calls one arrived
+  when the bridge's indexer or the Order deposit service says so, or when the
+  recipient's balance on Ethereum has risen by at least half of what is paid
+  out. Nothing is stored: after
   a reload the page opens on the form again, and the Withdrawal still arrives. A
   Withdrawal over the canonical bridge is listed in the drawer's Activity while
   the wallet it pays is connected; an Order withdrawal and one over the fast
