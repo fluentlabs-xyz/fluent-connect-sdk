@@ -106,7 +106,8 @@ the Gas token do not apply to it.
 ## What the Bridge page can do on mainnet
 
 The drawer's Bridge page deposits from Ethereum into the user's Fluent smart
-account. A user whose widget account is an external wallet has no smart account,
+account; the other direction is
+[a Withdrawal](#a-withdrawal-from-the-bridge-page). A user whose widget account is an external wallet has no smart account,
 and the deposit is credited to that wallet's own address on Fluent instead. A
 wallet that is a smart contract on Ethereum is the exception: its address may
 belong to nobody on Fluent, so the page credits nothing to it and offers a login
@@ -130,9 +131,9 @@ sends that over the bridge instead. The service's URL is the experimental
 `orderDepositUrl` option ([experimental.md](experimental.md#orderdepositurl)).
 
 The page connects the External wallet that holds the funds by itself, on both
-networks. For a person with a Fluent ID that wallet funds the Deposit and nothing
-else: the Widget account stays the Fluent ID, and the render context's `wallet`
-does not report it as connected
+networks. For a person with a Fluent ID that wallet funds the Deposit, is paid a
+Withdrawal, and does nothing else: the Widget account stays the Fluent ID, and
+the render context's `wallet` does not report it as connected
 ([getting-started.md](getting-started.md#a-fluent-id-beside-an-external-wallet)).
 A desktop browser offers the wallet extensions it announces; a phone
 offers MetaMask, Trust Wallet and Rainbow, each opened through a link that
@@ -172,3 +173,82 @@ Five consequences reach your integration:
 
 Nothing here is configurable and no prop changed: a two-step deposit is the
 user's choice on that page, made per deposit.
+
+## A Withdrawal from the Bridge page
+
+The Bridge page has a switch between a Deposit and a **Withdrawal**: money
+crossing from Fluent to Ethereum. It is offered on both networks, in the drawer
+and in the page `renderBridge` returns.
+
+| Token withdrawn | Network | Paid out on Ethereum as | Crosses | Usually arrives in |
+| --- | --- | --- | --- | --- |
+| ETH | mainnet and testnet | ETH | over the canonical bridge | 5 to 15 minutes |
+| BLEND | mainnet | BLEND | over the canonical bridge | 5 to 15 minutes |
+| USDnr | mainnet | USDC | as an Order withdrawal | about a minute |
+| USDnr | mainnet | USDnr | over the fast path | a few minutes |
+
+On mainnet the form opens on USDnr, and USDnr is paid out as USDC by default,
+the way back for a Deposit of USDC that landed as USDnr. That is an **Order withdrawal**: the Widget account approves
+USDnr and opens one order on Fluent, and a solver pays USDC to the recipient on
+Ethereum, keeping its fee out of the amount sent. The page shows that fee and
+what arrives before the user presses, and says so when the fee would leave
+nothing of a small amount. The user picks USDC or USDnr on the Receive side;
+where the Order deposit service has no quote for the pair, or cannot be reached,
+the page offers USDnr alone. The service is the one a Deposit of USDC uses, and
+its URL the experimental `orderDepositUrl` option
+([experimental.md](experimental.md#orderdepositurl)).
+
+The user does nothing on Ethereum: the bridge, or the solver, pays the
+Withdrawal out by itself.
+
+The Widget account sends a Withdrawal, and an External wallet's address on
+Ethereum is paid:
+
+- **A Fluent ID** withdraws to the External wallet connected beside it, the one
+  that funds its Deposits. With none connected the page asks for one first.
+- **An External wallet that is the Widget account** withdraws to its own address.
+
+The page shows that address before the user presses, and the Review names it
+again, linked to its page in Ethereum's explorer. A wallet whose address holds contract code on Fluent or on Ethereum is
+paid nothing, because that address may belong to nobody on the other chain: the
+page says so and links to the Fluent Portal, where the user names the recipient.
+
+Five consequences reach your integration:
+
+- **It is one Batch operation from the Widget account**, like a Send: a Fluent ID
+  pays its gas in the user's Gas token, it can be sponsored by your paymaster, and
+  it shows the Review. Its calls go to the bridge's gateway on Fluent
+  (`0x8976…56dd` for ETH, `0xFD4C…3B61` for BLEND) or, for USDnr, to the USDnr
+  token for an `approve` of exactly the amount and to the fast-path portal
+  (`0xD925…28fd`). Where the token pays the bridge's fee, as below, two calls
+  come first: an `approve` of exactly what is sold, on the token, and the swap
+  on the FluxFlow router (`0x23a8…3701`). An Order withdrawal is two calls the
+  Order deposit service writes: an `approve` of the amount on the USDnr token,
+  and the order on the order book (`0xe39B…D3E4`); the widget refuses a quote of
+  any other shape, or one whose order does not name the recipient. With
+  `quickSign.whitelistAddresses` set ([configuration.md](configuration.md)),
+  those targets have to be on the list for Quick sign to cover a Withdrawal.
+- **An Order withdrawal needs no ETH**: the solver's fee comes out of the amount
+  sent, so a Fluent ID that holds USDnr alone can withdraw. The fee is the
+  solver's to set and is read off each quote.
+- **The bridge takes its fee in ETH on Fluent, from the Widget account**, beside
+  the amount, whatever the Gas token is. The ETH of the wallet beside a Fluent ID
+  does not pay it. A Fluent ID that holds less ETH than the fee pays it out of
+  the BLEND or USDnr it withdraws, on mainnet: the same Batch operation first
+  swaps that much of the token for ETH through FluxFlow, on top of the amount
+  withdrawn, and the little ETH the swap delivers above the fee stays on the
+  Fluent ID. The page shows the fee in the token, keeps five percent more than
+  that out of the most a user can withdraw, and sends nothing when the fee costs
+  more than that by the press. An External wallet that is the Widget account
+  pays in ETH alone, and the page says what it holds when that falls short. The
+  fee follows Ethereum's gas price, and for BLEND the bridge takes exactly its
+  fee: when the fee moves between the press and the send, the bridge refuses
+  the Withdrawal, nothing leaves the account, and the page asks the user to try
+  again.
+- **The page follows a Withdrawal while it stays open.** Nothing is stored: after
+  a reload the page opens on the form again, and the Withdrawal still arrives. A
+  Withdrawal over the canonical bridge is listed in the drawer's Activity while
+  the wallet it pays is connected; an Order withdrawal and one over the fast
+  path have no bridge row there.
+- **Nothing is configurable and no prop changed.** `onBalancesChange` reports the
+  balance a Withdrawal leaves, as it does after any Batch operation.

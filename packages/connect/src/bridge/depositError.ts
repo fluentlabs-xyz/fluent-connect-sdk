@@ -43,7 +43,7 @@ function isInsufficientFunds(error: unknown): boolean {
 }
 
 /** Returns every sentence an error chain carries, viem's `details` and `shortMessage` included. */
-function errorTexts(error: unknown): string[] {
+export function errorTexts(error: unknown): string[] {
   const texts: string[] = [];
   let current: unknown = error;
   // Bounded: a `cause` cycle must not hang the page over a failed deposit.

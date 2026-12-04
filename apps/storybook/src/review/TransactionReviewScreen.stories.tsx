@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn } from "storybook/test";
+import { FLUENT_WITHDRAWAL_OP_ID } from "@fluent.xyz/connect/internal/bridge/withdrawal";
 import { TransactionReviewScreen } from "@fluent.xyz/connect/internal/components/TransactionReviewScreen";
 import type { FluentBatchOperationReview } from "@fluent.xyz/connect/internal/widget/batchOperation";
 
@@ -20,11 +21,31 @@ const calls = [
   { label: "Approve", to: COUNTERPARTY, value: 0n, data: "0x095ea7b3" },
 ] as const;
 
-function operation(account: FluentBatchOperationReview["account"]): FluentBatchOperationReview {
+/**
+ * A Withdrawal's calls: an approval, then a call whose label says a whole sentence and writes
+ * out the address paid on Ethereum.
+ */
+const withdrawalCalls = [
+  { label: "Approve 10 USDnr", to: COUNTERPARTY, value: 0n, data: "0x095ea7b3" },
+  {
+    label: "Withdraw 10 USDnr to 0x8077c0aa108B77A4c0848471B88f97f4fB8fA4Df on Ethereum as 5 USDC",
+    to: CONTRACT,
+    value: 0n,
+    data: "0x3c48b0a2",
+  },
+] as const;
+
+type ExampleCalls = typeof calls | typeof withdrawalCalls;
+
+function operation(
+  account: FluentBatchOperationReview["account"],
+  reviewed: ExampleCalls,
+): FluentBatchOperationReview {
   return {
-    reviewTitle: "Mint a pass",
-    calls: calls.map(({ label, to, value }) => ({ label, to, value })),
-    encodedCalls: calls.map((call) => ({ ...call })),
+    id: reviewed === calls ? undefined : FLUENT_WITHDRAWAL_OP_ID,
+    reviewTitle: reviewed === calls ? "Mint a pass" : "Withdraw USDnr",
+    calls: reviewed.map(({ label, to, value }) => ({ label, to, value })),
+    encodedCalls: reviewed.map((call) => ({ ...call })),
     account,
   };
 }
@@ -33,19 +54,22 @@ function operation(account: FluentBatchOperationReview["account"]): FluentBatchO
 function ExampleReview({
   appName = "Fluent Chess",
   account,
+  reviewed = calls,
   onConfirm = noop,
   onCancel = noop,
 }: {
   appName?: string;
   /** The Widget account signing; none before a Fluent ID's account is ready. */
   account?: FluentBatchOperationReview["account"];
+  /** The calls under review. */
+  reviewed?: ExampleCalls;
   onConfirm?: () => void;
   onCancel?: () => void;
 }) {
   return (
     <div className="dark flex w-full max-w-sm flex-col text-foreground">
       <TransactionReviewScreen
-        operation={operation(account)}
+        operation={operation(account, reviewed)}
         network="testnet"
         appName={appName}
         track={track}
@@ -60,6 +84,7 @@ const states = {
   "Fluent ID": () => <ExampleReview account={FLUENT_ID_ACCOUNT} />,
   "External wallet": () => <ExampleReview account={EXTERNAL_WALLET_ACCOUNT} />,
   "No account yet": () => <ExampleReview account={undefined} />,
+  Withdrawal: () => <ExampleReview account={FLUENT_ID_ACCOUNT} reviewed={withdrawalCalls} />,
 };
 
 const meta: Meta = {
@@ -124,4 +149,14 @@ export const NoAccountYetMobile: Story = {
   name: "No account yet · Mobile",
   ...MOBILE,
   render: states["No account yet"],
+};
+export const WithdrawalDesktop: Story = {
+  name: "Withdrawal · Desktop",
+  ...DESKTOP,
+  render: states.Withdrawal,
+};
+export const WithdrawalMobile: Story = {
+  name: "Withdrawal · Mobile",
+  ...MOBILE,
+  render: states.Withdrawal,
 };

@@ -7,16 +7,32 @@ import { getFluentChainForNetwork, type FluentWidgetNetwork } from "../core/netw
 import { getBridgeIndexerUrl } from "./txHistory";
 
 /**
- * One direction of the canonical Fluent bridge: Ethereum (Sepolia for testnet) into Fluent, the
- * direction a Deposit takes, with its fees paid in the source chain's ETH.
+ * The Fluent-side contracts a Withdrawal calls. They mirror the Ethereum-side ones a Deposit
+ * calls, and its fee is paid in Fluent's ETH.
+ */
+export type FluentWithdrawalContracts = {
+  /** `sendNativeTokens(recipient)`: what an ETH Withdrawal calls. */
+  nativeGateway: Address;
+  /** `sendTokens(token, to, amount)`: what a canonical ERC-20 Withdrawal calls. */
+  erc20Gateway?: Address;
+  /** `sendToken(...)` for tokens that live natively on both chains (USDnr). */
+  fastPathPortal?: Address;
+  /** Prices the cross-chain message; the Withdrawal sends it as extra `value`. */
+  bridge: Address;
+};
+
+/**
+ * The Fluent bridge between Ethereum (Sepolia for testnet) and Fluent, named by the direction a
+ * Deposit takes: `source` is Ethereum and `destination` is Fluent, and a Withdrawal crosses the
+ * other way. A Deposit's fees are paid in the source chain's ETH.
  *
- * Deliberately a single direction. Withdrawals and every non-Ethereum source
- * chain go to the Portal: a withdrawal waits on the challenge window, and the
- * other chains ride Hyperlane warp routes. Which assets cross, and how, is
- * `./tokens.ts`.
+ * Every non-Ethereum chain goes to the Portal: those ride Hyperlane warp routes. Which assets
+ * cross, and how, is `./tokens.ts`.
  */
 export type FluentBridgeRoute = {
+  /** Ethereum: where a Deposit is signed and a Withdrawal is paid out. */
   source: Chain;
+  /** Fluent: where a Deposit lands and a Withdrawal is sent from. */
   destination: Chain;
   /** The bridge indexer's base URL: where a Deposit's history and relay outcome are read. */
   indexerUrl: string;
@@ -35,6 +51,8 @@ export type FluentBridgeRoute = {
    * has none, and USDC then crosses through the swap facility and the bridge.
    */
   orderApiUrl?: string;
+  /** Absent where the registry lacks Fluent's gateway or bridge, and no Withdrawal is offered. */
+  withdrawal?: FluentWithdrawalContracts;
 };
 
 /**
@@ -62,6 +80,9 @@ export function getFluentBridgeRoute(
   // submit.
   if (!l1 || !nativeGateway || !bridge) return null;
 
+  const l2NativeGateway = definition.contracts?.nativeGateway?.address as Address | undefined;
+  const l2Bridge = definition.contracts?.fluentBridge?.address as Address | undefined;
+
   return {
     source: l1DefinitionToViemChain(l1),
     destination,
@@ -72,5 +93,15 @@ export function getFluentBridgeRoute(
     swapFacility,
     bridge: bridge as Address,
     orderApiUrl: orderDepositUrl || undefined,
+    withdrawal:
+      l2NativeGateway && l2Bridge
+        ? {
+            nativeGateway: l2NativeGateway,
+            erc20Gateway: definition.contracts?.erc20Gateway?.address as Address | undefined,
+            // One portal at one address on both chains, which the registry lists under the L1.
+            fastPathPortal,
+            bridge: l2Bridge,
+          }
+        : undefined,
   };
 }

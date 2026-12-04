@@ -47,6 +47,7 @@ export function validateBridgeAmount({
   symbol,
   decimals = BRIDGE_AMOUNT_MAX_DECIMALS,
   native = true,
+  action = "deposit",
 }: {
   input: string;
   /** What the wallet can part with, in the token's smallest unit; `undefined` until loaded. */
@@ -55,6 +56,8 @@ export function validateBridgeAmount({
   decimals?: number;
   /** The chain's own coin pays its fee and gas; an ERC-20 does not, so its copy must not claim so. */
   native?: boolean;
+  /** Which transfer the copy names: a Deposit unless told otherwise. */
+  action?: "deposit" | "withdrawal";
 }): BridgeAmount {
   const trimmed = input.trim();
   if (!trimmed || trimmed === ".") return { incomplete: true };
@@ -79,8 +82,8 @@ export function validateBridgeAmount({
     if (spendable === 0n) {
       return {
         error: native
-          ? `Not enough ${symbol} to cover the deposit and its gas`
-          : `You have no ${symbol} to deposit`,
+          ? `Not enough ${symbol} to cover the ${action} and its gas`
+          : `You have no ${symbol} to ${action === "deposit" ? "deposit" : "withdraw"}`,
         incomplete: false,
       };
     }

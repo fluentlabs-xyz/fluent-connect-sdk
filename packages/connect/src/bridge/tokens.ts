@@ -21,6 +21,11 @@ export type BridgeTokenSymbol = "ETH" | "BLEND" | "USDnr" | "USDC";
  *                  Where the route has an order API that quotes the pair, the
  *                  token crosses as an Order deposit instead: one order on
  *                  Ethereum, and a solver pays `swapTo` on Fluent.
+ *
+ * A Withdrawal takes the first three routes the other way, calling Fluent's own gateway or the
+ * portal; `./withdrawal.ts` builds its calls. The facility converts into `swapTo` only, so a
+ * `swap` token has no way back but an order: where the order API quotes the pair, `swapTo` leaves
+ * Fluent as an Order withdrawal and the solver pays the `swap` token on Ethereum.
  */
 export type BridgeTokenRoute = "native" | "canonical" | "fast-path" | "swap";
 
@@ -105,6 +110,42 @@ const TOKENS_BY_NETWORK: Record<FluentWidgetNetwork, readonly BridgeToken[]> = {
 
 export function getBridgeTokens(network: FluentWidgetNetwork): readonly BridgeToken[] {
   return TOKENS_BY_NETWORK[network];
+}
+
+/**
+ * Returns the tokens a Withdrawal can carry on `network`: every bridge token but the `swap`
+ * ones, which are held on Ethereum only. One the network cannot bridge stays listed, with its
+ * `unavailableReason`.
+ */
+export function getWithdrawalTokens(network: FluentWidgetNetwork): readonly BridgeToken[] {
+  return TOKENS_BY_NETWORK[network].filter((token) => token.route !== "swap");
+}
+
+/**
+ * Returns the token an Order withdrawal of `token` is paid out in on Ethereum: the `swap` token
+ * that arrives on Fluent as `token`. `undefined` for a token no order carries, and on a network
+ * that does not bridge the pair.
+ */
+export function getOrderWithdrawalToken(
+  network: FluentWidgetNetwork,
+  token: BridgeToken,
+): BridgeToken | undefined {
+  if (!isBridgeTokenAvailable(token)) return undefined;
+  return TOKENS_BY_NETWORK[network].find(
+    (candidate) =>
+      candidate.route === "swap" &&
+      candidate.swapTo === token.symbol &&
+      isBridgeTokenAvailable(candidate),
+  );
+}
+
+/**
+ * Returns the token the Withdrawal form opens with: USDnr where an Order withdrawal pays it out
+ * as USDC, the way back for the Deposit most deposits are, and ETH on a network without it.
+ */
+export function getDefaultWithdrawalToken(network: FluentWidgetNetwork): BridgeToken {
+  const usdnr = getBridgeToken(network, "USDnr");
+  return getOrderWithdrawalToken(network, usdnr) ? usdnr : getBridgeToken(network, "ETH");
 }
 
 /**
