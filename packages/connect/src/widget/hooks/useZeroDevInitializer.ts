@@ -18,8 +18,10 @@ type SmartAccountForInit = Pick<
 
 /**
  * Starts the ZeroDev smart-account initialization: once the Signer is available it calls
- * `smartAccount.refresh()` once, guarded by a ref that a failed call clears. Disconnect and a
- * completed login call the returned `resetInitialization`, so the next login initializes again.
+ * `smartAccount.refresh()` once, guarded by a ref. A failed call clears the ref while a Widget
+ * session exists, so the next render tries again; without one the Direct login in progress owns
+ * the retry, which its dialog offers. Disconnect and a completed login call the returned
+ * `resetInitialization`, so the next login initializes again.
  */
 export function useZeroDevInitializer(params: {
   smartAccount: SmartAccountForInit;
@@ -28,6 +30,9 @@ export function useZeroDevInitializer(params: {
 }) {
   const { smartAccount, session, widgetAccount } = params;
   const initRequested = useRef(false);
+  // Read when a refresh fails, which is long after the effect that started it ran.
+  const hasSession = useRef(Boolean(session));
+  hasSession.current = Boolean(session);
 
   const resetInitialization = useCallback(() => {
     initRequested.current = false;
@@ -79,7 +84,7 @@ export function useZeroDevInitializer(params: {
     initRequested.current = true;
     debugLog("[fluent widget] requesting ZeroDev refresh");
     smartAccount.refresh().catch((error) => {
-      initRequested.current = false;
+      if (hasSession.current) initRequested.current = false;
       debugWarn("[fluent widget] ZeroDev account initialization failed", error);
     });
   }, [

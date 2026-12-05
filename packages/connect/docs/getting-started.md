@@ -98,6 +98,15 @@ dialog with the provider's error and a **Try again** action; retrying preparatio
 another X or Google redirect. A restored External wallet's authentication is not prepared as a
 Fluent ID.
 
+A Direct login that has not produced a Fluent ID in 30 seconds ends in the connect dialog with an
+error instead of waiting further. When the smart account is not built in that time, the dialog
+shows "Fluent did not answer in time. Check your connection and try again."; when the Signer or
+the identity token is still missing 30 seconds after authentication, it shows "Your Fluent
+account did not load. Reload the page and sign in again.", and the sign-in still completes if
+they arrive later. A failed Direct login stays failed until the person presses **Try again**,
+which starts the preparation again. The same 30 seconds bound every build of the smart account,
+so an `execute()` or a signature that has to build it rejects with the first message.
+
 ## Mount the widget
 
 `<FluentWidget>` renders the connect button, the connect dialog and the account drawer, and

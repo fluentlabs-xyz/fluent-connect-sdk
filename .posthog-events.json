@@ -26,7 +26,7 @@
   },
   {
     "event_name": "connect_login_failed",
-    "event_description": "Login did not produce a session. The reason property is direct_auth_failed. Never carries a raw error message.",
+    "event_description": "Login did not produce a session. The reason property is direct_auth_failed when the sign-in threw its own error, account_build_timeout when the smart account was not built in 30 seconds, and signer_wait_timeout or identity_wait_timeout when the Signer or the identity token was still missing 30 seconds after authentication. Never carries a raw error message.",
     "file": "packages/connect/src/widget/FluentWidgetContent.tsx"
   },
   {
