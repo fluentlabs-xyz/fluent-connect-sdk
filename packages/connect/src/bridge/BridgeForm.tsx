@@ -1,6 +1,6 @@
 import { fluentTokenIdentity, type FluentTokenDefinition } from "@fluent.xyz/connect-sdk";
 import { AlertTriangle, Check, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { formatUnits } from "viem";
 import type { Address, Hash } from "viem";
 
@@ -29,6 +29,7 @@ import {
   TokenChainIcon,
   TokenPickerTrigger,
   type BridgeTokenOption,
+  type BridgeTokenSide,
 } from "./BridgeTokenPicker";
 import { depositSwapCopy, type DepositSwapInFlight } from "./depositSwapCopy";
 import type { SentBridgeDeposit } from "./historyRows";
@@ -44,14 +45,17 @@ import {
 import { useBridgeDeposit } from "./useBridgeDeposit";
 
 /** Formats a fee in the source chain's coin; a zero prints as "0", not a word. */
-function formatFee(wei: bigint | undefined, symbol: string, loading: boolean): string {
+export function formatFee(wei: bigint | undefined, symbol: string, loading: boolean): string {
   if (loading) return "Estimating…";
   if (wei === undefined) return "—";
   return `${formatAmount(wei, 18)} ${symbol}`;
 }
 
 /** Formats a fee in USD; nothing for a zero or unpriced fee, rather than "$0". */
-function formatFeeUsd(wei: bigint | undefined, usdPrice: number | undefined): string | undefined {
+export function formatFeeUsd(
+  wei: bigint | undefined,
+  usdPrice: number | undefined,
+): string | undefined {
   if (wei === undefined || wei === 0n || usdPrice === undefined) return undefined;
   const usd = Number(formatUnits(wei, 18)) * usdPrice;
   return Number.isFinite(usd) && usd > 0 ? formatUsd(usd) : undefined;
@@ -66,9 +70,9 @@ const SLIPPAGE_TOOLTIP =
 
 /**
  * A note under the summary: a caution as the Send form draws one, or a neutral hint without the
- * icon. The deposit still goes through either way.
+ * icon. The transfer still goes through either way.
  */
-function Notice({
+export function Notice({
   tone = "warning",
   children,
 }: {
@@ -90,11 +94,20 @@ function Notice({
   );
 }
 
-/** The arriving token, static — shown where there is nothing to choose between. */
-function TokenChip({ symbol }: { symbol: string }) {
+/**
+ * The arriving token, static — shown where there is nothing to choose between. `chain` is the
+ * side it arrives on: Fluent for a Deposit, Ethereum for a Withdrawal.
+ */
+export function TokenChip({
+  symbol,
+  chain = "destination",
+}: {
+  symbol: string;
+  chain?: BridgeTokenSide;
+}) {
   return (
     <span className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-foreground/[0.06] pl-2 pr-3.5 text-foreground">
-      <TokenChainIcon symbol={symbol} chain="destination" />
+      <TokenChainIcon symbol={symbol} chain={chain} />
       <span className="text-sm font-medium leading-none whitespace-nowrap">{symbol}</span>
     </span>
   );
@@ -304,14 +317,14 @@ function StatusView({
   );
 }
 
-type StatusGlyphStatus = "loading" | "done" | "failed" | "waiting";
+export type StatusGlyphStatus = "loading" | "done" | "failed" | "waiting";
 
 /**
  * The one mark a status screen leads with: a spinner while something runs, a
  * check once it is done, a cross where it stopped, and a plain dot while the
  * next move is the person's.
  */
-function StatusGlyph({ status }: { status: StatusGlyphStatus }) {
+export function StatusGlyph({ status }: { status: StatusGlyphStatus }) {
   return (
     <span
       aria-hidden
@@ -502,6 +515,7 @@ export function BridgeForm({
   depositSwap,
   onDepositSent,
   onGoHome,
+  header,
 }: {
   route: FluentBridgeRoute;
   network: FluentWidgetNetwork;
@@ -525,6 +539,11 @@ export function BridgeForm({
   onDepositSent?: (deposit: SentBridgeDeposit) => void;
   /** Leaves the Bridge page for the wallet menu's Home; without it no such button shows. */
   onGoHome?: () => void;
+  /**
+   * Drawn above the form while it is the form on screen, and not above a token list or a
+   * status: the Bridge page's switch between a Deposit and a Withdrawal.
+   */
+  header?: ReactNode;
 }) {
   const tokens = getBridgeTokens(network);
   const [symbol, setSymbol] = useState<BridgeTokenSymbol>(
@@ -801,6 +820,7 @@ export function BridgeForm({
 
   return (
     <div className="flex w-full flex-col gap-4 flex-1">
+      {header}
       <div className="flex flex-col gap-2">
         <AmountCard label="Send">
           <div className="flex items-center gap-5">

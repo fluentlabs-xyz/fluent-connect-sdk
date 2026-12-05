@@ -95,6 +95,79 @@ export function findOrderDepositQuoteFault({
   return undefined;
 }
 
+/** `openOrder`, the order book's function an Order withdrawal calls. */
+const OPEN_ORDER_SELECTOR = "0x3c48b0a2";
+/** The 32-byte words of `openOrder`'s arguments, all of them static, by position. */
+const OPEN_ORDER_WORDS = {
+  destinationChainId: 0,
+  tokenIn: 2,
+  tokenOut: 3,
+  amountIn: 4,
+  amountOut: 5,
+  recipient: 6,
+  sender: 8,
+  count: 9,
+};
+
+/**
+ * Returns why `quote` is not an Order withdrawal this widget signs, or `undefined` when it is.
+ *
+ * On top of `findOrderDepositQuoteFault`: a Fluent ID signs a Withdrawal behind the widget's own
+ * Review, which shows a label and no calldata, so nothing a service wrote is taken on trust. The
+ * order goes to `orderBook` and nowhere else, which the approval is then held to as well, and
+ * its arguments say what the form shows: the two tokens, the amount sent, the amount
+ * `quote.amountOut` promises, the chain it is paid on, and who sends and who is paid.
+ */
+export function findOrderWithdrawalQuoteFault({
+  quote,
+  orderBook,
+  sourceChainId,
+  destinationChainId,
+  tokenIn,
+  tokenOut,
+  amountIn,
+  sender,
+  recipient,
+}: {
+  quote: OrderDepositQuote;
+  /** The order book on Fluent; without one nothing is signed. */
+  orderBook?: Address;
+  sourceChainId: number;
+  destinationChainId: number;
+  tokenIn: Address;
+  tokenOut: Address;
+  amountIn: bigint;
+  sender: Address;
+  recipient: Address;
+}): string | undefined {
+  const fault = findOrderDepositQuoteFault({ quote, sourceChainId, tokenIn, amountIn, recipient });
+  if (fault) return fault;
+  if (!orderBook) return "this network has no order book to send it to";
+
+  const order = quote.payloads[quote.payloads.length - 1];
+  if (!order || order.to.toLowerCase() !== orderBook.toLowerCase()) {
+    return "its order does not go to the order book";
+  }
+  const data = order.data.toLowerCase();
+  if (!data.startsWith(OPEN_ORDER_SELECTOR) || data.length !== 10 + OPEN_ORDER_WORDS.count * 64) {
+    return "its order is not the call the order book takes";
+  }
+  const word = (index: number) => BigInt(`0x${data.slice(10 + index * 64, 74 + index * 64)}`);
+  const says = (index: number, value: bigint | Address) => word(index) === BigInt(value);
+  if (!says(OPEN_ORDER_WORDS.destinationChainId, BigInt(destinationChainId))) {
+    return "its order is paid on another chain";
+  }
+  if (!says(OPEN_ORDER_WORDS.tokenIn, tokenIn)) return "its order sends another token";
+  if (!says(OPEN_ORDER_WORDS.tokenOut, tokenOut)) return "its order pays another token";
+  if (!says(OPEN_ORDER_WORDS.amountIn, amountIn)) return "its order sends another amount";
+  if (!says(OPEN_ORDER_WORDS.amountOut, quote.amountOut)) {
+    return "its order pays another amount than the quote says";
+  }
+  if (!says(OPEN_ORDER_WORDS.recipient, recipient)) return "its order pays somebody else";
+  if (!says(OPEN_ORDER_WORDS.sender, sender)) return "its order is sent by somebody else";
+  return undefined;
+}
+
 /** What `sendOrderDeposit` needs of the source chain and of the External wallet. */
 export type OrderDepositSigner = {
   /** Reads the allowance `owner` has given `spender` on `token` on the source chain. */

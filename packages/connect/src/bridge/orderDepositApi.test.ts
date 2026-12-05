@@ -165,6 +165,21 @@ describe("getOrderDeposits", () => {
     );
   });
 
+  it("asks for the sender in lowercase when told the orders are listed that way", async () => {
+    const fetchMock = answer(ORDER_API_ORDERS);
+
+    await getOrderDeposits({
+      baseUrl: BASE_URL,
+      sender: WALLET,
+      originChainId: 25363,
+      senderText: "lowercase",
+    });
+
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      `${BASE_URL}/orders?sender=${WALLET.toLowerCase()}&originChainId=25363&limit=25`,
+    );
+  });
+
   it("reads string chain ids and padded addresses, and keeps the wallet's own orders", async () => {
     answer(ORDER_API_ORDERS);
 

@@ -304,22 +304,27 @@ export async function getOrderDepositQuote({
 /**
  * Returns the orders `sender` opened on `originChainId`, newest first as the API lists them. An
  * order the reader cannot make sense of is left out rather than guessed at.
+ *
+ * @param senderText How the sender is written in the request. The API matches it by its exact
+ * text and keeps an order under the text its indexer read: checksummed for the orders seen on
+ * Ethereum, lowercase for the ones seen on Fluent. Checksummed when absent.
  */
 export async function getOrderDeposits({
   baseUrl,
   sender,
   originChainId,
+  senderText = "checksum",
   signal,
 }: {
   baseUrl: string;
   sender: Address;
   originChainId: number;
+  senderText?: "checksum" | "lowercase";
   signal?: AbortSignal;
 }): Promise<OrderDeposit[]> {
   const search = new URLSearchParams({
-    // The API matches the sender by its exact text, checksum included, and answers with
-    // everybody's orders when the filter is empty.
-    sender: getAddress(sender),
+    // The API answers with everybody's orders when the filter is empty.
+    sender: senderText === "lowercase" ? sender.toLowerCase() : getAddress(sender),
     originChainId: String(originChainId),
     limit: String(ORDER_API_HISTORY_LIMIT),
   });

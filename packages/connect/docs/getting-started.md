@@ -202,8 +202,9 @@ export function Root() {
 With `connectButton={false}`, open the screens from your own content with the render context's
 `openConnect` (the connect dialog) and `openAccount` (the account drawer). `openConnect` ignores
 a click event passed to it, so it can be handed straight to `onClick`. The example after the
-next section shows both. The drawer's Bridge page, where a Deposit is made, can also be drawn in
-your own element instead of the drawer: the experimental `renderBridge(onClose)` returns it
+next section shows both. The drawer's Bridge page, where a Deposit or a Withdrawal is made, can
+also be drawn in your own element instead of the drawer: the experimental `renderBridge(onClose)`
+returns it
 ([experimental.md](experimental.md#renderbridge)).
 
 ## Reading the account
@@ -308,7 +309,7 @@ export function Root() {
 ### A Fluent ID beside an External wallet
 
 A person with a Fluent ID can have an External wallet connected too: the Bridge page connects the
-wallet that funds a Deposit, and the widget reconnects it on a later page load as
+wallet that funds a Deposit and is paid a Withdrawal, and the widget reconnects it on a later page load as
 `reconnectOnMount` sets ([configuration.md](configuration.md#external-wallets)). That wallet is
 not the Widget account. The Fluent ID takes precedence over it:
 
@@ -415,7 +416,7 @@ stay empty, history does not load, Sponsorship is refused.
 | Bundler and paymaster (ZeroDev) | `rpc.zerodev.app` | `rpc.zerodev.app` |
 | USD prices: Coinbase and CoinGecko first, DefiLlama for what they leave unanswered | `api.coinbase.com`, `api.coingecko.com`, `coins.llama.fi` | the same three |
 | Transaction history (the explorer's API) | `testnet.fluentscan.xyz` | `fluentscan.xyz` |
-| Bridge: the Ethereum RPC, the deposit indexer, the Hyperlane explorer and, on mainnet, the Order deposit service | `ethereum-sepolia-rpc.publicnode.com`, `api.gblend.xyz`, `api.hyperlane.xyz` | `ethereum-rpc.publicnode.com`, `eth.llamarpc.com`, `eth.drpc.org`, `api.fluent.xyz`, `api.hyperlane.xyz`, `portal.fluent.xyz` |
+| Bridge: the Ethereum RPC, the bridge indexer, the Hyperlane explorer and, on mainnet, the Order deposit service | `ethereum-sepolia-rpc.publicnode.com`, `api.gblend.xyz`, `api.hyperlane.xyz` | `ethereum-rpc.publicnode.com`, `eth.llamarpc.com`, `eth.drpc.org`, `api.fluent.xyz`, `api.hyperlane.xyz`, `portal.fluent.xyz` |
 | Pre-funding a new Fluent ID (faucet) | `eco-faucet-api.fluent.xyz` | not used |
 
 The SDKs the widget embeds reach their own hosts, and their documentation is the list to

@@ -3,13 +3,57 @@ import { Layers } from "lucide-react";
 import { CHAIN_BADGE } from "../bridge/ActivityTokenTile";
 import { DetailRow, HashMenu } from "../bridge/BridgeActivityDetail";
 import { getFluentBridgeRoute } from "../bridge/route";
+import { FLUENT_WITHDRAWAL_OP_ID } from "../bridge/withdrawal";
 import type { FluentAnalyticsTrack } from "../core/analytics";
 import type { FluentWidgetNetwork } from "../core/network";
-import { explorerAddress } from "../utils";
+import { explorerAddress, formatAddress } from "../utils";
 import type { FluentBatchOperationReview } from "../widget/batchOperation";
 import { formatAmount } from "./AmountForm";
 import { Icon } from "./Icon";
 import { Button } from "./ui/button";
+
+/** A 20-byte address written out in full, and not the head of a longer hex value. */
+const WRITTEN_ADDRESS = /\b(0x[0-9a-fA-F]{40})\b/;
+
+/**
+ * The label of a Withdrawal's call, which writes out in full the address paid on Ethereum: the
+ * address is shown short and, with `explorerUrl`, links to its page in Ethereum's explorer.
+ */
+function WithdrawalCallLabel({
+  label,
+  explorerUrl,
+  onOpen,
+}: {
+  label: string;
+  /** Ethereum's explorer, without a trailing slash. */
+  explorerUrl?: string;
+  onOpen: (url: string) => void;
+}) {
+  // A split on one capture group puts what the group matched at the odd indexes.
+  return label.split(WRITTEN_ADDRESS).map((part, index) => {
+    if (index % 2 === 0) return part;
+    if (!explorerUrl) return formatAddress(part);
+    const url = `${explorerUrl}/address/${part}`;
+    return (
+      <a
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts are one label's text split in place, so an index always names the same part.
+        key={`${part}-${index}`}
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={part}
+        onClick={(event) => {
+          event.preventDefault();
+          onOpen(url);
+        }}
+        // `!` against an App's own `a` rule, as on `ConsentLink`.
+        className="text-inherit! underline! underline-offset-2 hover:opacity-80"
+      >
+        {formatAddress(part)}
+      </a>
+    );
+  });
+}
 
 /**
  * The Review of a Batch operation, on the `review` sub-page laid out like a transfer's detail
@@ -34,7 +78,9 @@ export function TransactionReviewScreen({
   onCancel: () => void;
 }) {
   const badge = CHAIN_BADGE.l2_to_l1;
-  const chainName = getFluentBridgeRoute(network)?.destination.name ?? "Fluent";
+  const route = getFluentBridgeRoute(network);
+  const chainName = route?.destination.name ?? "Fluent";
+  const isWithdrawal = operation.id === FLUENT_WITHDRAWAL_OP_ID;
   const address = operation.account?.address;
   const calls = operation.encodedCalls;
 
@@ -102,7 +148,20 @@ export function TransactionReviewScreen({
           const label = call.label ?? operation.calls[index]?.method ?? "Contract call";
           return (
             <div key={call.id ?? `${call.to}-${index}`} className="flex flex-col gap-1.5">
-              <DetailRow label={label}>
+              <DetailRow
+                label={
+                  isWithdrawal ? (
+                    <WithdrawalCallLabel
+                      label={label}
+                      explorerUrl={route?.source.blockExplorers?.default.url}
+                      onOpen={openExplorer}
+                    />
+                  ) : (
+                    label
+                  )
+                }
+                wrapLabel
+              >
                 <HashMenu
                   hash={call.to}
                   url={explorerAddress(call.to, network)}

@@ -190,3 +190,72 @@ export const ORDER_API_ORDER = {
     },
   ],
 };
+
+/**
+ * `POST /quote` for 40 USDnr, Fluent to Ethereum: the sender is the Fluent ID `0x092A…334A`, the
+ * recipient the wallet `0x8077…A4Df`. The order's last word is the sender, on Fluent.
+ */
+export const ORDER_API_QUOTE_40_USDNR_TO_USDC = [
+  {
+    requestId: "a59512dd-c7d6-4341-b86c-80023710a0a3",
+    timestamp: 1796411941,
+    route: {
+      source: {
+        chain: "Fluent",
+        address: "0xD48e565561416dE59DA1050ED70b8d75e8eF28f9",
+      },
+      destination: {
+        chain: "Ethereum",
+        address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+      },
+    },
+    amountIn: "40000000",
+    recipient: "0x8077c0aa108B77A4c0848471B88f97f4fB8fA4Df",
+    amountOut: "35000000",
+    estFillTime: 60,
+    payloads: [
+      {
+        provider: "limit-order",
+        annotation: "Approve USDnr for OrderBook",
+        data: {
+          type: "evm",
+          chain: "Fluent",
+          chainId: 25363,
+          to: "0xD48e565561416dE59DA1050ED70b8d75e8eF28f9",
+          data: [
+            "0x095ea7b3000000000000000000000000e39b012ab3b20e94a9beea557eb0de4171d4d3e4000000",
+            "0000000000000000000000000000000000000000000000000002625a00",
+          ].join(""),
+          value: "0",
+        },
+      },
+      {
+        provider: "limit-order",
+        annotation: "Limit Order: USDnr → USDC",
+        data: {
+          type: "evm",
+          chain: "Fluent",
+          chainId: 25363,
+          to: "0xe39B012AB3b20E94a9beEa557eB0DE4171D4D3E4",
+          data: [
+            "0x3c48b0a20000000000000000000000000000000000000000000000000000000000000001000000",
+            "000000000000000000000000000000000000000000000000006b15b5250000000000000000000000",
+            "00d48e565561416de59da1050ed70b8d75e8ef28f9000000000000000000000000a0b86991c6218b",
+            "36c1d19d4a2e9eb0ce3606eb48000000000000000000000000000000000000000000000000000000",
+            "0002625a000000000000000000000000000000000000000000000000000000000002160ec0000000",
+            "0000000000000000008077c0aa108b77a4c0848471b88f97f4fb8fa4df0000000000000000000000",
+            "0012e9b6c507ed27eae9cc55910b862de26925827b000000000000000000000000092ae7564c6611",
+            "a114c20c6df766b5b35a52334a",
+          ].join(""),
+          value: "0",
+        },
+        solver: {
+          address: "0x12E9B6C507Ed27eaE9Cc55910B862de26925827B",
+          name: "Farsight",
+          exclusive: true,
+          feeBps: 10,
+        },
+      },
+    ],
+  },
+];

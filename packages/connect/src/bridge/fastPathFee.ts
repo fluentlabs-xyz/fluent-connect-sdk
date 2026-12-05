@@ -7,11 +7,12 @@ const TOKEN_PAYLOAD_TYPE = 0;
 
 /**
  * The floors, in wei per destination chain id, that the Portal's `getFastPathFee.ts` applies to
- * the quoted fee for Ethereum → Fluent: a quote below the floor can be too low to relay, so the
- * fee is never taken below it.
+ * the quoted fee: Ethereum → Fluent for a Deposit, Fluent → Ethereum for a Withdrawal. A quote
+ * below the floor can be too low to relay, so the fee is never taken below it.
  */
 const FAST_PATH_FEE_FLOOR_WEI: Record<number, bigint> = {
   25363: 284_853_250_305_024n,
+  1: 183_344_787_958_644n,
 };
 
 /**

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { parseUnits, type Address } from "viem";
 
 import { debugWarn } from "../core/debugLogger";
-import { findOrderDepositQuoteFault } from "./orderDeposit";
+import { findOrderDepositQuoteFault, findOrderWithdrawalQuoteFault } from "./orderDeposit";
 import { getOrderDepositQuote, type OrderDepositQuote } from "./orderDepositApi";
 import type { FluentBridgeRoute } from "./route";
 import type { BridgeToken } from "./tokens";
@@ -22,28 +22,42 @@ const ORDER_DEPOSIT_QUOTE_REFRESH_MS = 15_000;
 /** How long the amount has to stand still before a quote is asked for it. */
 const ORDER_DEPOSIT_QUOTE_SETTLE_MS = 350;
 
-/** What an Order deposit of `token` needs to be known before it can be quoted at all. */
+/**
+ * Which way an order crosses. A Deposit opens it on Ethereum for the `swap` token and is paid
+ * that token's counterpart on Fluent; a Withdrawal opens it on Fluent for the counterpart and is
+ * paid the `swap` token on Ethereum.
+ */
+export type OrderDirection = "deposit" | "withdrawal";
+
+/** What an order for `token` needs to be known before it can be quoted at all. */
 type OrderDepositPair = {
   baseUrl: string;
   sourceChainId: number;
   destinationChainId: number;
   tokenIn: Address;
   tokenOut: Address;
+  /** Set for a Withdrawal, whose order is held to the order book on Fluent, where there is one. */
+  withdrawal?: { orderBook?: Address };
 };
 
 function readOrderDepositPair(
   route: FluentBridgeRoute,
   token: BridgeToken,
   deliveredToken: BridgeToken,
+  direction: OrderDirection,
 ): OrderDepositPair | undefined {
   if (token.route !== "swap" || !route.orderApiUrl) return undefined;
   if (!token.l1Address || !deliveredToken.l2Address) return undefined;
+  const onEthereum = { chainId: route.source.id, token: token.l1Address };
+  const onFluent = { chainId: route.destination.id, token: deliveredToken.l2Address };
+  const [from, to] = direction === "deposit" ? [onEthereum, onFluent] : [onFluent, onEthereum];
   return {
     baseUrl: route.orderApiUrl,
-    sourceChainId: route.source.id,
-    destinationChainId: route.destination.id,
-    tokenIn: token.l1Address,
-    tokenOut: deliveredToken.l2Address,
+    sourceChainId: from.chainId,
+    destinationChainId: to.chainId,
+    tokenIn: from.token,
+    tokenOut: to.token,
+    withdrawal: direction === "withdrawal" ? { orderBook: route.withdrawal?.orderBook } : undefined,
   };
 }
 
@@ -53,15 +67,13 @@ async function readSignableQuote(
   request: { amountIn: bigint; sender: Address; recipient: Address },
   signal: AbortSignal,
 ): Promise<OrderDepositQuote | null> {
-  const quote = await getOrderDepositQuote({ ...pair, ...request, signal });
+  const { withdrawal, ...asked } = pair;
+  const quote = await getOrderDepositQuote({ ...asked, ...request, signal });
   if (!quote) return null;
-  const fault = findOrderDepositQuoteFault({
-    quote,
-    sourceChainId: pair.sourceChainId,
-    tokenIn: pair.tokenIn,
-    amountIn: request.amountIn,
-    recipient: request.recipient,
-  });
+  const expected = { quote, ...asked, ...request };
+  const fault = withdrawal
+    ? findOrderWithdrawalQuoteFault({ ...expected, orderBook: withdrawal.orderBook })
+    : findOrderDepositQuoteFault(expected);
   if (fault) {
     debugWarn(`[FluentBridge] refused an Order deposit quote: ${fault}`, quote);
     return null;
@@ -74,17 +86,24 @@ async function readSignableQuote(
  * quote for a round amount that is never shown and never signed. While the answer is out the form waits
  * (`checking`); a miss, a refused quote and a request that failed all leave the token on the
  * route it had before, through the swap facility and the bridge.
+ *
+ * With `direction` `"withdrawal"` the question is the other way round: whether `deliveredToken`
+ * leaves Fluent as an order paid out in `token` on Ethereum.
  */
 export function useOrderDepositRoute({
   route,
   token,
   deliveredToken,
+  direction = "deposit",
 }: {
   route: FluentBridgeRoute;
+  /** The `swap` token, held on Ethereum. */
   token: BridgeToken;
+  /** Its counterpart on Fluent. */
   deliveredToken: BridgeToken;
+  direction?: OrderDirection;
 }): { available: boolean; checking: boolean } {
-  const pair = readOrderDepositPair(route, token, deliveredToken);
+  const pair = readOrderDepositPair(route, token, deliveredToken, direction);
   const probe = useQuery({
     queryKey: [
       "fluent-order-deposit-route",
@@ -99,7 +118,10 @@ export function useOrderDepositRoute({
       const quote = await readSignableQuote(
         pair,
         {
-          amountIn: parseUnits(ORDER_DEPOSIT_PROBE_TOKENS, token.decimals),
+          amountIn: parseUnits(
+            ORDER_DEPOSIT_PROBE_TOKENS,
+            (direction === "deposit" ? token : deliveredToken).decimals,
+          ),
           sender: ORDER_DEPOSIT_PREVIEW_ACCOUNT,
           recipient: ORDER_DEPOSIT_PREVIEW_ACCOUNT,
         },
@@ -143,6 +165,9 @@ export type OrderDepositQuoteState = {
  * Returns the quote for an Order deposit of `amountIn`, asked for once the amount has stood
  * still and again every `ORDER_DEPOSIT_QUOTE_REFRESH_MS`, because a quote ages. `paused` stops
  * the refresh: a quote must not change under a deposit that is being signed.
+ *
+ * With `direction` `"withdrawal"` it is the quote for `amountIn` of `deliveredToken` leaving
+ * Fluent, paid out in `token` on Ethereum.
  */
 export function useOrderDepositQuote({
   route,
@@ -153,19 +178,23 @@ export function useOrderDepositQuote({
   recipient,
   enabled,
   paused,
+  direction = "deposit",
 }: {
   route: FluentBridgeRoute;
+  /** The `swap` token, held on Ethereum. */
   token: BridgeToken;
+  /** Its counterpart on Fluent. */
   deliveredToken: BridgeToken;
   amountIn?: bigint;
-  /** The External wallet, once one is connected. */
+  /** Who opens the order, once known: a Deposit's External wallet, a Withdrawal's Widget account. */
   sender?: Address;
-  /** The Fluent ID the solver pays, once there is one. */
+  /** Who the solver pays, once known: a Deposit's credited account, a Withdrawal's recipient. */
   recipient?: Address;
   enabled: boolean;
   paused: boolean;
+  direction?: OrderDirection;
 }): OrderDepositQuoteState {
-  const pair = readOrderDepositPair(route, token, deliveredToken);
+  const pair = readOrderDepositPair(route, token, deliveredToken, direction);
   const settledAmount = useSettledValue(amountIn, ORDER_DEPOSIT_QUOTE_SETTLE_MS);
   const wanted = enabled && Boolean(pair) && amountIn !== undefined && amountIn > 0n;
   const settled = wanted && settledAmount === amountIn;

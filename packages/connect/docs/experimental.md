@@ -74,24 +74,27 @@ with `connected` set to `false` and without `address`, `chainId` and `walletClie
 ## `renderBridge`
 
 `FluentWidgetRenderContext.renderBridge(onClose)` returns the drawer's Bridge page, where a
-Deposit is made, as an element for the App to place: in a modal, a sheet or a page of its own
+Deposit or a Withdrawal is made, as an element for the App to place: in a modal, a sheet or a page of its own
 ([api.md](api.md#fluentwidgetrendercontext)).
 
 - **What it does**: renders the page the account drawer shows under Bridge, with the drawer's own
   state and in the widget's own style scope (`.fluent-root.dark`), so it draws as in the drawer
   inside any element, a Deposit started in the App's element is the one the drawer follows, and a
   Two-step deposit keeps its place in `localStorage` as it does there. The page connects the
-  External wallet that pays by itself. `onClose` is called by the page's own ways back to the
-  wallet: "Back to wallet" once a Deposit has landed or while its funds are on their way, and
-  "Back to Home" on a Two-step deposit's status screen. The form itself offers no way back,
+  External wallet that pays by itself. A Withdrawal made there is the one the drawer follows
+  too ([concepts.md](concepts.md#a-withdrawal-from-the-bridge-page)). `onClose` is called by
+  the page's own ways back to the wallet: "Back to wallet" once a Deposit or a Withdrawal has
+  landed or while its funds are on their way, and "Back to Home" on a Two-step deposit's
+  status screen. The form itself offers no way back,
   which the App's own element provides.
 - **Default**: none. An App that does not call it gets the page in the drawer alone.
 - **When to use it**: an App with `connectButton={false}` that draws its own account screens
-  and wants Deposits beside them rather than in the drawer.
+  and wants Deposits and Withdrawals beside them rather than in the drawer.
 - **Applies to**: a Fluent ID and an External wallet, on both Networks, as the drawer's page.
   A Deposit is credited to the Fluent ID, or with no Fluent ID to the address of the External
   wallet that signs it. A wallet that is a contract on the source chain is credited nothing,
-  and the page offers a login to a Fluent ID instead, as it does in the drawer.
+  and the page offers a login to a Fluent ID instead, as it does in the drawer. A Withdrawal
+  is paid to the External wallet's address on Ethereum, whichever account sends it.
 
 ## `execution`
 
@@ -281,11 +284,12 @@ the Network's own: the base URL its quote and order requests go to
   service quotes it, and a solver pays USDnr to the account the Deposit credits. When the service has no
   quote, or cannot be reached, USDC is converted to USDnr on Ethereum and crosses over the
   bridge, as it did before this option existed. The Activity list reads the wallet's orders
-  from the same service.
+  from the same service. A Withdrawal of USDnr paid out as USDC is quoted and followed there
+  too ([concepts.md](concepts.md#a-withdrawal-from-the-bridge-page)).
 - **Default**: the Order deposit service of the configured Network on mainnet. Testnet has
   none, and USDC cannot be deposited there.
 - **When to use it**: local development of the service only. An empty string turns Order
-  deposits off. Every real integration uses the default.
+  deposits and Order withdrawals off. Every real integration uses the default.
 - **Errors**: `<FluentWidget>` throws `FluentWidgetConfigError` with `code` `invalid_option`
   when the value is not a string, or is not an absolute `http(s)` URL without a query or a
   fragment ([errors.md](errors.md#fluentwidgetconfigerror)).

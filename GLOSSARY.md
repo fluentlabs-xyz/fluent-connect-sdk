@@ -161,8 +161,16 @@ _Avoid_: headless API, headless SDK, private export, internal package
 ### Bridging
 
 **Deposit**:
-Money crossing from Ethereum to Fluent, signed by the External wallet that holds it and credited to the person's Fluent ID, or with no Fluent ID to that wallet's own address: over the canonical bridge, or as an Order deposit. The one direction the widget offers; a withdrawal goes to the Portal.
+Money crossing from Ethereum to Fluent, signed by the External wallet that holds it and credited to the person's Fluent ID, or with no Fluent ID to that wallet's own address: over the canonical bridge, or as an Order deposit. Its opposite is a Withdrawal.
 _Avoid_: bridge, top-up, transfer in
+
+**Withdrawal**:
+Money crossing from Fluent to Ethereum, sent by the Widget account that holds it as one Batch operation and paid out on Ethereum to an External wallet's address: the wallet connected beside a Fluent ID, or the Widget account's own address where an External wallet is the Widget account. It crosses the way a Deposit of the same token does, in the other direction: over the canonical bridge, or over the fast path for USDnr, and what is withdrawn is then what arrives; or as an Order withdrawal. The bridge's fee is paid in ETH on Fluent; a Fluent ID that holds too little ETH pays it by swapping some of the withdrawn token for ETH in the same Batch operation.
+_Avoid_: reverse bridge, bridge out, cash out, transfer out
+
+**Order withdrawal**:
+A Withdrawal that crosses as a limit order instead of over a bridge, the way back for an Order deposit: the Widget account opens the order on Fluent, and a solver fills it on Ethereum by paying another token to the recipient, keeping a fee out of the amount sent. Mainnet USDnr is the one token that crosses this way, and it is paid out as USDC.
+_Avoid_: reverse order, USDC withdrawal, off-ramp
 
 **Order deposit**:
 A Deposit that crosses as a limit order instead of over a bridge: the External wallet opens the order on Ethereum, and a solver fills it on Fluent by paying the Delivered token to the account the Deposit credits, keeping a fee out of the amount sent. Mainnet USDC is the one token that crosses this way, and it lands as USDnr.
@@ -188,6 +196,7 @@ _Avoid_: bridge and swap, combined deposit, auto swap, one-click swap
 - **User settings** are keyed by the person an **Auth token** names, not by the **App**: the same person sees one set of them in every App they sign in to.
 - **Quick sign** in a person's **User settings** decides whether an operation is signed in **Silent mode** or in **Prompt mode**; both sign for the same **Fluent ID**, and the **Signer** is the same one either way.
 - A **Two-step deposit** needs a **Fluent ID**: the **Fluent swap** that follows is sent by the account holding the **Delivered token**, and the widget sends it by itself for a **Fluent ID** alone. There the **External wallet** funds the bridge leg and signs nothing after it; a **Deposit** credited to an **External wallet** stops at the bridge leg.
+- A **Withdrawal** mirrors a **Deposit**'s two accounts: a **Deposit** is signed by the **External wallet** and credited to the **Fluent ID**, and a **Withdrawal** is sent by the **Fluent ID** and paid out to that **External wallet**. Where an **External wallet** is the **Widget account** it is both.
 - An **Order deposit** can be the first leg of a **Two-step deposit**: what the solver pays is the **Delivered token** the **Fluent swap** then sells.
 - Two sign-ins share one **Client subject** only where the service resolves them to the same person. An **External wallet** it has not seen before is a new person, and so a new **Client subject**; a wallet already bound to someone else is refused rather than merged.
 

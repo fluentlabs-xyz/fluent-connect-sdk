@@ -18,7 +18,30 @@ const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
 
 export const activityDateTimeFormat = dateTimeFormat;
 
-export function DetailRow({ label, children }: { label: string; children: ReactNode }) {
+export function DetailRow({
+  label,
+  children,
+  wrapLabel = false,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  /**
+   * For a label that is free text of any length, as a call's label in the Review is: the label
+   * wraps onto as many lines as it needs and the value keeps its width. Without it the label
+   * keeps its one line and the value gives way.
+   */
+  wrapLabel?: boolean;
+}) {
+  if (wrapLabel) {
+    return (
+      <div className="flex items-baseline justify-between gap-3">
+        <dt className="min-w-0 break-words text-muted-foreground">{label}</dt>
+        <dd className="flex shrink-0 items-center justify-end gap-1.5 text-right font-medium">
+          {children}
+        </dd>
+      </div>
+    );
+  }
   return (
     <div className="flex items-center justify-between gap-3">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
