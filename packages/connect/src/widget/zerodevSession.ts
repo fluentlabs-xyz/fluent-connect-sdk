@@ -272,6 +272,59 @@ export type FluentZeroDevPermissionCall = {
   callType?: CallType;
 };
 
+/** How long one build of a smart account may take before `initialize` gives up on it. */
+const FLUENT_ACCOUNT_BUILD_TIMEOUT_MS = 30_000;
+
+/**
+ * A build of a smart account that did not finish within `FLUENT_ACCOUNT_BUILD_TIMEOUT_MS`.
+ *
+ * A class of its own so the widget can tell it from a build's own failure; its message is what
+ * the person reads.
+ */
+export class FluentAccountBuildTimeoutError extends Error {
+  constructor() {
+    super("Fluent did not answer in time. Check your connection and try again.");
+    this.name = "FluentAccountBuildTimeoutError";
+  }
+}
+
+/** One build of a smart account that `initialize` is waiting on. */
+type FluentAccountBuildInFlight<result> = {
+  /** `build`'s outcome, or a `FluentAccountBuildTimeoutError` once the deadline has passed. */
+  outcome: Promise<result>;
+  /** Ends the wait with `value`, when the account arrived some other way. */
+  finish: (value: result) => void;
+};
+
+/**
+ * Returns the wait on `build`: its outcome, a `FluentAccountBuildTimeoutError` when `build` has
+ * not settled within `FLUENT_ACCOUNT_BUILD_TIMEOUT_MS`, or the value `finish` is called with,
+ * whichever comes first.
+ *
+ * `build` is not cancelled: past the deadline it keeps running, and what it does on finishing is
+ * its own. Its late rejection is handled here, so it reaches nobody.
+ */
+function withFluentAccountBuildDeadline<result>(
+  build: Promise<result>,
+): FluentAccountBuildInFlight<result> {
+  let finish!: (value: result) => void;
+  const outcome = new Promise<result>((resolve, reject) => {
+    const deadline = setTimeout(
+      () => reject(new FluentAccountBuildTimeoutError()),
+      FLUENT_ACCOUNT_BUILD_TIMEOUT_MS,
+    );
+    finish = (value) => {
+      clearTimeout(deadline);
+      resolve(value);
+    };
+    build.then(finish, (error: unknown) => {
+      clearTimeout(deadline);
+      reject(error);
+    });
+  });
+  return { outcome, finish };
+}
+
 export function useFluentZeroDevAccount(
   hookOptions: {
     /** App id in the sponsorship path. Sponsorship is off unless both this and the URL are set. */
@@ -308,7 +361,7 @@ export function useFluentZeroDevAccount(
   const [error, setError] = useState<Error | null>(null);
   const [smartAccountReady, setSmartAccountReady] = useState(false);
   const initPromise = useRef<
-    Partial<Record<FluentZeroDevSignerMode, Promise<FluentZeroDevKernel | null>>>
+    Partial<Record<FluentZeroDevSignerMode, FluentAccountBuildInFlight<FluentZeroDevKernel>>>
   >({});
   // Set on a 403 only, so an unregistered App stops paying a failed round trip per operation. A
   // policy denial is per operation, a 502 transient, and a 401 a refused Auth token, which one
@@ -398,7 +451,7 @@ export function useFluentZeroDevAccount(
       }
       if (initPromise.current[signerMode]) {
         debugLog("[fluent zerodev] joining in-flight initialization");
-        return initPromise.current[signerMode];
+        return initPromise.current[signerMode].outcome;
       }
       if (!zeroDevProjectId) {
         setKernels({});
@@ -411,7 +464,9 @@ export function useFluentZeroDevAccount(
       setSmartAccountReady(Boolean(activeKernel));
       setError(null);
 
-      initPromise.current[signerMode] = (async () => {
+      // The record this build belongs to; a chain change or a sign-out replaces it.
+      const builds = initPromise.current;
+      const unbounded = (async () => {
         debugLog("[fluent zerodev] initializing", {
           signerMode,
           hasEmbeddedWallet: Boolean(embeddedWallet),
@@ -446,25 +501,38 @@ export function useFluentZeroDevAccount(
         });
         setKernels((current) => ({ ...current, [signerMode]: nextKernel }));
         setSmartAccountReady(true);
+        // For a build that finishes past its deadline: the timeout it was reported with no
+        // longer describes the account.
+        setError(null);
+        // A newer build still waited on is for the same Fluent ID, so its wait ends with this
+        // account: a retry is not kept waiting, or failed, beside an account that has arrived.
+        if (initPromise.current === builds) builds[signerMode]?.finish(nextKernel);
         return nextKernel;
       })();
+      // The deadline covers the whole build, the Signer's chain request included: each chain read
+      // has its own timeout and retries, and a build makes several in sequence.
+      const build = withFluentAccountBuildDeadline(unbounded);
+      initPromise.current[signerMode] = build;
 
       try {
-        return await initPromise.current[signerMode];
+        return await build.outcome;
       } catch (err) {
         const nextError =
           err instanceof Error ? err : new Error("Failed to create ZeroDev account");
         debugError("[fluent zerodev] initialization failed", nextError);
+        // Every kernel is kept: this build stored none, and one stored for its signer mode
+        // meanwhile is an earlier build's, for the same Fluent ID.
         setKernels((current) => {
-          const { [signerMode]: _failed, ...rest } = current;
-          setSmartAccountReady(Object.keys(rest).length > 0);
-          return rest;
+          setSmartAccountReady(Object.keys(current).length > 0);
+          return current;
         });
         setError(nextError);
         if (options.throwOnError) throw nextError;
         return null;
       } finally {
-        delete initPromise.current[signerMode];
+        // Only its own record: a chain change or a sign-out empties the record, and the next
+        // call may have put a newer build there.
+        if (initPromise.current[signerMode] === build) delete initPromise.current[signerMode];
       }
     },
     [

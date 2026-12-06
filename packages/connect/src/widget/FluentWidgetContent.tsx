@@ -71,6 +71,7 @@ import {
 } from "../utils";
 import { useReownWallet } from "./reownAppKit";
 import {
+  FluentAccountBuildTimeoutError,
   useFluentZeroDevAccount,
   type FluentZeroDevSponsorshipTokenSource,
 } from "./zerodevSession";
@@ -149,6 +150,12 @@ function directLoginDialogMarksPresent(): boolean {
  */
 const LINK_X_IN_PROGRESS_REFUSAL =
   "Linking X to your wallet is still in progress. Try again when it finishes.";
+
+/** How long a pending Direct login waits for its Signer and its identity token. */
+const DIRECT_LOGIN_WAIT_TIMEOUT_MS = 30_000;
+/** What the dialog says when that wait ends with either of them still missing. */
+const DIRECT_LOGIN_NOT_LOADED =
+  "Your Fluent account did not load. Reload the page and sign in again.";
 
 /** How long a settled transfer's stand-in row waits for the history to list it. */
 const SETTLED_TRANSFER_GRACE_MS = 90_000;
@@ -389,6 +396,16 @@ export function FluentWidgetContent({
     })(),
   );
   const directAuthInFlight = useRef(false);
+  /**
+   * The Direct login that failed last, as the smart account it failed with, or `null`. The effect
+   * that completes a Direct login runs on every render, so without this record a failure would
+   * start the next attempt at once and take its own error off the dialog. An attempt the person
+   * asks for is not held back, and neither is one for a smart account that arrived since.
+   */
+  const directAuthFailure = useRef<{ kernel: typeof smartAccount.kernel } | null>(null);
+  // Bumped by the dialog's "Try again", so the wait for the Signer and the identity token is
+  // counted from the retry.
+  const [directLoginWaitAttempt, setDirectLoginWaitAttempt] = useState(0);
   /**
    * Whether this page armed the direct-login intent, as opposed to restoring it from the tab. A
    * passkey or an email code signs in with no reload and leaves no OAuth marker, so this page
@@ -641,6 +658,7 @@ export function FluentWidgetContent({
         resetInitialization();
         setDirectAuthRequested(false);
         directAuthInFlight.current = false;
+        directAuthFailure.current = null;
         // The SDK holds its session in memory only; setSession(null) above already removed the
         // widget's stored session, so only the separate identity token needs removing here.
         getFluentConnect().disconnect();
@@ -811,12 +829,19 @@ export function FluentWidgetContent({
       // too; this clears it whether a dialog is mounted or not.
       setDirectAuthRequested(false);
       clearInlineOAuth();
+      directAuthFailure.current = null;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not create Fluent session";
       // Clear both marks too: a failed re-issue must not stay armed for the tab.
       setDirectAuthRequested(false);
       clearInlineOAuth();
-      track("connect_login_failed", { reason: "direct_auth_failed" });
+      directAuthFailure.current = { kernel: smartAccount.kernel };
+      track("connect_login_failed", {
+        reason:
+          error instanceof FluentAccountBuildTimeoutError
+            ? "account_build_timeout"
+            : "direct_auth_failed",
+      });
       debugError("[fluent widget] direct auth failed", error);
       setLoginError(message);
       setWalletStatus(message);
@@ -852,8 +877,43 @@ export function FluentWidgetContent({
     if (disconnectingRef.current) return;
     if (!privyReady || !authenticated) return;
     if (embeddedWalletCount === 0) return;
+    // A failed Direct login waits for the dialog's "Try again"; see `directAuthFailure`.
+    if (directAuthFailure.current?.kernel === smartAccount.kernel) return;
     completeDirectAuthorization();
-  }, [authenticated, completeDirectAuthorization, embeddedWalletCount, privyReady]);
+  }, [
+    authenticated,
+    completeDirectAuthorization,
+    embeddedWalletCount,
+    privyReady,
+    smartAccount.kernel,
+  ]);
+
+  // A pending Direct login: the person is authenticated and no Widget session exists yet.
+  const pendingDirectLoginUserId =
+    authenticated && !walletUserPrivySession && !session ? user?.id : undefined;
+  // What `completeDirectAuthorization` is still waiting for before it can start, in its order.
+  const directLoginWaitsFor = !pendingDirectLoginUserId
+    ? null
+    : !privyReady || embeddedWalletCount === 0
+      ? "signer"
+      : !identityToken
+        ? "identity"
+        : null;
+  const directLoginWaitsForRef = useRef(directLoginWaitsFor);
+  directLoginWaitsForRef.current = directLoginWaitsFor;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a "Try again" bumps directLoginWaitAttempt, and the wait counts from the retry
+  useEffect(() => {
+    if (!pendingDirectLoginUserId) return;
+    // Counted from authentication, not from each render: what is missing is read when it ends.
+    const timer = setTimeout(() => {
+      const missing = directLoginWaitsForRef.current;
+      if (!missing) return;
+      track("connect_login_failed", { reason: `${missing}_wait_timeout` });
+      setLoginError(DIRECT_LOGIN_NOT_LOADED);
+      setWalletStatus(DIRECT_LOGIN_NOT_LOADED);
+    }, DIRECT_LOGIN_WAIT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [directLoginWaitAttempt, pendingDirectLoginUserId, setLoginError, setWalletStatus, track]);
 
   /**
    * Starts a Fluent ID sign-in, for the connect dialog's Fluent methods, the account menu's
@@ -871,6 +931,7 @@ export function FluentWidgetContent({
    */
   const startDirectFluentLogin = useCallback(async (): Promise<void> => {
     setLoginError(null);
+    directAuthFailure.current = null;
     const live = privySessionNow.current;
     if (live.authenticated && !live.walletUserPrivySession) {
       setWalletStatus("Opening Fluent Connect ID");
@@ -2099,6 +2160,7 @@ export function FluentWidgetContent({
             }}
             onRetry={() => {
               setLoginError(null);
+              setDirectLoginWaitAttempt((attempt) => attempt + 1);
               void completeDirectAuthorization();
             }}
             wallet={activeWallet}

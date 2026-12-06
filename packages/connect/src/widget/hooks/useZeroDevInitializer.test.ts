@@ -23,6 +23,9 @@ const WIDGET_ACCOUNT: FluentWidgetAccount = {
   executionStatus: "disconnected",
 };
 
+/** A Widget session; the initializer reads only whether there is one. */
+const SESSION = { wallet: {} } as NonNullable<Props["session"]>;
+
 const SIGNER_UNAVAILABLE = "[fluent widget] ZeroDev init skipped: signer unavailable";
 
 let warn: MockInstance<typeof console.warn>;
@@ -146,7 +149,7 @@ describe("useZeroDevInitializer", () => {
     expect(secondRefresh).not.toHaveBeenCalled();
   });
 
-  it("calls refresh again on the next dependency change after a refresh fails", async () => {
+  it("calls refresh again on the next dependency change after a refresh fails under a Widget session", async () => {
     const failing = vi.fn(async () => {
       throw new Error("kernel failed");
     });
@@ -155,17 +158,48 @@ describe("useZeroDevInitializer", () => {
       privyAuthenticated: true,
       embeddedWalletCount: 1,
     });
-    const { rerender } = renderInitializer(account);
+    const { rerender } = renderHook((props: Props) => useZeroDevInitializer(props), {
+      initialProps: { smartAccount: account, session: SESSION, widgetAccount: WIDGET_ACCOUNT },
+      wrapper: StrictMode,
+    });
     expect(failing).toHaveBeenCalledTimes(1);
     await act(async () => {});
 
     const retry = vi.fn(async () => null);
     rerender({
       smartAccount: { ...account, refresh: retry },
-      session: null,
+      session: SESSION,
       widgetAccount: WIDGET_ACCOUNT,
     });
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call refresh again after a refresh fails without a Widget session, until resetInitialization runs", async () => {
+    const failing = vi.fn(async () => {
+      throw new Error("kernel failed");
+    });
+    const account = smartAccount({
+      refresh: failing,
+      privyAuthenticated: true,
+      embeddedWalletCount: 1,
+    });
+    const { result, rerender } = renderInitializer(account);
+    expect(failing).toHaveBeenCalledTimes(1);
+    await act(async () => {});
+
+    const retry = vi.fn(async () => null);
+    const props = {
+      smartAccount: { ...account, refresh: retry },
+      session: null,
+      widgetAccount: WIDGET_ACCOUNT,
+    };
+    rerender(props);
+    expect(retry).not.toHaveBeenCalled();
+
+    act(() => result.current.resetInitialization());
+    const afterReset = vi.fn(async () => null);
+    rerender({ ...props, smartAccount: { ...account, refresh: afterReset } });
+    expect(afterReset).toHaveBeenCalledTimes(1);
   });
 
   it("does not call refresh while the smart account is ready, and calls it once resetInitialization runs and it is not", () => {

@@ -85,6 +85,16 @@ export type Boundary = {
    * request; `null` signs.
    */
   promptRefusal: (() => unknown) | null;
+  /** Whether the Signer's provider answers `eth_chainId`; `false` leaves the request pending. */
+  signerChainAnswers: boolean;
+  /**
+   * What each `createKernelAccount` waits for before it answers, one per call in order, as the
+   * real one waits for the chain's reads; a call past the list answers at once. A rejection is
+   * what the call rejects with.
+   */
+  accountDerivations: Array<Promise<void>>;
+  /** How many times `createKernelAccount` was called. */
+  accountDerivationCalls: number;
 };
 
 type Endpoint = "chain" | "bundler" | "sponsorship" | "service" | "other";
@@ -104,6 +114,9 @@ function freshBoundary(): Boundary {
     providerRequests: [],
     promptSignatures: 0,
     promptRefusal: null,
+    signerChainAnswers: true,
+    accountDerivations: [],
+    accountDerivationCalls: 0,
   };
 }
 
@@ -116,7 +129,10 @@ export function resetBoundary(script: Partial<Boundary> = {}): void {
 const signerProvider = {
   request: async ({ method }: { method: string; params?: unknown[] }) => {
     boundary.providerRequests.push(method);
-    if (method === "eth_chainId") return numberToHex(CHAIN_ID);
+    if (method === "eth_chainId") {
+      if (!boundary.signerChainAnswers) return new Promise(() => {});
+      return numberToHex(CHAIN_ID);
+    }
     if (method === "personal_sign" || method === "eth_signTypedData_v4") return PROVIDER_SIGNATURE;
     throw new Error(`the Signer's provider has no method ${method}`);
   },
@@ -223,6 +239,8 @@ export function zerodevSdkModule(actual: Record<string, unknown>): Record<string
       params: { plugins: { sudo: { signer: Signer } } },
     ) => {
       const { signer } = params.plugins.sudo;
+      boundary.accountDerivationCalls += 1;
+      await boundary.accountDerivations.shift();
       return {
         address: SMART_ACCOUNT,
         type: "smart" as const,
