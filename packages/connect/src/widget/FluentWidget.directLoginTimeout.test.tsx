@@ -208,6 +208,30 @@ describe("a pending Direct login whose build does not finish in 30 000 ms", () =
   });
 });
 
+describe("a build that finishes past its deadline while the build Try again started is pending", () => {
+  it("completes the sign-in at once, and the later failure of the newer build shows no error", async () => {
+    const first = derivation();
+    const second = derivation();
+    boundary.accountDerivations = [first.wait, second.wait];
+    render(element());
+    await advance(30_100);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await advance(1_000);
+    expect(completions()).toBe(0);
+
+    first.finish();
+    await advance(100);
+    expect(host?.widget.account.address).toBe(SMART_ACCOUNT);
+    expect(completions()).toBe(1);
+
+    second.fail(new Error("the chain refused the account's read"));
+    await advance(30_000);
+    expect(host?.widget.account.executionReady).toBe(true);
+    expect(failureReasons()).toEqual(["account_build_timeout"]);
+    expect(screen.queryByText("the chain refused the account's read")).toBeNull();
+  });
+});
+
 describe("a pending Direct login whose build throws its own error", () => {
   it("shows that error, sends direct_auth_failed once and starts no build of its own", async () => {
     const failing = derivation();

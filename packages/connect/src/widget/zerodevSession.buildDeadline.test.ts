@@ -158,6 +158,35 @@ describe("a build that has not finished 30 000 ms after it started", () => {
   });
 });
 
+describe("a build that finishes past its deadline while a newer build is pending", () => {
+  it("resolves the pending refresh with its account, and keeps the account when the newer build fails", async () => {
+    const first = derivation();
+    const second = derivation();
+    boundary.accountDerivations = [first.wait, second.wait];
+    const { result } = renderAccount();
+    startRefresh(result);
+    await advance(30_000);
+    const retry = startRefresh(result);
+    await advance(1_000);
+    expect(retry.settled).toBe(false);
+
+    first.finish();
+    await advance(0);
+    expect(retry.error).toBeUndefined();
+    expect(retry.kernel?.smartAccountAddress).toBe(SMART_ACCOUNT);
+
+    second.fail(new Error("the chain refused the account's read"));
+    await advance(30_000);
+    expect(result.current.smartAccountAddress).toBe(SMART_ACCOUNT);
+    expect(result.current.smartAccountReady).toBe(true);
+    expect(result.current.error).toBeNull();
+    const after = startRefresh(result);
+    await advance(0);
+    expect(after.kernel?.smartAccountAddress).toBe(SMART_ACCOUNT);
+    expect(boundary.accountDerivationCalls).toBe(2);
+  });
+});
+
 describe("a build that fails before its deadline", () => {
   it("rejects refresh with the build's own error, unchanged", async () => {
     const failing = derivation();
