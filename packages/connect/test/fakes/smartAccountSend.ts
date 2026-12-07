@@ -39,6 +39,7 @@ export function renderSmartAccount(
       privyUserId: PRIVY_USER,
       getAccessToken: async () => "privy-access-token",
       identityToken: PRIVY_IDENTITY_TOKEN,
+      renewIdentityToken: async () => null,
       storage: null,
     });
     return useFluentZeroDevAccount({

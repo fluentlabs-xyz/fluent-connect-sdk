@@ -8,6 +8,7 @@ import {
   FluentAuthError,
   type FluentAuthTokenPair,
   type FluentRefreshCredential,
+  isIdentityTokenExpired,
   readAuthTokenExpiry,
   refreshAuthToken,
   revokeAuthToken,
@@ -117,6 +118,12 @@ export type AuthTokenRequest = {
   privyUserId?: string;
   getAccessToken: () => Promise<string | null>;
   identityToken: string | null;
+  /**
+   * Asks Privy for a new identity token and resolves with the one that reached the page, `null`
+   * when Privy answered with none. `identityToken` lives in this page's memory and is not
+   * renewed with the access token another tab renews, so an exchange can find it expired.
+   */
+  renewIdentityToken: () => Promise<string | null>;
   walletAddress?: string;
   walletClient?: WalletClient;
   /** The page origin the wallet challenge is bound to. */
@@ -193,6 +200,7 @@ export async function requestAuthToken(
     privyUserId,
     getAccessToken,
     identityToken,
+    renewIdentityToken,
     walletAddress,
     walletClient,
     origin,
@@ -294,6 +302,31 @@ export async function requestAuthToken(
   };
 
   /**
+   * Returns the identity token Privy renews for this exchange. Rejects with `request_failed`
+   * when the renewal fails or its token does not reach the page, and with
+   * `login_credential_missing` when Privy answers it with no identity token.
+   */
+  const renewedIdentityToken = async (): Promise<string> => {
+    let renewed: string | null;
+    try {
+      renewed = await renewIdentityToken();
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new FluentAuthError(
+        "request_failed",
+        `Renewing the Direct-login credential failed: ${reason}`,
+      );
+    }
+    if (!renewed) {
+      throw new FluentAuthError(
+        "login_credential_missing",
+        "The Direct-login credential is not in this page any more; sign in again.",
+      );
+    }
+    return renewed;
+  };
+
+  /**
    * Runs a full exchange, the one path here that opens a new Service session; a rotation stays
    * inside the Service session it was handed.
    *
@@ -311,7 +344,15 @@ export async function requestAuthToken(
           "The Direct-login credential is not in this page yet; sign in again.",
         );
       }
-      pair = await exchangePrivyAuthToken({ publicApiUrl, appId, accessToken, identityToken });
+      pair = await exchangePrivyAuthToken({
+        publicApiUrl,
+        appId,
+        accessToken,
+        // The service refuses an expired identity token, so one is renewed before it is sent.
+        identityToken: isIdentityTokenExpired(identityToken)
+          ? await renewedIdentityToken()
+          : identityToken,
+      });
     } else {
       if (!walletClient) {
         throw new FluentAuthError("not_connected", "External wallet has no signer.");
@@ -478,12 +519,17 @@ export function useAuthToken(
     privyUserId,
     getAccessToken,
     identityToken,
+    renewIdentityToken,
     walletAddress,
     walletClient,
     storage,
   } = params;
   const ownState = useRef<AuthTokenState>({ cache: null, inFlight: null });
   const tokenState = state ?? ownState;
+  // Read at call time: a renewal function that changes between renders must not give
+  // `getAuthToken` a new identity, which every effect that depends on it would rerun for.
+  const renewIdentityTokenRef = useRef(renewIdentityToken);
+  renewIdentityTokenRef.current = renewIdentityToken;
 
   const requestSponsorshipToken = useCallback(
     (options?: AuthTokenRequestOptions) =>
@@ -496,6 +542,7 @@ export function useAuthToken(
           privyUserId,
           getAccessToken,
           identityToken,
+          renewIdentityToken: () => renewIdentityTokenRef.current(),
           walletAddress,
           walletClient,
           origin: window.location.origin,

@@ -167,8 +167,9 @@ const SETTLED_TRANSFER_GRACE_MS = 90_000;
 const SETTLED_TRANSFER_RETENTION_MS = 30 * 60_000;
 
 /**
- * How long a `linkX()` waits for Privy to publish the identity token `refreshUser()` has already
- * put in its store, and for the signed-out commit after a `logout()` it asked for. One React
+ * How long a `linkX()` or an Auth token exchange waits for Privy to publish the identity token
+ * `refreshUser()` has already put in its store, and how long a `linkX()` waits for the
+ * signed-out commit after a `logout()` it asked for. One React
  * commit is all either should take; the bound exists so a Privy that never publishes fails the
  * call instead of leaving the App's promise out forever.
  */
@@ -1199,25 +1200,6 @@ export function FluentWidgetContent({
     [fluentAccountAddress, widgetAccount.type, resolvedConfig.appId, resolvedConfig.sponsorshipUrl],
   );
 
-  const { getAuthToken, requestSponsorshipToken, endAuthSession } = useAuthToken(
-    {
-      publicApiUrl: resolvedConfig.publicApiUrl,
-      appId: resolvedConfig.appId,
-      renewalOffsetSeconds: resolvedConfig.authTokenRenewalOffsetSeconds,
-      accountType: widgetAccount.type,
-      privyUserId: user?.id,
-      getAccessToken,
-      identityToken,
-      walletAddress: activeWallet?.address,
-      walletClient: activeWallet?.walletClient,
-    },
-    authTokenState,
-  );
-
-  // ── Linking X ──────────────────────────────────────────────────────────────────────────
-  // The adapter half of `linkX()`: the Privy hooks and the return gate. The action itself is
-  // `requestLinkX` in `core/linkX`, which calls no hook and is handed everything below.
-
   /**
    * The identity token as the last commit published it, plus whoever is waiting for the next
    * one. `refreshUser()` is `updateUserAndIdToken()`: it sets Privy's identity-token store
@@ -1236,8 +1218,9 @@ export function FluentWidgetContent({
   }, [identityToken]);
 
   /**
-   * Returns a fresh identity token, for the POST that completes a link. Rejects with
-   * `link_failed` when Privy accepts the refresh and never publishes the token.
+   * Returns a fresh identity token, for the POST that completes a link and for an Auth token
+   * exchange whose identity token has expired. Rejects with `link_failed` when Privy accepts the
+   * refresh and never publishes the token; the exchange reports that as `request_failed`.
    *
    * `localStorage["privy:id_token"]` and the `privy-id-token` cookie are not read: Privy writes
    * both, and neither is a contract this SDK may hold Privy to.
@@ -1257,16 +1240,31 @@ export function FluentWidgetContent({
         identityTokenWaiters.current = identityTokenWaiters.current.filter(
           (pending) => pending !== waiter,
         );
-        reject(
-          new FluentAuthError(
-            "link_failed",
-            "Privy did not publish a fresh identity token after the link.",
-          ),
-        );
+        reject(new FluentAuthError("link_failed", "Privy did not publish a fresh identity token."));
       }, LINK_X_IDENTITY_TOKEN_TIMEOUT_MS);
       identityTokenWaiters.current = [...identityTokenWaiters.current, waiter];
     });
   }, [refreshUser]);
+
+  const { getAuthToken, requestSponsorshipToken, endAuthSession } = useAuthToken(
+    {
+      publicApiUrl: resolvedConfig.publicApiUrl,
+      appId: resolvedConfig.appId,
+      renewalOffsetSeconds: resolvedConfig.authTokenRenewalOffsetSeconds,
+      accountType: widgetAccount.type,
+      privyUserId: user?.id,
+      getAccessToken,
+      identityToken,
+      renewIdentityToken: refreshIdentityToken,
+      walletAddress: activeWallet?.address,
+      walletClient: activeWallet?.walletClient,
+    },
+    authTokenState,
+  );
+
+  // ── Linking X ──────────────────────────────────────────────────────────────────────────
+  // The adapter half of `linkX()`: the Privy hooks and the return gate. The action itself is
+  // `requestLinkX` in `core/linkX`, which calls no hook and is handed everything below.
 
   /**
    * Whether the signed-in Privy user has an X account.

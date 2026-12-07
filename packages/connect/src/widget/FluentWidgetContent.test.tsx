@@ -3,16 +3,18 @@
  *
  * What `FluentWidgetContent`'s callbacks and effects do today, observed through the public
  * `FluentWidget` under `StrictMode`: the connect button's click, Direct login on mount, the
- * disconnect, the sign-in dialog's Fluent method, a send's login request, and `linkX()` with its
- * return gate. Each case changes the value a callback or effect reads once and renders once for
+ * disconnect, the sign-in dialog's Fluent method, a send's login request, `linkX()` with its
+ * return gate, and `getAuthToken()` with an expired identity token. Each case changes the value a callback or effect reads once and renders once for
  * an unrelated reason, and counts what reached the fakes.
  *
  * Fakes (`test/fakes/fluentId.ts` says how each answers):
  * - `@privy-io/react-auth@2.25.0`: the fake's signed-in user, here with an X account and an
- *   identity token that names it on demand, `usePrivy().ready` held false on demand (as Privy
+ *   identity token that names it or has expired on demand, `usePrivy().ready` held false on
+ *   demand (as Privy
  *   answers while it finishes an OAuth return for a restored user), `useWallets()` listing no
  *   Signer on demand (as before the Signer is created), and `linkTwitter`, `refreshUser`,
- *   `initOAuth` and `createWallet` counted, the last left in flight;
+ *   `initOAuth` and `createWallet` counted, the last left in flight; `refreshUser` rejects or
+ *   publishes no identity token on demand;
  * - `@zerodev/sdk@5.5.10` `createKernelAccount` and `@zerodev/ecdsa-validator@5.4.9`
  *   `signerToEcdsaValidator`: the smart account at `SMART_ACCOUNT`;
  * - `@reown/appkit/react@1.8.20` `createAppKit` and `useAppKit`, the modal only;
@@ -59,6 +61,12 @@ const privy = vi.hoisted(() => {
     /** Bumped by `refreshUser()`: Privy mints a new identity token on every refresh. */
     tokenVersion: 0,
     tokenWithX: `eyJhbGciOiJFUzI1NiJ9.${payload}.signature`,
+    /** The identity token held before any `refreshUser()`, when it is not the fake's own. */
+    heldToken: null as string | null,
+    /** Whether `refreshUser()` mints a new identity token, as Privy does. */
+    refreshMints: true,
+    /** What `refreshUser()` rejects with; `null` resolves. */
+    refreshFailure: null as Error | null,
     /** What `usePrivy().ready` answers. */
     ready: true,
     /** Whether `useWallets()` lists the signed-in user's Signer. */
@@ -92,7 +100,8 @@ vi.mock("@privy-io/react-auth", async () => {
   const user = {
     refreshUser: async () => {
       privy.refreshUserCalls += 1;
-      privy.tokenVersion += 1;
+      if (privy.refreshFailure) throw privy.refreshFailure;
+      if (privy.refreshMints) privy.tokenVersion += 1;
     },
   };
   const createWallet = {
@@ -122,6 +131,7 @@ vi.mock("@privy-io/react-auth", async () => {
     useIdentityToken: () => {
       if (!fakes.boundary.signedIn) return { identityToken: null };
       if (privy.hasX) return { identityToken: privy.tokenWithX };
+      if (privy.tokenVersion === 0 && privy.heldToken) return { identityToken: privy.heldToken };
       const version = privy.tokenVersion === 0 ? "" : `.${privy.tokenVersion}`;
       return { identityToken: `${fakes.PRIVY_IDENTITY_TOKEN}${version}` };
     },
@@ -242,6 +252,27 @@ function answerIdentityLink(): { posts: number } {
   return seen;
 }
 
+/** Records the body of every `POST /auth/exchange/privy`, which the fake service still answers. */
+function recordExchanges(): Array<{ identityToken?: string }> {
+  const network = globalThis.fetch;
+  const bodies: Array<{ identityToken?: string }> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const href = typeof input === "object" && "url" in input ? input.url : String(input);
+      if (href.endsWith("/auth/exchange/privy")) bodies.push(JSON.parse(String(init?.body)));
+      return network(input, init);
+    }),
+  );
+  return bodies;
+}
+
+/** An identity token as Privy signs one, whose `exp` passed a minute ago. */
+function expiredIdentityToken(): string {
+  const claims = { sub: PRIVY_USER, exp: Math.floor(Date.now() / 1000) - 60 };
+  return `eyJhbGciOiJFUzI1NiJ9.${btoa(JSON.stringify(claims))}.signature`;
+}
+
 /** Settles a promise the case does not await yet, so its state can be read. */
 function observe<T>(promise: Promise<T>) {
   const state: { settled: boolean; value?: T; error?: unknown } = { settled: false };
@@ -268,6 +299,9 @@ beforeEach(() => {
   Object.assign(privy, {
     hasX: false,
     tokenVersion: 0,
+    heldToken: null,
+    refreshMints: true,
+    refreshFailure: null,
     ready: true,
     signerListed: true,
     linkTwitterCalls: 0,
@@ -664,5 +698,74 @@ describe("linkX()", () => {
     expect(call.error).toBeUndefined();
     expect(call.value).toEqual({ status: "redirecting" });
     expect(privy.linkTwitterCalls).toBe(1);
+  });
+});
+
+describe("getAuthToken() with an expired identity token", () => {
+  it("refreshes the identity token once and exchanges the one Privy publishes", async () => {
+    privy.heldToken = expiredIdentityToken();
+    const exchanges = recordExchanges();
+    const { rerender } = renderWidget();
+    await signedIn();
+
+    const call = observe(host.hook?.getAuthToken() ?? Promise.reject(new Error("no hook")));
+    await act(async () => {});
+    rerender(widgetElement("Me"));
+
+    await waitFor(() => expect(call.settled).toBe(true));
+    expect(call.error).toBeUndefined();
+    expect(call.value).toMatch(/^fluent\.token\.\d+$/);
+    expect(privy.refreshUserCalls).toBe(1);
+    // The widget asks for an Auth token of its own while signing in, so the count is not fixed.
+    expect(exchanges.length).toBeGreaterThan(0);
+    for (const body of exchanges) expect(body.identityToken).toBe(`${PRIVY_IDENTITY_TOKEN}.1`);
+  });
+
+  it("rejects with request_failed and exchanges nothing when Privy's refresh fails", async () => {
+    privy.heldToken = expiredIdentityToken();
+    privy.refreshFailure = new Error("Privy is unreachable");
+    const exchanges = recordExchanges();
+    renderWidget();
+    await signedIn();
+
+    const call = observe(host.hook?.getAuthToken() ?? Promise.reject(new Error("no hook")));
+
+    await waitFor(() => expect(call.settled).toBe(true));
+    expect(call.error).toMatchObject({ name: "FluentAuthError", code: "request_failed" });
+    expect(exchanges).toHaveLength(0);
+  });
+
+  it("rejects with request_failed and exchanges nothing when Privy publishes no new identity token within 10 seconds", async () => {
+    privy.heldToken = expiredIdentityToken();
+    privy.refreshMints = false;
+    const exchanges = recordExchanges();
+    // Real time still passes, so the sign-in below is waited for as in every other case.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { rerender } = renderWidget();
+    await signedIn();
+    // The widget's own Auth token request, made while signing in, runs out first.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_001);
+    });
+
+    const before = privy.refreshUserCalls;
+    const call = observe(host.hook?.getAuthToken() ?? Promise.reject(new Error("no hook")));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    rerender(widgetElement("Me"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_000);
+    });
+    expect(call.settled).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_001);
+    });
+    vi.useRealTimers();
+
+    await waitFor(() => expect(call.settled).toBe(true));
+    expect(call.error).toMatchObject({ name: "FluentAuthError", code: "request_failed" });
+    expect(privy.refreshUserCalls).toBe(before + 1);
+    expect(exchanges).toHaveLength(0);
   });
 });
