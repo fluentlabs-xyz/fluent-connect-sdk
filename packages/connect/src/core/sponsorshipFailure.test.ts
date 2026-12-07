@@ -460,8 +460,7 @@ describe("a sponsored send the network did not answer", () => {
     const fallback = error as FluentSponsorshipFallbackError;
     expect(fallback.sponsorshipReason).toBe("unreachable");
     expect(codeOf(fallback)).toBe("unreachable");
-    expect(fallback.message.startsWith(UNREACHABLE_MESSAGE)).toBe(true);
-    expect(fallback.message).not.toMatch(/smart account|gas/i);
+    expect(fallback.message).toBe(UNREACHABLE_MESSAGE);
     expect(fallback.fallbackError).toStrictEqual(ownGas);
   });
 
