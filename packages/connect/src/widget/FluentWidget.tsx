@@ -163,10 +163,12 @@ export type FluentWidgetRenderContext = {
    * @throws `FluentAuthError`, its `code` one of:
    * - `not_connected`: no Widget account is connected, or an External wallet has no client
    *   when the call has to sign the Sign-in challenge;
-   * - `login_credential_missing`: a Fluent ID's login left no credential in the page;
+   * - `login_credential_missing`: a Fluent ID's login left no credential in the page, or the
+   *   renewal of an expired one brought none;
    * - `origin_mismatch`: the Sign-in challenge names an origin other than the page's;
    * - `request_failed`: the request did not reach the service, its answer carried no code or no
-   *   token, or the External wallet refused to sign the Sign-in challenge;
+   *   token, the External wallet refused to sign the Sign-in challenge, or the renewal of a
+   *   Fluent ID's expired Direct-login credential failed;
    * - `service_refused`: the service refused with a code this SDK does not name;
    * - a code the service answered with: `unknown_app`, `app_not_auth_enabled`,
    *   `origin_not_allowed`, `origin_missing`, `bad_request`, `challenge_unknown`,

@@ -371,3 +371,16 @@ export function readAuthTokenExpiry(token: string): number | undefined {
     return undefined;
   }
 }
+
+/** How close to its `exp` an identity token already counts as expired. */
+const IDENTITY_TOKEN_EXPIRY_MARGIN_MS = 30_000;
+
+/**
+ * Reports whether a Direct login's identity token is expired: its `exp` is in the past or at
+ * most 30 seconds ahead on this device's clock. A token whose `exp` cannot be read is reported
+ * as not expired, which leaves the verdict to the service.
+ */
+export function isIdentityTokenExpired(token: string): boolean {
+  const expiresAt = readAuthTokenExpiry(token);
+  return expiresAt !== undefined && expiresAt - IDENTITY_TOKEN_EXPIRY_MARGIN_MS <= Date.now();
+}
