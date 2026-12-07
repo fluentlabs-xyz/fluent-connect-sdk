@@ -50,8 +50,15 @@ export const PROVIDER_SIGNATURE = `0x${"11".repeat(65)}` as Hex;
 /** What Privy's `useSignMessage` / `useSignTypedData` sign with: the prompting kernel's path. */
 export const PROMPT_SIGNATURE = `0x${"22".repeat(65)}` as Hex;
 
-/** How the sponsorship paymaster answers `zd_sponsorUserOperation`. */
-export type SponsorshipAnswer = "sponsors" | "denies" | 401 | 403 | 404;
+/**
+ * A request that gets no HTTP response: `times_out` holds it until its caller aborts it, which
+ * viem 2.52.0 `http()` does at its timeout, and `no_response` rejects as a browser's `fetch`
+ * does when it cannot reach the host.
+ */
+export type Unanswered = "times_out" | "no_response";
+
+/** How the sponsorship paymaster answers `zd_sponsorUserOperation`, if it does. */
+export type SponsorshipAnswer = "sponsors" | "denies" | 401 | 403 | 404 | Unanswered;
 
 export type Boundary = {
   /** Whether Privy has a signed-in user with a Signer. */
@@ -62,7 +69,7 @@ export type Boundary = {
   exchanges: Array<"token" | 401>;
   sponsorship: SponsorshipAnswer;
   /** One answer per `eth_sendUserOperation`, the last repeated. */
-  submissions: Array<"accept" | "reject">;
+  submissions: Array<"accept" | "reject" | Unanswered>;
   /**
    * What a vendor echoes back about the request, appended to the text of every refusal the
    * sponsorship paymaster and the bundler answer with; `null` for none. With it, the paymaster's
@@ -359,7 +366,7 @@ function answerChain(id: unknown, method: string): Response {
   return rpcResult(id, "0x0");
 }
 
-function answerBundler(id: unknown, method: string): Response {
+function answerBundler(id: unknown, method: string): Response | Unanswered {
   if (method === "eth_chainId") return rpcResult(id, numberToHex(CHAIN_ID));
   if (method === "eth_estimateUserOperationGas") {
     return rpcResult(id, {
@@ -374,6 +381,7 @@ function answerBundler(id: unknown, method: string): Response {
     const next = boundary.submissions[submission] ?? boundary.submissions.at(-1);
     submission += 1;
     if (next === "reject") return rpcError(id, `AA21 didn't pay prefund${detail()}`);
+    if (next === "times_out" || next === "no_response") return next;
     return rpcResult(id, USER_OP_HASH);
   }
   if (method === "eth_getUserOperationReceipt") {
@@ -395,8 +403,9 @@ function answerBundler(id: unknown, method: string): Response {
   throw new Error(`the bundler has no method ${method}`);
 }
 
-function answerSponsorship(id: unknown): Response {
+function answerSponsorship(id: unknown): Response | Unanswered {
   const answer = boundary.sponsorship;
+  if (answer === "times_out" || answer === "no_response") return answer;
   if (answer === "sponsors") return rpcResult(id, paymasterData(PAYMASTER));
   if (answer === "denies") {
     return rpcError(id, `the App's sponsorship policy denies this call${detail()}`);
@@ -430,13 +439,23 @@ function endpointOf(url: URL): Endpoint {
  * Node's `Request`, minus the abort signal. viem's `http()` builds a `Request` before it calls
  * `fetch`, with an `AbortController` the jsdom environment supplies, and Node's `Request`
  * refuses jsdom's `AbortSignal`, so under jsdom every request fails before it reaches `fetch`.
- * Nothing here is ever aborted: the fake `fetch` answers at once.
+ * The signal still reaches the fake `fetch` in its `init`, which is where `unanswered` reads it.
  */
 const NodeRequest = globalThis.Request;
 class RequestWithoutSignal extends NodeRequest {
   constructor(input: RequestInfo | URL, init?: RequestInit) {
     super(input, { ...init, signal: undefined });
   }
+}
+
+/** Ends a request the way `how` says, rejecting as `fetch` does: never with a `Response`. */
+function unanswered(how: Unanswered, signal: AbortSignal | null | undefined): Promise<Response> {
+  if (how === "no_response") return Promise.reject(new TypeError("Failed to fetch"));
+  return new Promise((_, reject) => {
+    signal?.addEventListener("abort", () =>
+      reject(new DOMException("The operation was aborted.", "AbortError")),
+    );
+  });
 }
 
 /** Stubs `fetch` with the endpoints above, from a fresh count of submissions and exchanges. */
@@ -455,10 +474,15 @@ export function stubNetwork(): void {
       let endpoint = endpointOf(url);
       if (endpoint === "other" && rpcMethod) endpoint = "chain";
       boundary.requests.push({ endpoint, method: rpcMethod ?? url.pathname });
-      if (endpoint === "bundler") return answerBundler(body?.id, rpcMethod ?? "");
-      if (endpoint === "sponsorship") return answerSponsorship(body?.id);
-      if (endpoint === "chain") return answerChain(body?.id, rpcMethod ?? "");
-      return answerService(url.pathname);
+      const answer =
+        endpoint === "bundler"
+          ? answerBundler(body?.id, rpcMethod ?? "")
+          : endpoint === "sponsorship"
+            ? answerSponsorship(body?.id)
+            : endpoint === "chain"
+              ? answerChain(body?.id, rpcMethod ?? "")
+              : answerService(url.pathname);
+      return typeof answer === "string" ? unanswered(answer, init?.signal) : answer;
     }),
   );
 }
