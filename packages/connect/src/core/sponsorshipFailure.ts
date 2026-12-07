@@ -1,10 +1,19 @@
-import { BaseError, HttpRequestError, decodeErrorResult, isHex, type Hex } from "viem";
+import {
+  BaseError,
+  HttpRequestError,
+  TimeoutError,
+  decodeErrorResult,
+  isHex,
+  type Hex,
+} from "viem";
 
 /**
  * Why an operation was not sponsored, and the `code` of a `FluentSponsorshipFallbackError`.
  * `no_token`: no Auth token could be had for the operation. `unauthorized`: the sponsorship
- * service answered HTTP 401 or 403. `unreachable`: the request failed with another HTTP status
- * or none. `denied`: any other failure of the sponsored submission, a policy denial included.
+ * service answered HTTP 401 or 403. `unreachable`: a request of the sponsored submission, to the
+ * sponsorship service or to the bundler, failed with another HTTP status or with no HTTP
+ * response, a timeout included. `denied`: any other failure of the sponsored submission, a policy
+ * denial included.
  * `not_requested` is the only one that is not a failure: the caller asked to pay its own gas,
  * so the sponsorship paymaster was never contacted. For the same reason it is never the error's
  * code, which is thrown only after a sponsored attempt failed: the error carries one of the
@@ -35,7 +44,8 @@ export type FluentSponsorshipFailure = {
  * paying its own gas, failed too. `code` (equal to `sponsorshipReason`) says why Sponsorship was
  * refused: `no_token`, `denied`, `unauthorized` or `unreachable`, never `not_requested`.
  * `fallbackError` is what the own-gas submission failed with, and `cause` the sponsored
- * submission's error.
+ * submission's error. `message` gives the text of both, except for the code `unreachable`, where
+ * it is "Fluent could not be reached. Check your connection and try again." and names neither.
  *
  * Neither is the error that was thrown. Each is a plain object `{ name, message, status? }`:
  * `name` is the thrown error's name (`"Error"` for a thrown value that is not an `Error`),
@@ -66,8 +76,11 @@ export class FluentSponsorshipFallbackError extends Error {
     const sponsorshipError = summarizeSubmissionError(params.sponsorshipError);
     const fallbackError = summarizeSubmissionError(params.fallbackError);
     super(
-      `Gas sponsorship failed: ${sponsorshipError.message}\n` +
-        `Paying gas from the smart account also failed: ${fallbackError.message}`,
+      // The network failed, not the payment: the own-gas failure would read as "add ETH".
+      params.sponsorshipReason === "unreachable"
+        ? "Fluent could not be reached. Check your connection and try again."
+        : `Gas sponsorship failed: ${sponsorshipError.message}\n` +
+            `Paying gas from the smart account also failed: ${fallbackError.message}`,
       { cause: sponsorshipError },
     );
     this.name = "FluentSponsorshipFallbackError";
@@ -293,18 +306,20 @@ function redactVendorText(text: string): string {
 
 /**
  * Returns why a sponsored submission failed. A policy denial arrives as an RPC error and reads
- * `denied`, as does any failure with no HTTP error in its chain; the proxy's own HTTP errors
- * read `unauthorized` for 401 and 403 and `unreachable` for any other status or none. 401 and 403 are told
- * apart by `disableSponsorship`, which also marks the 401 as the one failure a fresh Auth token
- * can fix.
+ * `denied`, as does any failure with neither an HTTP error nor a timeout in its chain; an HTTP
+ * error reads `unauthorized` for 401 and 403 and `unreachable` for any other status or none, and
+ * a timeout, which viem throws as a `TimeoutError` that is not an HTTP error, reads `unreachable`
+ * too. 401 and 403 are told apart by `disableSponsorship`, which also marks the 401 as the one
+ * failure a fresh Auth token can fix.
  */
 export function getSponsorshipFailure(err: unknown): FluentSponsorshipFailure {
-  const httpError =
+  const requestError =
     err instanceof BaseError
-      ? (err.walk((e) => e instanceof HttpRequestError) as HttpRequestError | null)
+      ? err.walk((e) => e instanceof HttpRequestError || e instanceof TimeoutError)
       : null;
-  if (!httpError) return { reason: "denied", disableSponsorship: false };
-  if (httpError.status === 403) return { reason: "unauthorized", disableSponsorship: true };
-  if (httpError.status === 401) return { reason: "unauthorized", disableSponsorship: false };
+  if (!requestError) return { reason: "denied", disableSponsorship: false };
+  const status = requestError instanceof HttpRequestError ? requestError.status : undefined;
+  if (status === 403) return { reason: "unauthorized", disableSponsorship: true };
+  if (status === 401) return { reason: "unauthorized", disableSponsorship: false };
   return { reason: "unreachable", disableSponsorship: false };
 }

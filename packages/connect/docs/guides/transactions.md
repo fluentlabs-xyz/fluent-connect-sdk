@@ -273,7 +273,7 @@ export async function executeOrExplain(
     if (error instanceof FluentSponsorshipFallbackError) {
       switch (error.code) {
         case "unreachable":
-          return "Sponsorship did not answer, and paying with your own ETH failed too.";
+          return "Fluent could not be reached. Check your connection and try again.";
         case "denied":
           return "The sponsored attempt failed, and paying with your own ETH failed too.";
         default:

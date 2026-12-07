@@ -17,7 +17,14 @@
  *   fluent-connect-service.
  */
 import { cleanup, waitFor } from "@testing-library/react";
-import { BaseError, HttpRequestError, RpcRequestError, encodeErrorResult, parseAbi } from "viem";
+import {
+  BaseError,
+  HttpRequestError,
+  RpcRequestError,
+  TimeoutError,
+  encodeErrorResult,
+  parseAbi,
+} from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -34,6 +41,8 @@ import {
 import { renderSmartAccount } from "../../test/fakes/smartAccountSend";
 import { resetAuthTokenSessions } from "../widget/hooks/useAuthToken";
 import { getFluentZeroDevProjectId } from "./config";
+import { setDebugLogging } from "./debugLogger";
+import { FLUENT_RPC_TIMEOUT_MS } from "./rpc";
 import {
   FluentSponsorshipFallbackError,
   type FluentSponsorshipReason,
@@ -80,6 +89,18 @@ describe("getSponsorshipFailure", () => {
 
   it("treats a 502 as transient", () => {
     expect(getSponsorshipFailure(httpError(502))).toEqual({
+      reason: "unreachable",
+      disableSponsorship: false,
+    });
+  });
+
+  it("treats a request that timed out as transient, wherever it sits in the chain", () => {
+    const timeout = new TimeoutError({
+      body: { method: "eth_sendUserOperation" },
+      url: "https://bundler.example/rpc",
+    });
+
+    expect(getSponsorshipFailure(new BaseError("send failed", { cause: timeout }))).toEqual({
       reason: "unreachable",
       disableSponsorship: false,
     });
@@ -362,6 +383,111 @@ function expectNoIdentifier(error: FluentSponsorshipFallbackError, leaks = LEAKS
 }
 
 /** The bundler's own sentence survives, and the five-error chain under it is one object. */
+const UNREACHABLE_MESSAGE = "Fluent could not be reached. Check your connection and try again.";
+
+describe("a sponsored send the network did not answer", () => {
+  beforeEach(() => {
+    resetAuthTokenSessions();
+    stubNetwork();
+    // The debug logs of a send are not asserted on; the warning is read off this spy.
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    setDebugLogging(true);
+  });
+
+  afterEach(() => {
+    setDebugLogging(false);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  /** The smart account, with the timers faked once Privy has a signed-in user. */
+  async function renderAccount(script: Partial<Boundary>) {
+    resetBoundary(script);
+    const account = renderSmartAccount({ sponsored: true });
+    await waitFor(() => expect(account.current.privyAuthenticated).toBe(true));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    return account;
+  }
+
+  /** One send to its end, each step taking the clock past one timeout of viem's `http()`. */
+  async function send(account: Awaited<ReturnType<typeof renderAccount>>) {
+    let pending = true;
+    const outcome = account.current.sendCalls(CALLS, { confirmation: "prompt" }).then(
+      (result) => ({ result, error: undefined }),
+      (error: unknown) => ({ result: undefined, error }),
+    );
+    void outcome.then(() => {
+      pending = false;
+    });
+    for (let step = 0; step < 20 && pending; step += 1) {
+      await vi.advanceTimersByTimeAsync(FLUENT_RPC_TIMEOUT_MS);
+    }
+    return outcome;
+  }
+
+  const submissionsAt = () =>
+    methodsAt("bundler").filter((method) => method === "eth_sendUserOperation");
+
+  it.each<[string, Partial<Boundary>, number, Record<string, unknown>]>([
+    [
+      "the sponsorship paymaster's request times out and the account lacks the ETH to pay",
+      { sponsorship: "times_out", submissions: ["reject"] },
+      1,
+      { name: "UserOperationExecutionError", message: "AA21 didn't pay prefund" },
+    ],
+    [
+      "the paymaster answers and the bundler's request times out",
+      { submissions: ["times_out", "reject"] },
+      2,
+      { name: "UserOperationExecutionError", message: "AA21 didn't pay prefund" },
+    ],
+    [
+      "the paymaster answers and the bundler's request gets no HTTP response",
+      { submissions: ["no_response"] },
+      2,
+      { name: "UserOperationExecutionError", message: "Failed to fetch" },
+    ],
+  ])("rejects with unreachable and asks to try again when %s", async (_, script, sent, ownGas) => {
+    const { error } = await send(await renderAccount(script));
+
+    expect(methodsAt("sponsorship")).toEqual(["zd_sponsorUserOperation"]);
+    expect(submissionsAt()).toHaveLength(sent);
+    expect(error).toBeInstanceOf(FluentSponsorshipFallbackError);
+    const fallback = error as FluentSponsorshipFallbackError;
+    expect(fallback.sponsorshipReason).toBe("unreachable");
+    expect(codeOf(fallback)).toBe("unreachable");
+    expect(fallback.message.startsWith(UNREACHABLE_MESSAGE)).toBe(true);
+    expect(fallback.message).not.toMatch(/smart account|gas/i);
+    expect(fallback.fallbackError).toStrictEqual(ownGas);
+  });
+
+  it("pays its own gas after a timeout, and warns that Fluent was unreachable", async () => {
+    const { result } = await send(await renderAccount({ sponsorship: "times_out" }));
+
+    expect(result).toMatchObject({ sponsored: false, sponsorshipReason: "unreachable" });
+    expect(console.warn).toHaveBeenCalledWith(
+      "[fluent zerodev] sponsorship unavailable, paying own gas",
+      { reason: "unreachable" },
+    );
+  });
+
+  it("asks for Sponsorship again on the send after a timeout", async () => {
+    const account = await renderAccount({ sponsorship: "times_out" });
+    await send(account);
+
+    await send(account);
+
+    expect(methodsAt("sponsorship")).toEqual([
+      "zd_sponsorUserOperation",
+      "zd_sponsorUserOperation",
+    ]);
+  });
+});
+
 const FALLBACK = {
   name: "UserOperationExecutionError",
   message: expect.stringMatching(/^AA21 didn't pay prefund for userOp \[hash\]/),

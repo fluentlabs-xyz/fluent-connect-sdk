@@ -1084,7 +1084,8 @@ A Fluent ID's operation whose sponsored submission failed, and whose fallback, t
 paying its own gas, failed too. `code` (equal to `sponsorshipReason`) says why Sponsorship was
 refused: `no_token`, `denied`, `unauthorized` or `unreachable`, never `not_requested`.
 `fallbackError` is what the own-gas submission failed with, and `cause` the sponsored
-submission's error.
+submission's error. `message` gives the text of both, except for the code `unreachable`, where
+it is "Fluent could not be reached. Check your connection and try again." and names neither.
 
 Neither is the error that was thrown. Each is a plain object `{ name, message, status? }`:
 `name` is the thrown error's name (`"Error"` for a thrown value that is not an `Error`),
@@ -1126,8 +1127,10 @@ export class FluentSponsorshipFallbackError extends Error {
 
 Why an operation was not sponsored, and the `code` of a `FluentSponsorshipFallbackError`.
 `no_token`: no Auth token could be had for the operation. `unauthorized`: the sponsorship
-service answered HTTP 401 or 403. `unreachable`: the request failed with another HTTP status
-or none. `denied`: any other failure of the sponsored submission, a policy denial included.
+service answered HTTP 401 or 403. `unreachable`: a request of the sponsored submission, to the
+sponsorship service or to the bundler, failed with another HTTP status or with no HTTP
+response, a timeout included. `denied`: any other failure of the sponsored submission, a policy
+denial included.
 `not_requested` is the only one that is not a failure: the caller asked to pay its own gas,
 so the sponsorship paymaster was never contacted. For the same reason it is never the error's
 code, which is thrown only after a sponsored attempt failed: the error carries one of the

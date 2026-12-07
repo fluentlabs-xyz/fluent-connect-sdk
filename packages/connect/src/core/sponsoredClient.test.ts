@@ -1,5 +1,12 @@
 import { fluentTestnet } from "@fluent.xyz/connect-sdk";
-import { BaseError, HttpRequestError, RpcRequestError, type Chain, type Hash } from "viem";
+import {
+  BaseError,
+  HttpRequestError,
+  RpcRequestError,
+  TimeoutError,
+  type Chain,
+  type Hash,
+} from "viem";
 import { InsufficientPrefundError } from "viem/account-abstraction";
 import { describe, expect, it, vi } from "vitest";
 
@@ -383,6 +390,24 @@ describe("sendWithSponsorship", () => {
     expect(h.disableSponsorship).not.toHaveBeenCalled();
     expect(outcome.sponsorshipReason).toBe("unreachable");
     expect(h.log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not refresh or latch for a request that timed out", async () => {
+    const timeout = new BaseError("sendUserOperation failed", {
+      cause: new TimeoutError({ body: { method: "zd_sponsorUserOperation" }, url: PAYMASTER_URL }),
+    });
+    const h = harness({ bearers: [{ token: FLUENT_TOKEN }], sponsored: [timeout] });
+
+    const outcome = await h.run();
+
+    expect(h.resolveBearer).toHaveBeenCalledTimes(1);
+    expect(h.sendSponsored).toHaveBeenCalledTimes(1);
+    expect(h.disableSponsorship).not.toHaveBeenCalled();
+    expect(outcome.sponsorshipReason).toBe("unreachable");
+    expect(h.log.warn).toHaveBeenCalledWith(
+      "[fluent zerodev] sponsorship unavailable, paying own gas",
+      { reason: "unreachable" },
+    );
   });
 
   it("does not refresh for a policy denial", async () => {
