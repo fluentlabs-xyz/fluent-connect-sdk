@@ -43,7 +43,7 @@ export const NETWORKS = {
 /** A network the account can be opened on: its address is the same on each. */
 export type RecoveryChainId = keyof typeof NETWORKS;
 
-export type RecoveryBackup = {
+export type RecoveryData = {
   format: "fluent-aa-recovery";
   version: 1;
   /** The Fluent network the file was exported from. */
@@ -59,7 +59,7 @@ export type RecoveryBackup = {
 };
 
 /** The input an error is about, for showing it under that input. */
-export type RecoveryField = "backup" | "rpc" | "key" | "token" | "recipient" | "amount";
+export type RecoveryField = "data" | "rpc" | "key" | "token" | "recipient" | "amount";
 
 export class RecoveryError extends Error {
   field?: RecoveryField;
@@ -96,12 +96,12 @@ export function predictedAccount(owner: Address) {
   });
 }
 
-export function createBackup(chainId: number, account: string, owner: string): RecoveryBackup {
+export function createRecoveryData(chainId: number, account: string, owner: string): RecoveryData {
   if (chainId !== 20994 && chainId !== 25363) throw new RecoveryError("Unsupported network.");
   if (!isAddress(account) || !isAddress(owner))
-    throw new RecoveryError("Invalid account or owner address.");
+    throw new RecoveryError("Invalid Fluent ID or Signer address.");
   if (account.toLowerCase() === owner.toLowerCase())
-    throw new RecoveryError("The AA account and its owner must be different.");
+    throw new RecoveryError("The Fluent ID and its Signer must be different.");
   return {
     format: "fluent-aa-recovery",
     version: 1,
@@ -117,15 +117,15 @@ export function createBackup(chainId: number, account: string, owner: string): R
   };
 }
 
-export function parseBackup(text: string): RecoveryBackup {
+export function parseRecoveryData(text: string): RecoveryData {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
-    throw new RecoveryError("The recovery file is not valid JSON.");
+    throw new RecoveryError("The Recovery data is not valid JSON.");
   }
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new RecoveryError("Invalid recovery file.");
+    throw new RecoveryError("Invalid Recovery data.");
   const record = value as Record<string, unknown>;
   if (
     record.format !== "fluent-aa-recovery" ||
@@ -134,17 +134,17 @@ export function parseBackup(text: string): RecoveryBackup {
     typeof record.account !== "string" ||
     typeof record.owner !== "string"
   )
-    throw new RecoveryError("Unsupported recovery file.");
-  const backup = createBackup(record.chainId, record.account, record.owner);
+    throw new RecoveryError("Unsupported Recovery data.");
+  const recovery = createRecoveryData(record.chainId, record.account, record.owner);
   if (
-    Object.keys(record).length !== Object.keys(backup).length ||
-    Object.entries(backup).some(([key, expected]) => {
+    Object.keys(record).length !== Object.keys(recovery).length ||
+    Object.entries(recovery).some(([key, expected]) => {
       const actual = record[key];
       return typeof expected === "string" && expected.startsWith("0x")
         ? typeof actual !== "string" || actual.toLowerCase() !== expected.toLowerCase()
         : actual !== expected;
     })
   )
-    throw new RecoveryError("Unsupported account configuration in recovery file.");
-  return backup;
+    throw new RecoveryError("Unsupported account configuration in the Recovery data.");
+  return recovery;
 }

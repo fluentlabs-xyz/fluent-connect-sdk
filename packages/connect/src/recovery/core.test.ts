@@ -5,7 +5,7 @@ import { parseEther, parseTransaction, recoverTransactionAddress, toHex, type He
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 import { connectRecovery } from "./core";
-import { createBackup, parseBackup, predictedAccount, PROFILE } from "./profile";
+import { createRecoveryData, parseRecoveryData, predictedAccount, PROFILE } from "./profile";
 
 import { createRecoveryRpc, maxPrice, nonceOf } from "../../test/fakes/recoveryRpc";
 
@@ -15,14 +15,14 @@ afterEach(() => {
 
 const key = generatePrivateKey();
 const owner = privateKeyToAccount(key).address;
-const backup = createBackup(20994, predictedAccount(owner), owner);
+const recovery = createRecoveryData(20994, predictedAccount(owner), owner);
 
-test("recovery backup round trips and contains no private key", () => {
-  const text = JSON.stringify(backup);
-  assert.deepEqual(parseBackup(text), backup);
+test("Recovery data round trips and contains no private key", () => {
+  const text = JSON.stringify(recovery);
+  assert.deepEqual(parseRecoveryData(text), recovery);
   assert.ok(!text.includes(key));
-  assert.equal(backup.kernelVersion, "0.3.3");
-  assert.equal(backup.validator, PROFILE.validator);
+  assert.equal(recovery.kernelVersion, "0.3.3");
+  assert.equal(recovery.validator, PROFILE.validator);
 });
 
 for (const [field, value] of [
@@ -37,19 +37,20 @@ for (const [field, value] of [
   ["privateKey", key],
   ["owner", "invalid"],
 ]) {
-  test(`reject unsupported or unexpected recovery field: ${field}`, () => {
-    assert.throws(() => parseBackup(JSON.stringify({ ...backup, [String(field)]: value })));
+  test(`reject unsupported or unexpected Recovery data field: ${field}`, () => {
+    assert.throws(() => parseRecoveryData(JSON.stringify({ ...recovery, [String(field)]: value })));
   });
 }
 
-test("reject malformed files and EOA instead of AA", () => {
-  for (const text of ["", "null", "[]", "{}", "{bad JSON}"]) assert.throws(() => parseBackup(text));
-  assert.throws(() => createBackup(20994, owner, owner));
+test("reject malformed files and Signer's own address instead of a Fluent ID", () => {
+  for (const text of ["", "null", "[]", "{}", "{bad JSON}"])
+    assert.throws(() => parseRecoveryData(text));
+  assert.throws(() => createRecoveryData(20994, owner, owner));
 });
 
 test("wrong or malformed key is refused before making any RPC call", () => {
   for (const value of ["", "0x00", `0x${"0".repeat(64)}`, generatePrivateKey()])
-    assert.throws(() => connectRecovery(backup, "http://127.0.0.1:1", value));
+    assert.throws(() => connectRecovery(recovery, "http://127.0.0.1:1", value));
 });
 
 test("a key that is not 64 hex digits is refused with the expected format", () => {
@@ -62,27 +63,27 @@ test("a key that is not 64 hex digits is refused with the expected format", () =
     `g${digits.slice(1)}`,
     `0x${digits.slice(1)}g`,
   ])
-    assert.throws(() => connectRecovery(backup, "http://127.0.0.1:1", value), {
+    assert.throws(() => connectRecovery(recovery, "http://127.0.0.1:1", value), {
       message: "Enter the exported private key (64 hex digits, with or without 0x).",
     });
 });
 
-test("a valid key without 0x that is not the owner's is refused", () => {
+test("a valid key without 0x that is not the Signer's is refused", () => {
   assert.throws(
-    () => connectRecovery(backup, "http://127.0.0.1:1", generatePrivateKey().slice(2)),
-    { message: "This key does not match the owner in the recovery file." },
+    () => connectRecovery(recovery, "http://127.0.0.1:1", generatePrivateKey().slice(2)),
+    { message: "This key does not match the Signer in the Recovery data." },
   );
 });
 
 test("reject non-RPC URLs", () => {
   for (const url of ["invalid", "file:///tmp/rpc", "javascript:alert(1)"])
-    assert.throws(() => connectRecovery(backup, url, key));
+    assert.throws(() => connectRecovery(recovery, url, key));
 });
 
 test("the exported Fluent Mainnet JSON is unchanged", () => {
   assert.equal(
     JSON.stringify(
-      createBackup(
+      createRecoveryData(
         25363,
         "0x1493b41fd1b42f2f248d25e783c80e884161cca6",
         "0x1111111111111111111111111111111111111111",
@@ -92,7 +93,7 @@ test("the exported Fluent Mainnet JSON is unchanged", () => {
   );
 });
 
-const fluentBackup = createBackup(25363, predictedAccount(owner), owner);
+const fluentRecovery = createRecoveryData(25363, predictedAccount(owner), owner);
 const recipient = privateKeyToAccount(generatePrivateKey()).address;
 
 /** Serves every request of the session from memory and records it whole. */
@@ -122,7 +123,7 @@ function firstSent(rpc: { sent: Hex[] }): Hex {
   return raw;
 }
 async function openOnEthereum() {
-  const session = connectRecovery(fluentBackup, "https://rpc.example", key, 1);
+  const session = connectRecovery(fluentRecovery, "https://rpc.example", key, 1);
   await assert.doesNotReject(session.inspect());
   return session;
 }
@@ -140,7 +141,7 @@ test("a Fluent JSON opens its account on Ethereum mainnet", async () => {
 test("a Fluent RPC is refused when Ethereum mainnet is chosen", async () => {
   mockRpc(25363, false);
   await assert.rejects(
-    async () => connectRecovery(fluentBackup, "https://rpc.example", key, 1).inspect(),
+    async () => connectRecovery(fluentRecovery, "https://rpc.example", key, 1).inspect(),
     { message: "RPC is connected to the wrong network." },
   );
 });
@@ -180,9 +181,9 @@ for (const [form, exported] of [
   ["with 0x", key],
   ["without 0x", key.slice(2)],
 ] as const)
-  test(`the owner's key ${form} signs as the owner`, async () => {
+  test(`the Signer's key ${form} signs as the Signer`, async () => {
     const { rpc } = mockRpc(1, true);
-    const session = connectRecovery(fluentBackup, "https://rpc.example", exported, 1);
+    const session = connectRecovery(fluentRecovery, "https://rpc.example", exported, 1);
     const transfer = await session.prepareTransfer("", recipient, "0.5");
     await session.wait(await transfer.send());
     assert.equal(
@@ -211,7 +212,7 @@ test("the Ethereum mainnet gas price covers twice the base fee at review", async
 
 test("the Fluent gas price stays the one the RPC reports", async () => {
   const { rpc } = mockRpc(25363, true);
-  const session = connectRecovery(fluentBackup, "https://rpc.example", key);
+  const session = connectRecovery(fluentRecovery, "https://rpc.example", key);
   const transfer = await session.prepareTransfer("", recipient, "0.5");
   await session.wait(await transfer.send());
   const { type, gasPrice } = parseTransaction(firstSent(rpc));
@@ -241,7 +242,7 @@ for (const chainId of [1, 25363] as const)
     test(`the RPC cannot fill in another ${field} than reviewed on chain ${chainId}`, async () => {
       const { rpc } = mockRpc(chainId, false);
       rpc.fill = { chainId: toHex(chainId), ...fill };
-      const session = connectRecovery(fluentBackup, "https://rpc.example", key, chainId);
+      const session = connectRecovery(fluentRecovery, "https://rpc.example", key, chainId);
       // The activation and the withdrawal are both paid by the owner.
       for (const prepare of [
         () => session.prepareActivation(),

@@ -3,9 +3,9 @@ import { formatUnits } from "viem";
 import { connectRecovery, type RecoveryAsset, type RecoverySession } from "./core";
 import {
   NETWORKS,
-  parseBackup,
+  parseRecoveryData,
   RecoveryError,
-  type RecoveryBackup,
+  type RecoveryData,
   type RecoveryChainId,
   type RecoveryField,
 } from "./profile";
@@ -18,14 +18,14 @@ const button = (id: string) => element<HTMLButtonElement>(id);
 const networkChoice = element<HTMLSelectElement>("network");
 const chosenChainId = () => Number(networkChoice.value) as RecoveryChainId;
 const chosenNetwork = () => NETWORKS[chosenChainId()];
-let backup: RecoveryBackup | null = null;
+let recovery: RecoveryData | null = null;
 let session: RecoverySession | null = null;
 let asset: RecoveryAsset | null = null;
 let deployed = false;
 let busy = false;
 let plan: Awaited<ReturnType<RecoverySession["prepareTransfer"]>> | null = null;
 const identityPrompt = element("identity").textContent;
-const FIELDS: RecoveryField[] = ["backup", "rpc", "key", "token", "recipient", "amount"];
+const FIELDS: RecoveryField[] = ["data", "rpc", "key", "token", "recipient", "amount"];
 /** Where an error with no input of its own goes: under the button that failed. */
 type ActionSlot = "setup" | "account" | "transfer";
 type ErrorSlot = RecoveryField | ActionSlot;
@@ -83,21 +83,21 @@ async function run(action: () => Promise<void>, slot: ErrorSlot, unknownSlot: Er
   }
 }
 async function refresh() {
-  if (!session || !backup) return;
+  if (!session || !recovery) return;
   const state = await session.inspect();
   deployed = state.deployed;
   element("balances").textContent =
-    `AA: ${backup.account}\nETH held by AA: ${formatUnits(state.balance, 18)}\nOwner ETH for gas: ${formatUnits(state.ownerBalance, 18)}\nAccount: ${deployed ? "active" : "not deployed yet"}`;
+    `Fluent ID: ${recovery.account}\nETH held by the Fluent ID: ${formatUnits(state.balance, 18)}\nSigner ETH for gas: ${formatUnits(state.ownerBalance, 18)}\nAccount: ${deployed ? "active" : "not deployed yet"}`;
   element("gas-note").textContent =
-    `Transactions are signed by owner ${backup.owner}. Gas is paid in ETH from this owner address, separately from the funds in your AA. Top up the owner on ${chosenNetwork().name} if needed. Account activation also needs owner ETH.`;
+    `Transactions are signed by the Signer ${recovery.owner}. Gas is paid in ETH from the Signer's address, separately from the funds in your Fluent ID. Top up the Signer on ${chosenNetwork().name} if needed. Account activation also needs the Signer's ETH.`;
   asset = await session.readAsset(input("token").value.trim());
   element("asset").textContent =
-    `${formatUnits(asset.balance, asset.decimals)} ${asset.symbol} held by AA`;
+    `${formatUnits(asset.balance, asset.decimals)} ${asset.symbol} held by the Fluent ID`;
 }
 function review(next: NonNullable<typeof plan>) {
   plan = next;
   element("review-text").textContent =
-    `${next.summary}\nNetwork: ${chosenNetwork().name}\nMaximum gas cost: ${formatUnits(next.fee, 18)} ETH, paid by the owner address.\nFunds stay at the AA address until you confirm a transfer.`;
+    `${next.summary}\nNetwork: ${chosenNetwork().name}\nMaximum gas cost: ${formatUnits(next.fee, 18)} ETH, paid by the Signer's address.\nFunds stay at the Fluent ID's address until you confirm a transfer.`;
 }
 
 function chooseNetwork(chainId: RecoveryChainId) {
@@ -107,26 +107,26 @@ function chooseNetwork(chainId: RecoveryChainId) {
 }
 
 networkChoice.addEventListener("change", () => chooseNetwork(chosenChainId()));
-input("backup").addEventListener("change", () => {
+input("data").addEventListener("change", () => {
   run(async () => {
-    backup = null;
+    recovery = null;
     element("identity").textContent = "";
     input("key").value = "";
-    const file = input("backup").files?.[0];
+    const file = input("data").files?.[0];
     if (!file || file.size > 16_384)
-      throw new RecoveryError("Choose a recovery JSON file smaller than 16 KB.");
-    backup = parseBackup(await file.text());
-    chooseNetwork(backup.chainId);
-    element("identity").textContent = `AA: ${backup.account}\nOwner: ${backup.owner}`;
-  }, "backup");
+      throw new RecoveryError("Choose a Recovery data file smaller than 16 KB.");
+    recovery = parseRecoveryData(await file.text());
+    chooseNetwork(recovery.chainId);
+    element("identity").textContent = `Fluent ID: ${recovery.account}\nSigner: ${recovery.owner}`;
+  }, "data");
 });
 button("connect").addEventListener("click", () => {
   run(
     async () => {
       try {
-        if (!backup) throw new RecoveryError("Select your recovery JSON first.", "backup");
+        if (!recovery) throw new RecoveryError("Select your Recovery data first.", "data");
         const candidate = connectRecovery(
-          backup,
+          recovery,
           input("rpc").value.trim(),
           input("key").value.trim(),
           chosenChainId(),
@@ -214,12 +214,12 @@ button("send").addEventListener("click", () => {
   );
 });
 button("clear").addEventListener("click", () => {
-  backup = null;
+  recovery = null;
   session = null;
   asset = null;
   plan = null;
   deployed = false;
-  ["backup", "rpc", "key", "token", "recipient", "amount"].forEach((id) => {
+  ["data", "rpc", "key", "token", "recipient", "amount"].forEach((id) => {
     input(id).value = "";
   });
   networkChoice.value = "";
@@ -233,7 +233,7 @@ button("clear").addEventListener("click", () => {
 Object.entries(NETWORKS).forEach(([chainId, { name }]) => {
   networkChoice.add(new Option(name, chainId));
 });
-// Nothing is chosen until a recovery file is loaded.
+// Nothing is chosen until Recovery data is loaded.
 networkChoice.value = "";
 element("back").hidden = window.location.protocol === "file:";
 sync();

@@ -1,4 +1,4 @@
-import { createBackup, type RecoveryBackup } from "../recovery/profile";
+import { createRecoveryData, type RecoveryData } from "../recovery/profile";
 
 /** The name the Recovery tool is saved under. */
 export const FLUENT_RECOVERY_TOOL_FILE_NAME = "fluent-aa-recovery.html";
@@ -8,7 +8,7 @@ export const FLUENT_RECOVERY_TOOL_FILE_NAME = "fluent-aa-recovery.html";
  * funds. Public details only. The field names are the Recovery tool's file format, version 1,
  * where `account` is the Fluent ID and `owner` its Signer.
  */
-export type FluentRecoveryData = RecoveryBackup;
+export type FluentRecoveryData = RecoveryData;
 
 /**
  * Returns the Recovery data of a Fluent ID on a Fluent chain, or `undefined` where the Recovery
@@ -23,9 +23,9 @@ export function createFluentRecoveryData(params: {
   const { chainId, fluentIdAddress, signerAddress } = params;
   if (!fluentIdAddress || !signerAddress) return undefined;
   try {
-    return createBackup(chainId, fluentIdAddress, signerAddress);
+    return createRecoveryData(chainId, fluentIdAddress, signerAddress);
   } catch {
-    // `createBackup` throws for exactly the files the Recovery tool refuses to open.
+    // `createRecoveryData` throws for exactly the files the Recovery tool refuses to open.
     return undefined;
   }
 }

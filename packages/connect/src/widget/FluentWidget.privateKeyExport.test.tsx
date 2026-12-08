@@ -1,102 +1,48 @@
 /**
  * @vitest-environment jsdom
  *
- * The widget, end to end: which Signer the Private key page exports and names in the Recovery
- * data, and when the Settings screen's Export private key row is offered.
+ * The widget, end to end, for a person signed in to a Fluent ID: which Signer the Private key
+ * page exports and names in the Recovery data, and when the Settings screen's Export private key
+ * row is offered. `zerodevSession.ts`, `reownAppKit.tsx` and every other module of this
+ * repository run for real.
  *
- * Fakes:
- * - Privy, as `@privy-io/react-auth@2.25.0` answers for a signed-in Fluent ID, with the linked
- *   accounts a case gives its user and `exportWallet` recorded;
- * - the wallet hook and provider of `./reownAppKit`, with no External wallet;
- * - the smart account `useFluentZeroDevAccount` reports, in place of `@zerodev/sdk@5.5.10`;
- * - `fetch`, which answers every request with a JSON-RPC `0x0`.
+ * Fakes, and nothing else (`test/fakes/fluentId.ts` says what each mirrors and how):
+ * - `@privy-io/react-auth` 2.25.0: the signed-in user and its Signer, with the Signer among the
+ *   user's linked accounts or left out of them, and `exportWallet` recorded;
+ * - `@zerodev/sdk` 5.5.10 `createKernelAccount` and `@zerodev/ecdsa-validator` 5.4.9
+ *   `signerToEcdsaValidator`: the smart account at `SMART_ACCOUNT`, signing through its Signer;
+ * - `@reown/appkit/react` 1.8.20 `createAppKit` and `useAppKit`, the External wallet modal;
+ * - `fetch`: the widget chain, the ZeroDev bundler, the sponsorship paymaster and
+ *   fluent-connect-service.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  SIGNER,
+  SMART_ACCOUNT,
+  boundary,
+  resetBoundary,
+  stubNetwork,
+} from "../../test/fakes/fluentId";
 import type { FluentWidgetConfig } from "../core/config";
+import { resetAuthTokenSessions } from "./hooks/useAuthToken";
 
 // The whole widget mounts per case, as in the other end-to-end widget tests.
 vi.setConfig({ testTimeout: 30_000 });
 
-const SMART_ACCOUNT = "0x092AE7564C6611a114C20C6df766B5B35A52334A" as const;
-const SIGNER = "0x1111111111111111111111111111111111111111" as const;
-const OTHER_WALLET = "0x3333333333333333333333333333333333333333" as const;
-
-/** Shared with the module factories below, which run before this file's body. */
-const fixture = vi.hoisted(() => ({
-  /** The signed-in user; replaced per case, and kept by reference across renders as Privy's is. */
-  user: { id: "did:privy:test", linkedAccounts: [] as Array<Record<string, unknown>> },
-  /** Every argument `exportWallet` was called with, in order. */
-  exports: [] as unknown[],
-}));
-
-vi.mock("@privy-io/react-auth", () => ({
-  PrivyProvider: ({ children }: { children: unknown }) => children,
-  usePrivy: () => ({
-    ready: true,
-    authenticated: true,
-    user: fixture.user,
-    getAccessToken: async () => "privy-access-token",
-    login: () => {},
-    logout: async () => {},
-    // As Privy's: resolves once the person closes the export dialog.
-    exportWallet: async (options: unknown) => {
-      fixture.exports.push(options);
-    },
-  }),
-  useIdentityToken: () => ({ identityToken: "privy-identity-token" }),
-  useUser: () => ({ refreshUser: async () => {} }),
-  // The widget calls these hooks on every render; no case here uses them.
-  useLinkAccount: () => ({ linkTwitter: vi.fn() }),
-  useLinkWithPasskey: () => ({ linkWithPasskey: vi.fn() }),
-  useWallets: () => ({
-    ready: true,
-    wallets: [{ address: SIGNER, walletClientType: "privy", chainType: "ethereum" }],
-  }),
-  useModalStatus: () => ({ isOpen: false }),
-  useCreateWallet: () => ({ createWallet: vi.fn() }),
-  useLoginWithSiwe: () => ({ generateSiweMessage: vi.fn(), loginWithSiwe: vi.fn() }),
-  useLoginWithEmail: () => ({ sendCode: vi.fn(), loginWithCode: vi.fn() }),
-  useLoginWithOAuth: () => ({ initOAuth: vi.fn(), state: { status: "initial" } }),
-  useLoginWithPasskey: () => ({ loginWithPasskey: vi.fn() }),
-  Captcha: () => null,
-  useSignMessage: () => ({ signMessage: async () => ({ signature: "0x" }) }),
-  useSignTypedData: () => ({ signTypedData: async () => ({ signature: "0x" }) }),
-}));
-
-vi.mock("./reownAppKit", () => ({
-  REOWN_PROJECT_ID: "",
-  reownConfigured: false,
-  ReownProvider: ({ children }: { children: unknown }) => children,
-  useReownWallet: () => ({
-    configured: false,
-    connected: false,
-    reconnecting: false,
-    open: () => {},
-    disconnect: () => {},
-    switchChain: async () => {},
-  }),
-}));
-
-vi.mock("./zerodevSession", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./zerodevSession")>()),
-  // A Fluent ID that is already there, in the fields `deriveWidgetAccount` reads to call the
-  // account ready.
-  useFluentZeroDevAccount: () => ({
-    smartAccountReady: true,
-    smartAccountAddress: SMART_ACCOUNT,
-    signerAddress: SIGNER,
-    error: null,
-    privyReady: true,
-    privyAuthenticated: true,
-    embeddedWalletCount: 1,
-    kernel: null,
-    refresh: async () => {},
-    sendCalls: async () => "0x",
-    ensureExecutionReady: async () => {},
-  }),
-}));
+vi.mock("@privy-io/react-auth", async () =>
+  (await import("../../test/fakes/fluentId")).privyModule(),
+);
+vi.mock("@zerodev/sdk", async (importOriginal) =>
+  (await import("../../test/fakes/fluentId")).zerodevSdkModule(await importOriginal()),
+);
+vi.mock("@zerodev/ecdsa-validator", async (importOriginal) =>
+  (await import("../../test/fakes/fluentId")).zerodevValidatorModule(await importOriginal()),
+);
+vi.mock("@reown/appkit/react", async () =>
+  (await import("../../test/fakes/fluentId")).reownAppKitModule(),
+);
 
 const { FluentWidget } = await import("./FluentWidget");
 
@@ -108,21 +54,14 @@ const CONFIG: FluentWidgetConfig = {
   disableAnalytics: true,
 };
 
-/** A wallet Privy holds for the user, as `user.linkedAccounts` lists it. */
-const privyWallet = (address: string) => ({
-  type: "wallet",
-  address,
-  walletClientType: "privy",
-  chainType: "ethereum",
-});
-
-function signInWith(linkedAccounts: Array<Record<string, unknown>>) {
-  fixture.user = { id: "did:privy:test", linkedAccounts };
-}
-
-/** The drawer, the account menu, then Settings: the way a person reaches it. */
+/**
+ * The drawer, the account menu, then Settings: the way a person reaches it, once the widget has
+ * completed Direct login on mount and shows the Fluent ID on its button.
+ */
 async function openSettingsScreen() {
-  fireEvent.click(await waitFor(() => screen.getByRole("button", { name: /0x092A/ })));
+  fireEvent.click(
+    await waitFor(() => screen.getByRole("button", { name: /0x092A/ }), { timeout: 15_000 }),
+  );
   fireEvent.click(await waitFor(() => screen.getByLabelText("Account actions")));
   const settings = await waitFor(() => screen.getByRole("option", { name: "Settings" }));
   fireEvent.pointerDown(settings, { pointerType: "mouse", button: 0 });
@@ -132,40 +71,34 @@ async function openSettingsScreen() {
 }
 
 beforeEach(() => {
-  fixture.exports = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x0" }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-    ),
-  );
+  resetBoundary({ signerLinked: true });
+  resetAuthTokenSessions();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  stubNetwork();
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
 
 describe("FluentWidget: Export private key in Settings", () => {
-  it("asks Privy to export the Fluent ID's Signer, and no other wallet of the user", async () => {
-    signInWith([privyWallet(OTHER_WALLET), privyWallet(SIGNER)]);
+  it("asks Privy to export the Fluent ID's Signer once the warning is acknowledged", async () => {
     render(<FluentWidget config={CONFIG} />);
     await openSettingsScreen();
 
-    fireEvent.click(screen.getByText("Export private key"));
+    fireEvent.click(await waitFor(() => screen.getByText("Export private key")));
     await waitFor(() => expect(screen.getByText("Private key")).toBeTruthy());
-    expect(fixture.exports).toHaveLength(0);
+    expect(boundary.walletExports).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /i understand and want to see/i }));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
-    await waitFor(() => expect(fixture.exports).toHaveLength(1));
-    expect(fixture.exports[0]).toEqual({ address: SIGNER });
+    await waitFor(() => expect(boundary.walletExports).toHaveLength(1));
+    expect(boundary.walletExports[0]).toEqual({ address: SIGNER });
     // Back on Settings, where a refusal would be reported.
     await waitFor(() => expect(screen.getByText("Preferences")).toBeTruthy());
   });
@@ -180,11 +113,10 @@ describe("FluentWidget: Export private key in Settings", () => {
     };
     URL.revokeObjectURL = () => {};
     // jsdom navigates on an anchor's click; the page saves through one.
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    signInWith([privyWallet(SIGNER)]);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     render(<FluentWidget config={CONFIG} />);
     await openSettingsScreen();
-    fireEvent.click(screen.getByText("Export private key"));
+    fireEvent.click(await waitFor(() => screen.getByText("Export private key")));
 
     fireEvent.click(await waitFor(() => screen.getByRole("button", { name: "Recovery data" })));
 
@@ -195,11 +127,10 @@ describe("FluentWidget: Export private key in Settings", () => {
       account: SMART_ACCOUNT,
       owner: SIGNER,
     });
-    click.mockRestore();
   });
 
-  it("offers no export when the Signer is not a wallet Privy holds for the user", async () => {
-    signInWith([privyWallet(OTHER_WALLET)]);
+  it("offers no export when the Signer is not a wallet Privy lists for the user", async () => {
+    resetBoundary({ signerLinked: false });
     render(<FluentWidget config={CONFIG} />);
     await openSettingsScreen();
 

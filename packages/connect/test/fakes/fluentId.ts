@@ -95,6 +95,14 @@ export type Boundary = {
   accountDerivations: Array<Promise<void>>;
   /** How many times `createKernelAccount` was called. */
   accountDerivationCalls: number;
+  /**
+   * Whether the signed-in user's `linkedAccounts` list the Signer, as Privy lists every wallet
+   * it holds for a user. `false`, the default, leaves the list empty: the widget reads a listed
+   * Signer as one that already exists, which the cases about a Signer not created yet rule out.
+   */
+  signerLinked: boolean;
+  /** Every argument `usePrivy().exportWallet` was called with, in order. */
+  walletExports: unknown[];
 };
 
 type Endpoint = "chain" | "bundler" | "sponsorship" | "service" | "other";
@@ -117,6 +125,8 @@ function freshBoundary(): Boundary {
     signerChainAnswers: true,
     accountDerivations: [],
     accountDerivationCalls: 0,
+    signerLinked: false,
+    walletExports: [],
   };
 }
 
@@ -147,7 +157,20 @@ const signerWallet = {
 };
 
 // Built once, so they keep their identity across renders, as Privy's objects do.
-const privyUser = { id: PRIVY_USER, linkedAccounts: [] };
+const privyUser = {
+  id: PRIVY_USER,
+  linkedAccounts: [
+    {
+      type: "wallet",
+      address: SIGNER,
+      walletClientType: "privy",
+      connectorType: "embedded",
+      chainType: "ethereum",
+    },
+  ],
+};
+const privyUserWithoutSigner = { id: PRIVY_USER, linkedAccounts: [] };
+const signedInUser = () => (boundary.signerLinked ? privyUser : privyUserWithoutSigner);
 const signedOut = { ready: true, wallets: [] as unknown[] };
 const signedInWallets = { ready: true, wallets: [signerWallet] };
 const promptSign = async () => {
@@ -188,9 +211,13 @@ export function privyModule(): Record<string, unknown> {
     usePrivy: () => ({
       ready: true,
       authenticated: boundary.signedIn,
-      user: boundary.signedIn ? privyUser : null,
+      user: boundary.signedIn ? signedInUser() : null,
       getAccessToken: async () => (boundary.signedIn ? "privy-access-token" : null),
       login: noop,
+      // As Privy's: resolves once the person has closed the export dialog.
+      exportWallet: async (options: unknown) => {
+        boundary.walletExports.push(options);
+      },
       // As Privy's: the user is signed out once it resolves.
       logout: async () => {
         boundary.signedIn = false;

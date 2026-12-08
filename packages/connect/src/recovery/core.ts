@@ -22,12 +22,12 @@ import {
   initialization,
   kernelAbi,
   NETWORKS,
-  parseBackup,
+  parseRecoveryData,
   predictedAccount,
   PROFILE,
   RecoveryError,
   rootValidator,
-  type RecoveryBackup,
+  type RecoveryData,
   type RecoveryChainId,
 } from "./profile";
 
@@ -49,12 +49,12 @@ export type RecoveryAsset = {
 };
 
 export function connectRecovery(
-  recoveryBackup: RecoveryBackup,
+  recoveryData: RecoveryData,
   rpcUrl: string,
   privateKey: string,
-  chainId: RecoveryChainId = recoveryBackup.chainId,
+  chainId: RecoveryChainId = recoveryData.chainId,
 ) {
-  const backup = parseBackup(JSON.stringify(recoveryBackup));
+  const recovery = parseRecoveryData(JSON.stringify(recoveryData));
   let url: URL;
   try {
     url = new URL(rpcUrl);
@@ -76,8 +76,8 @@ export function connectRecovery(
   } catch {
     throw new RecoveryError("Invalid private key.", "key");
   }
-  if (!sameAddress(signer.address, backup.owner))
-    throw new RecoveryError("This key does not match the owner in the recovery file.", "key");
+  if (!sameAddress(signer.address, recovery.owner))
+    throw new RecoveryError("This key does not match the Signer in the Recovery data.", "key");
 
   const chain = defineChain({
     id: chainId,
@@ -95,12 +95,12 @@ export function connectRecovery(
   async function inspect() {
     if ((await client.getChainId()) !== chainId)
       throw new RecoveryError("RPC is connected to the wrong network.", "rpc");
-    const code = await client.getCode({ address: backup.account });
+    const code = await client.getCode({ address: recovery.account });
     const deployed = !!code && code !== "0x";
     if (!deployed) {
-      if (!sameAddress(predictedAccount(backup.owner), backup.account))
+      if (!sameAddress(predictedAccount(recovery.owner), recovery.account))
         throw new RecoveryError(
-          "The undeployed AA address does not match this owner and configuration.",
+          "The undeployed Fluent ID's address does not match this Signer and configuration.",
         );
       const implementation = await client.readContract({
         address: PROFILE.factory,
@@ -112,11 +112,11 @@ export function connectRecovery(
     } else {
       const [implementation, root, owner, entryPoint] = await Promise.all([
         client.getStorageAt({
-          address: backup.account,
+          address: recovery.account,
           slot: implementationSlot,
         }),
         client.readContract({
-          address: backup.account,
+          address: recovery.account,
           abi: kernelAbi,
           functionName: "rootValidator",
         }),
@@ -124,10 +124,10 @@ export function connectRecovery(
           address: PROFILE.validator,
           abi: validatorAbi,
           functionName: "ecdsaValidatorStorage",
-          args: [backup.account],
+          args: [recovery.account],
         }),
         client.readContract({
-          address: backup.account,
+          address: recovery.account,
           abi: kernelAbi,
           functionName: "entrypoint",
         }),
@@ -137,12 +137,12 @@ export function connectRecovery(
           "This account uses a different Kernel implementation. Recovery is stopped.",
         );
       if (!sameAddress(root, rootValidator) || !sameAddress(owner, signer.address))
-        throw new RecoveryError("This key is no longer the AA account's root owner.", "key");
+        throw new RecoveryError("This key is no longer the Fluent ID's Signer.", "key");
       if (!sameAddress(entryPoint, PROFILE.entryPoint))
         throw new RecoveryError("Unsupported EntryPoint.");
     }
     const [balance, ownerBalance] = await Promise.all([
-      client.getBalance({ address: backup.account }),
+      client.getBalance({ address: recovery.account }),
       client.getBalance({ address: signer.address }),
     ]);
     return { deployed, balance, ownerBalance };
@@ -154,10 +154,14 @@ export function connectRecovery(
         address: null,
         symbol: "ETH",
         decimals: 18,
-        balance: await client.getBalance({ address: backup.account }),
+        balance: await client.getBalance({ address: recovery.account }),
       };
     }
-    if (!isAddress(token) || sameAddress(token, zeroAddress) || sameAddress(token, backup.account))
+    if (
+      !isAddress(token) ||
+      sameAddress(token, zeroAddress) ||
+      sameAddress(token, recovery.account)
+    )
       throw new RecoveryError("Enter an ERC-20 contract address.", "token");
     const address = getAddress(token);
     const [balance, decimals, symbol] = await Promise.all([
@@ -165,7 +169,7 @@ export function connectRecovery(
         address,
         abi: erc20Abi,
         functionName: "balanceOf",
-        args: [backup.account],
+        args: [recovery.account],
       }),
       client.readContract({ address, abi: erc20Abi, functionName: "decimals" }),
       client.readContract({ address, abi: erc20Abi, functionName: "symbol" }).catch(() => "ERC-20"),
@@ -195,7 +199,7 @@ export function connectRecovery(
     const fee = gas * (price.type === "eip1559" ? price.maxFeePerGas : price.gasPrice);
     if ((await client.getBalance({ address: signer.address })) < fee)
       throw new RecoveryError(
-        `Send ETH to the owner address ${signer.address} for gas. This operation needs up to ${formatUnits(fee, 18)} ETH.`,
+        `Send ETH to the Signer's address ${signer.address} for gas. This operation needs up to ${formatUnits(fee, 18)} ETH.`,
       );
     let submitted = false;
     return {
@@ -211,7 +215,7 @@ export function connectRecovery(
         await validate();
         await client.call({ ...request, account: signer.address });
         if ((await client.getBalance({ address: signer.address })) < fee)
-          throw new RecoveryError("The owner address no longer has enough ETH for gas.");
+          throw new RecoveryError("The Signer's address no longer has enough ETH for gas.");
         if (price.type === "eip1559") {
           const { baseFeePerGas } = await client.getBlock();
           if ((baseFeePerGas ?? 0n) > price.maxFeePerGas)
@@ -239,17 +243,17 @@ export function connectRecovery(
 
   async function prepareActivation() {
     const state = await inspect();
-    if (state.deployed) throw new RecoveryError("The AA account is already active.");
+    if (state.deployed) throw new RecoveryError("The Fluent ID is already active.");
     return prepare(
       {
         to: PROFILE.factory,
         data: encodeFunctionData({
           abi: factoryAbi,
           functionName: "createAccount",
-          args: [initialization(backup.owner), toHex(0n, { size: 32 })],
+          args: [initialization(recovery.owner), toHex(0n, { size: 32 })],
         }),
       },
-      `Activate existing AA account ${backup.account}. No assets will be transferred.`,
+      `Activate existing Fluent ID ${recovery.account}. No assets will be transferred.`,
       async () => {
         await inspect();
       },
@@ -258,14 +262,14 @@ export function connectRecovery(
 
   async function prepareTransfer(token: string, recipient: string, amount: string) {
     const state = await inspect();
-    if (!state.deployed) throw new RecoveryError("Activate the AA account first.");
+    if (!state.deployed) throw new RecoveryError("Activate the Fluent ID first.");
     if (
       !isAddress(recipient) ||
       sameAddress(recipient, zeroAddress) ||
-      sameAddress(recipient, backup.account)
+      sameAddress(recipient, recovery.account)
     )
       throw new RecoveryError(
-        "Enter a recipient different from the AA account and the zero address.",
+        "Enter a recipient different from the Fluent ID and the zero address.",
         "recipient",
       );
     const to = getAddress(recipient);
@@ -282,7 +286,7 @@ export function connectRecovery(
       );
     const value = parseUnits(amount, asset.decimals);
     if (value <= 0n || value > asset.balance)
-      throw new RecoveryError("The amount exceeds the AA balance or is zero.", "amount");
+      throw new RecoveryError("The amount exceeds the Fluent ID's balance or is zero.", "amount");
     const tokenCall = asset.address
       ? encodeFunctionData({
           abi: erc20Abi,
@@ -293,10 +297,10 @@ export function connectRecovery(
     const validate = async () => {
       await inspect();
       if (value > (await readAsset(token)).balance)
-        throw new RecoveryError("The AA balance changed. Review the transfer again.");
+        throw new RecoveryError("The Fluent ID's balance changed. Review the transfer again.");
       if (asset.address) {
         const result = await client.call({
-          account: backup.account,
+          account: recovery.account,
           to: asset.address,
           data: tokenCall,
         });
@@ -311,14 +315,14 @@ export function connectRecovery(
     ]);
     return prepare(
       {
-        to: backup.account,
+        to: recovery.account,
         data: encodeFunctionData({
           abi: kernelAbi,
           functionName: "execute",
           args: [toHex(0n, { size: 32 }), execution],
         }),
       },
-      `Transfer ${formatUnits(value, asset.decimals)} ${asset.symbol} from AA ${backup.account} to ${to}.${asset.address ? `\nToken contract: ${asset.address}` : ""}`,
+      `Transfer ${formatUnits(value, asset.decimals)} ${asset.symbol} from Fluent ID ${recovery.account} to ${to}.${asset.address ? `\nToken contract: ${asset.address}` : ""}`,
       validate,
     );
   }

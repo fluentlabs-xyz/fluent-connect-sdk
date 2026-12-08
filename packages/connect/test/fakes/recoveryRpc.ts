@@ -17,7 +17,7 @@ export const nonceOf = (raw: Hex) => parseTransaction(raw).nonce ?? 0;
 const selector = (name: string) => toFunctionSelector(`function ${name}`);
 
 /**
- * A chain with the recovery contracts and one AA account, answering JSON-RPC
+ * A chain with the recovery contracts and one Fluent ID, answering JSON-RPC
  * requests from memory. Tests change its state and read what was sent to it.
  */
 export function createRecoveryRpc(options: {
@@ -32,7 +32,7 @@ export function createRecoveryRpc(options: {
   const rpc = {
     ...options,
     baseFee: 10_000_000_000n,
-    /** The owner's confirmed transactions, mined here or before the test. */
+    /** The Signer's confirmed transactions, mined here or before the test. */
     nonce: 0,
     /** Off, accepted transactions stay unconfirmed until `mine` is called. */
     mining: true,
