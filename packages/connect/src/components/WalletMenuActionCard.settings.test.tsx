@@ -465,43 +465,25 @@ describe("WalletMenuActionCard: Export private key", () => {
       expect(isDisabled(screen.getByRole("button", { name: "Recovery data" }))).toBe(true);
     });
 
-    it("fetches the Recovery tool and saves it as one HTML file", async () => {
+    it("saves the Recovery tool this package ships as one HTML file, and asks no host for it", async () => {
       stubDownloads();
-      const TOOL_URL = "https://connect.fluent.xyz/aa-recovery.html";
-      let toolRequests = 0;
-      // The card's own balance and price reads go through the same `fetch` and are refused.
+      const requested: string[] = [];
+      // The card's own balance and price reads go through `fetch` and are refused here.
       vi.stubGlobal("fetch", async (url: unknown) => {
-        if (String(url) !== TOOL_URL) throw new TypeError("Failed to fetch");
-        toolRequests += 1;
-        return new Response("<!doctype html><title>Recovery</title>", { status: 200 });
+        requested.push(String(url));
+        throw new TypeError("Failed to fetch");
       });
       openPrivateKeyPage(recoveryData);
 
       fireEvent.click(screen.getByRole("button", { name: "Recovery tool" }));
 
       await waitFor(() => expect(saved).toHaveLength(1));
-      expect(toolRequests).toBe(1);
       expect(saved.map(({ name }) => name)).toEqual(["fluent-aa-recovery.html"]);
-      expect(await saved[0]?.file.text()).toContain("<title>Recovery</title>");
-    });
-
-    it("opens the Recovery tool in a tab when its download is refused", async () => {
-      stubDownloads();
-      vi.stubGlobal("fetch", async () => {
-        throw new TypeError("Failed to fetch");
-      });
-      const opened: string[] = [];
-      vi.stubGlobal("open", (url: string) => {
-        opened.push(url);
-        return {};
-      });
-      openPrivateKeyPage(recoveryData);
-
-      fireEvent.click(screen.getByRole("button", { name: "Recovery tool" }));
-
-      await waitFor(() => expect(opened).toEqual(["https://connect.fluent.xyz/aa-recovery.html"]));
-      expect(saved).toHaveLength(0);
-      expect(screen.queryByRole("status")).toBeNull();
+      const html = (await saved[0]?.file.text()) ?? "";
+      expect(html.startsWith("<!doctype html>")).toBe(true);
+      expect(html).toContain("fluent-aa-recovery");
+      expect(html).not.toContain("/* RECOVERY_SCRIPT */");
+      expect(requested.filter((url) => url.includes("recovery"))).toEqual([]);
     });
   });
 });

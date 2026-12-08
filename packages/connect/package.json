@@ -48,6 +48,12 @@
     "./styles.css": "./dist/fluent-connect.css",
     "./package.json": "./package.json"
   },
+  "imports": {
+    "#recovery-tool": {
+      "types": "./dist/recoveryTool.d.ts",
+      "default": "./dist/recoveryTool.js"
+    }
+  },
   "files": [
     "dist",
     "docs",
@@ -57,7 +63,7 @@
   ],
   "scripts": {
     "build": "pnpm run build:js && pnpm run build:css",
-    "build:js": "tsup",
+    "build:js": "tsup && node ./scripts/build-recovery-tool.mjs",
     "build:css": "tailwindcss -i ./src/styles/globals.css -o ./dist/fluent-connect.css --minify && pnpm run copy:fonts",
     "copy:fonts": "node -e \"require('node:fs').cpSync('src/styles/fonts', 'dist/fonts', { recursive: true })\"",
     "dev": "tsup --watch --clean=false",

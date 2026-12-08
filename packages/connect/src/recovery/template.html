@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'"
+    />
+    <title>Fluent AA recovery</title>
+    <style>
+      /* RECOVERY_FONT */
+      /*
+       * The wallet's own look, inline so the saved file needs nothing else:
+       * the black page, the drawer's quiet cards (white at 5%), white primary
+       * buttons, the secondary button's 10% fill, and Inter at the drawer's
+       * sizes.
+       */
+      :root {
+        color-scheme: dark;
+        --fg: #fafafa;
+        --fg-60: rgb(250 250 250 / 60%);
+        --fg-40: rgb(250 250 250 / 40%);
+        --card: rgb(255 255 255 / 5%);
+        --line: rgb(255 255 255 / 10%);
+        --input: rgb(255 255 255 / 15%);
+        --button: rgb(255 255 255 / 10%);
+        --button-hover: rgb(255 255 255 / 16%);
+        --destructive: #ff6467;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #000;
+        color: var(--fg);
+        font:
+          14px/1.5 "Fluent Inter",
+          system-ui,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        max-width: 480px;
+        margin: auto;
+        padding: 48px 16px 64px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 500;
+        line-height: 1.2;
+      }
+      h2,
+      legend {
+        margin: 0;
+        padding: 0;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      p {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      main > p {
+        color: var(--fg-60);
+      }
+      fieldset,
+      section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+        margin: 0;
+        padding: 20px;
+        border: 0;
+        border-radius: 16px;
+        background: var(--card);
+      }
+      /* A legend sits on the fieldset's border unless it floats. */
+      legend {
+        float: left;
+        width: 100%;
+        margin-bottom: 4px;
+      }
+      fieldset:disabled {
+        opacity: 0.5;
+      }
+      label {
+        display: block;
+        margin-top: 8px;
+        color: var(--fg-60);
+      }
+      input,
+      select {
+        display: block;
+        width: 100%;
+        height: 40px;
+        padding: 0 12px;
+        border: 1px solid var(--input);
+        border-radius: 12px;
+        outline: none;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+      }
+      /* The browser insets a select's text by 4px more than an input's. */
+      select {
+        padding: 0 8px;
+      }
+      input::placeholder {
+        color: var(--fg-40);
+      }
+      input:focus-visible,
+      select:focus-visible {
+        border-color: rgb(255 255 255 / 40%);
+        box-shadow: 0 0 0 3px rgb(255 255 255 / 15%);
+      }
+      input[type="file"] {
+        height: auto;
+        padding: 8px;
+        color: var(--fg-60);
+      }
+      input[type="file"]::file-selector-button {
+        height: 28px;
+        margin-right: 10px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: 10px;
+        background: var(--button);
+        color: var(--fg);
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      button,
+      a.button {
+        display: inline-flex;
+        text-decoration: none;
+        align-items: center;
+        justify-content: center;
+        height: 40px;
+        margin: 8px 0 0;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 14px;
+        background: #fff;
+        color: #000;
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background 75ms;
+      }
+      button:hover {
+        background: rgb(255 255 255 / 80%);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .secondary {
+        background: var(--button);
+        color: var(--fg);
+      }
+      .secondary:hover {
+        background: var(--button-hover);
+      }
+      a.button.ghost {
+        align-self: flex-start;
+        gap: 4px;
+        height: 32px;
+        margin: 0 0 12px -10px;
+        padding: 0 10px 0 6px;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--fg-60);
+      }
+      a.button.ghost:hover {
+        background: var(--button);
+        color: var(--fg);
+      }
+      a {
+        color: var(--fg);
+      }
+      .muted,
+      small {
+        color: var(--fg-60);
+      }
+      small {
+        display: block;
+        margin-top: 4px;
+        font-size: 12px;
+      }
+      .notice {
+        padding: 12px;
+        border-radius: 12px;
+        background: var(--card);
+        color: var(--fg-60);
+      }
+      section .notice {
+        border: 1px solid var(--line);
+        background: transparent;
+      }
+      .field-error {
+        margin-top: -4px;
+        color: var(--destructive);
+        font-size: 12px;
+      }
+      .field-error:empty {
+        display: none;
+      }
+      input[aria-invalid="true"] {
+        border-color: var(--destructive);
+      }
+      #status,
+      #transaction {
+        color: var(--fg-60);
+      }
+      #identity,
+      #balances,
+      #review-text,
+      #transaction {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #balances,
+      #review-text {
+        font-variant-numeric: tabular-nums;
+      }
+      #clear {
+        align-self: center;
+      }
+      /* Status lines are filled as the tool works; empty, they take no gap. */
+      main > p:empty {
+        display: none;
+      }
+      [hidden] {
+        /* biome-ignore lint/complexity/noImportantStyles: `hidden` has to beat every display rule above, whatever its specificity */
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <!-- Hidden in a saved copy of this file, which has no wallet to go back to. -->
+      <a id="back" class="button ghost" href="/">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+        Back to wallet
+      </a>
+      <h1>Recover your Fluent AA account</h1>
+      <p>
+        Access the same smart-account address and transfer its ETH or ERC-20
+        tokens to another wallet. No Fluent or Privy sign-in is used.
+      </p>
+      <p class="notice">
+        Save this HTML file and your recovery JSON before you need them. This
+        file works locally; an internet connection and a working RPC of the
+        network you choose are still required. Your private key stays in memory
+        on this device and is never sent to the RPC or saved by this tool. Use a
+        trusted copy of this file.
+      </p>
+      <fieldset id="setup">
+        <legend>1. Open your account</legend>
+        <label for="backup">Recovery JSON</label
+        ><input id="backup" type="file" accept=".json,application/json" />
+        <p id="backup-error" class="field-error" role="alert"></p>
+        <!-- Pre-wrapped for the account lines it later shows, so kept on one line. -->
+        <p id="identity" class="muted">Select the recovery file downloaded with your private key.</p>
+        <label for="network">Network</label
+        ><select id="network" autocomplete="off"></select>
+        <small>
+          If you sent funds to your Fluent ID address on Ethereum, choose Ethereum mainnet.
+          Gas is paid in ETH by the owner address on the network you choose.
+        </small>
+        <label for="rpc">Network RPC URL</label
+        ><input
+          id="rpc"
+          type="url"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="https://rpc…"
+        />
+        <p id="rpc-error" class="field-error" role="alert"></p>
+        <small
+          >You can use another RPC for the same network if the default is
+          unavailable.</small
+        >
+        <label for="key">Exported owner private key</label
+        ><input
+          id="key"
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="0x…"
+        />
+        <p id="key-error" class="field-error" role="alert"></p>
+        <button id="connect" type="button">Verify and open account</button>
+        <p id="setup-error" class="field-error" role="alert"></p>
+      </fieldset>
+      <section id="account" hidden>
+        <h2>Your AA account</h2>
+        <p id="balances"></p>
+        <p class="notice" id="gas-note"></p>
+        <button id="activate" type="button">Review account activation</button>
+        <button id="refresh" type="button" class="secondary">
+          Refresh balances
+        </button>
+        <p id="account-error" class="field-error" role="alert"></p>
+      </section>
+      <fieldset id="transfer" disabled>
+        <legend>2. Transfer from AA</legend>
+        <label for="token">ERC-20 contract (leave empty for ETH)</label
+        ><input
+          id="token"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Native ETH or 0x…"
+        />
+        <p id="token-error" class="field-error" role="alert"></p>
+        <button id="load-token" type="button" class="secondary">
+          Read token balance
+        </button>
+        <p id="asset" class="muted"></p>
+        <label for="recipient">Recipient wallet address</label
+        ><input
+          id="recipient"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="0x…"
+        />
+        <p id="recipient-error" class="field-error" role="alert"></p>
+        <label for="amount">Amount</label
+        ><input
+          id="amount"
+          type="text"
+          inputmode="decimal"
+          autocomplete="off"
+          placeholder="0.0"
+        />
+        <p id="amount-error" class="field-error" role="alert"></p>
+        <button id="max" type="button" class="secondary">
+          Use full AA balance
+        </button>
+        <button id="prepare" type="button">Review transfer</button>
+        <p id="transfer-error" class="field-error" role="alert"></p>
+        <small
+          >Each ERC-20 is transferred separately. NFTs and nonstandard tokens
+          are not supported. Check the network and recipient before
+          confirming.</small
+        >
+      </fieldset>
+      <section id="review" hidden>
+        <h2>3. Confirm transaction</h2>
+        <p id="review-text"></p>
+        <button id="send" type="button">Confirm and send</button
+        ><button id="cancel" type="button" class="secondary">Cancel</button>
+      </section>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p id="transaction"></p>
+      <button id="clear" type="button" class="secondary">Clear fields</button>
+    </main>
+    <script>
+      /* RECOVERY_SCRIPT */
+    </script>
+  </body>
+</html>

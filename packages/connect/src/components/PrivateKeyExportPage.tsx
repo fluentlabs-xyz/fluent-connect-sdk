@@ -1,9 +1,8 @@
 import { Check, ChevronDown, Download, TriangleAlert } from "lucide-react";
-import { useState, type MouseEvent } from "react";
+import { useState } from "react";
 
 import {
   FLUENT_RECOVERY_TOOL_FILE_NAME,
-  FLUENT_RECOVERY_TOOL_URL,
   getFluentRecoveryDataFileName,
   type FluentRecoveryData,
 } from "../core/recoveryData";
@@ -44,24 +43,17 @@ export function PrivateKeyExportPage({ recoveryData, onContinue }: PrivateKeyExp
   const [toolBusy, setToolBusy] = useState(false);
   const [toolError, setToolError] = useState<string | null>(null);
 
-  // Fetched and saved, because `download` on a link to another origin is ignored. Where the
-  // fetch is refused (offline, an App's `connect-src`), the tool opens in a tab to save from.
-  const downloadRecoveryTool = async (event: MouseEvent<HTMLElement>) => {
-    event.preventDefault();
+  // The page this package was built with, loaded on the press: the file a person pastes their
+  // key into is the one the installed version shipped, and no host can serve another.
+  const downloadRecoveryTool = async () => {
     if (toolBusy) return;
     setToolError(null);
     setToolBusy(true);
     try {
-      const response = await fetch(FLUENT_RECOVERY_TOOL_URL);
-      if (!response.ok) throw new Error(`Recovery tool answered ${response.status}`);
-      saveFile(await response.blob(), FLUENT_RECOVERY_TOOL_FILE_NAME);
+      const { default: html } = await import("#recovery-tool");
+      saveFile(new Blob([html], { type: "text/html" }), FLUENT_RECOVERY_TOOL_FILE_NAME);
     } catch {
-      const tab = globalThis.window?.open(
-        FLUENT_RECOVERY_TOOL_URL,
-        "_blank",
-        "noopener,noreferrer",
-      );
-      if (!tab) setToolError("Could not download the recovery tool. Try again.");
+      setToolError("Could not load the recovery tool. Try again.");
     } finally {
       setToolBusy(false);
     }
@@ -132,10 +124,8 @@ export function PrivateKeyExportPage({ recoveryData, onContinue }: PrivateKeyExp
             </Button>
             <Button
               variant="secondary"
-              href={FLUENT_RECOVERY_TOOL_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(event) => void downloadRecoveryTool(event)}
+              disabled={toolBusy}
+              onClick={() => void downloadRecoveryTool()}
             >
               <Download aria-hidden />
               Recovery tool

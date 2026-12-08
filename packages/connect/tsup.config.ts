@@ -23,6 +23,9 @@ const external = [
   "@base-ui/react",
   "lucide-react",
   "posthog-js",
+  // The Recovery tool, which `scripts/build-recovery-tool.mjs` writes beside the entries: left
+  // a live `import("#recovery-tool")`, so its 360 KB load only when a person asks for the tool.
+  "#recovery-tool",
 ];
 
 /** The source specifier of the Buffer polyfill, and the dist file it must point at. */

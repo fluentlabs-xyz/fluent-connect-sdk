@@ -2,26 +2,24 @@ import { getValidatorAddress } from "@zerodev/ecdsa-validator";
 import { getEntryPoint, KERNEL_V3_3, KernelVersionToAddressesMap } from "@zerodev/sdk/constants";
 import { describe, expect, it } from "vitest";
 
-import {
-  createFluentRecoveryData,
-  FLUENT_RECOVERY_ACCOUNT_PROFILE,
-  getFluentRecoveryDataFileName,
-} from "./recoveryData";
+import { PROFILE } from "../recovery/profile";
+import { createFluentRecoveryData, getFluentRecoveryDataFileName } from "./recoveryData";
 
 const FLUENT_ID = "0x092AE7564C6611a114C20C6df766B5B35A52334A";
 const SIGNER = "0x1111111111111111111111111111111111111111";
 
-describe("the Recovery data's account profile", () => {
+describe("the Recovery tool's account profile", () => {
   it("names the Kernel, EntryPoint and validator the widget builds a Fluent ID with", () => {
     const entryPoint = getEntryPoint("0.7");
     const kernel = KernelVersionToAddressesMap[KERNEL_V3_3];
 
-    expect(FLUENT_RECOVERY_ACCOUNT_PROFILE).toEqual({
+    expect(PROFILE).toEqual({
       kernelVersion: KERNEL_V3_3,
       entryPoint: entryPoint.address,
       implementation: kernel.accountImplementationAddress,
       factory: kernel.factoryAddress,
       validator: getValidatorAddress(entryPoint, KERNEL_V3_3),
+      initCodeHash: kernel.initCodeHash,
       index: "0",
     });
   });
@@ -41,7 +39,12 @@ describe("createFluentRecoveryData", () => {
       chainId,
       account: FLUENT_ID,
       owner: SIGNER,
-      ...FLUENT_RECOVERY_ACCOUNT_PROFILE,
+      kernelVersion: PROFILE.kernelVersion,
+      entryPoint: PROFILE.entryPoint,
+      implementation: PROFILE.implementation,
+      factory: PROFILE.factory,
+      validator: PROFILE.validator,
+      index: PROFILE.index,
     });
   });
 
