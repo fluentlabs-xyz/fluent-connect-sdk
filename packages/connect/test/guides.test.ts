@@ -546,6 +546,7 @@ describe("the guides ship in docs/ and link only to what ships", () => {
       "docs/guides/sponsorship.md",
       "docs/guides/transactions.md",
       "docs/internal.md",
+      "docs/session-keys-stage-2a.md",
       "docs/upgrading-0.5.md",
     ]);
     const manifest = JSON.parse(readDoc("package.json")) as { files: string[] };

@@ -110,6 +110,7 @@ import { useExternalWalletAnalytics } from "./hooks/useExternalWalletAnalytics";
 import { useConnectStatus } from "./hooks/useConnectStatus";
 import { useAccountMenu } from "./hooks/useAccountMenu";
 import { useAuthToken, type AuthTokenState } from "./hooks/useAuthToken";
+import { useSessionKeyAuth } from "./hooks/useSessionKeyAuth";
 import { useUserSettings, type UserSettingsRef } from "./hooks/useUserSettings";
 import { FluentAccountDrawer } from "./components/FluentAccountDrawer";
 import { FluentBalanceObserver } from "./FluentBalanceObserver";
@@ -338,6 +339,8 @@ export function FluentWidgetContent({
   appQueryClient,
 }: FluentWidgetContentProps) {
   const internalWallet = useReownWallet();
+  // The App's own session, with the session key opt-in on; `null` with it off.
+  const sessionKeyAuth = useSessionKeyAuth();
   const isMobile = useIsMobile();
   const resolvedConfig = useMemo(() => resolveFluentWidgetConfig(config), [config]);
   // The sponsorship paymaster authenticates with an Auth token, which `useAuthToken` below mints
@@ -535,6 +538,9 @@ export function FluentWidgetContent({
       : null,
     sessionSmartAccountAddress: session?.wallet?.smartAccountAddress,
     walletUserPrivySession,
+    sessionKeyAccount: sessionKeyAuth
+      ? { restored: sessionKeyAuth.restored, address: sessionKeyAuth.account }
+      : undefined,
   });
   const walletConnected = Boolean(activeWallet?.connected);
   // The External wallet as the App is told of it: connected only while it is the Widget account.
@@ -653,7 +659,14 @@ export function FluentWidgetContent({
         // First: its local half is synchronous, so no renewal still out can store a token again.
         // Its slow half, the revoke at the service, is what the App's `disconnect()` awaits. It
         // never rejects, so the teardown below runs whatever the service answers.
-        authSessionEnded = endAuthSessionRef.current?.() ?? Promise.resolve();
+        authSessionEnded = Promise.all([
+          endAuthSessionRef.current?.(),
+          // The App's session under the opt-in; unlike the call above it rejects, after its
+          // local cleanup, when the service did not end the session.
+          sessionKeyAuth?.endSession(),
+        ]).then(() => undefined);
+        // Re-login does not wait for it, and its failure is the App's to read, not this one's.
+        if (!awaitAuthSession) authSessionEnded.catch(() => undefined);
         setAccountOpen(false);
         setSession(null);
         resetInitialization();
@@ -698,6 +711,7 @@ export function FluentWidgetContent({
       logout,
       resetInitialization,
       resolvedConfig.network,
+      sessionKeyAuth,
       setAccountOpen,
       setDirectAuthRequested,
       setSession,
@@ -1051,6 +1065,7 @@ export function FluentWidgetContent({
     confirmSignature,
     refreshBalances,
     track,
+    appAccountRefusal: sessionKeyAuth?.refusal ?? null,
   });
 
   // Transfers the widget has sent and is still waiting on. Held above the
@@ -1246,7 +1261,11 @@ export function FluentWidgetContent({
     });
   }, [refreshUser]);
 
-  const { getAuthToken, requestSponsorshipToken, endAuthSession } = useAuthToken(
+  const {
+    getAuthToken: getWidgetAuthToken,
+    requestSponsorshipToken,
+    endAuthSession,
+  } = useAuthToken(
     {
       publicApiUrl: resolvedConfig.publicApiUrl,
       appId: resolvedConfig.appId,
@@ -1261,6 +1280,12 @@ export function FluentWidgetContent({
     },
     authTokenState,
   );
+  // Under the opt-in, the App account's Auth token comes from the App's own session; an External
+  // wallet that is the Widget account still signs in with its Sign-in challenge.
+  const getAuthToken =
+    sessionKeyAuth && widgetAccount.type !== "eoa"
+      ? sessionKeyAuth.getAuthToken
+      : getWidgetAuthToken;
 
   // ── Linking X ──────────────────────────────────────────────────────────────────────────
   // The adapter half of `linkX()`: the Privy hooks and the return gate. The action itself is
@@ -2165,7 +2190,8 @@ export function FluentWidgetContent({
             walletUserPrivySession={walletUserPrivySession}
             signInRefusal={directLoginSignInRefusal}
             config={config}
-            loginError={loginError ?? smartAccount.error?.message}
+            loginError={loginError ?? sessionKeyAuth?.loginError ?? smartAccount.error?.message}
+            onWalletLogin={sessionKeyAuth?.startLogin}
             track={track}
             onExternalWalletSelected={() => {
               externalWalletAnalytics.current.intent = true;

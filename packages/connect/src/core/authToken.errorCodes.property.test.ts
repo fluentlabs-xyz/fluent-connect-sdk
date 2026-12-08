@@ -55,6 +55,8 @@ const AUTH_ERROR_CODES = {
   user_rejected: true,
   linked_to_another_user: true,
   link_failed: true,
+  consent_required: true,
+  unsupported_host: true,
 } as const satisfies Record<FluentAuthErrorCode, true>;
 
 const SDK_CODES = Object.keys(AUTH_ERROR_CODES);

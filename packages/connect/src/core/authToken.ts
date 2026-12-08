@@ -1,11 +1,12 @@
 import { fluentMainnet, fluentTestnet } from "@fluent.xyz/connect-sdk";
 import { BaseError, type WalletClient } from "viem";
 
-import { HttpError, postJson } from "../utils/postJson";
+import { HttpError, postJson, requestJson } from "../utils/postJson";
 
 /**
  * The reason `getAuthToken()`, `linkX()`, `widget.signMessage()` or `widget.signTypedData()`
- * was refused; the two signing calls throw only `not_connected` and `root_signer_required`.
+ * was refused; the two signing calls throw only `not_connected` and `root_signer_required`, and
+ * with the experimental `sessionKeys` on, `consent_required` and `unsupported_host`.
  * The codes are the SDK's own, named for the product rather than for a vendor or a mechanism:
  * the SDK maps a service's code to one of them before it reaches the App, and a service code
  * the SDK does not name reaches `getAuthToken()` as `service_refused` and `linkX()` as
@@ -37,6 +38,9 @@ export type FluentAuthErrorCode =
   | "login_credential_missing"
   | "origin_mismatch"
   | "request_failed"
+  // client-side, the session key opt-in (`FluentWidgetConfig.sessionKeys`)
+  | "consent_required"
+  | "unsupported_host"
   // the service refused with a code this SDK does not name; the message carries that code
   | "service_refused"
   // client-side, linking an X account (`linkX()`)
@@ -350,6 +354,85 @@ export async function revokeAuthToken(params: {
   try {
     await postJson<unknown>(`${params.publicApiUrl}/auth/revoke`, {
       refreshToken: params.refreshToken,
+    });
+  } catch (err) {
+    throw toAuthError(err);
+  }
+}
+
+/** What `POST /auth/token` answers for a redeemed Wallet login code. */
+export type FluentLoginCodeRedemption = {
+  /** The App account the wallet signed the person in to. */
+  account: `0x${string}`;
+  /** The first Auth token of the new Service session. */
+  token: string;
+  /** The refresh credential of that Service session; the answer carries no expiry for it. */
+  refreshToken: string;
+};
+
+/**
+ * Redeems the one-time code a Wallet login returned to the App for the Service session it opens,
+ * with the PKCE verifier its challenge was made from. The browser sends the App's origin, which
+ * the service compares with the origin the code was issued for; no bearer credential is sent.
+ *
+ * @throws `FluentAuthError` with `code` `request_failed` when the request does not reach the
+ * service or its answer lacks the account, the token or the refresh credential, a code the
+ * service answered with for a refusal it names, or `service_refused` for one it does not.
+ */
+export async function redeemLoginCode(params: {
+  publicApiUrl: string;
+  code: string;
+  codeVerifier: string;
+}): Promise<FluentLoginCodeRedemption> {
+  let raw: unknown;
+  try {
+    raw = await postJson<unknown>(`${params.publicApiUrl}/auth/token`, {
+      code: params.code,
+      code_verifier: params.codeVerifier,
+    });
+  } catch (err) {
+    throw toAuthError(err);
+  }
+  const { account, token, refresh } = (typeof raw === "object" && raw !== null ? raw : {}) as {
+    account?: unknown;
+    token?: unknown;
+    refresh?: unknown;
+  };
+  if (
+    typeof account !== "string" ||
+    !/^0x[0-9a-fA-F]{40}$/.test(account) ||
+    typeof token !== "string" ||
+    token.length === 0 ||
+    typeof refresh !== "string" ||
+    refresh.length === 0
+  ) {
+    throw new FluentAuthError(
+      "request_failed",
+      "The login code answer carried no account, Auth token or refresh credential.",
+    );
+  }
+  return { account: account as `0x${string}`, token, refreshToken: refresh };
+}
+
+/**
+ * Asks the service to delete the session grant of one session key on one chain, with the Auth
+ * token of the Service session that holds it.
+ *
+ * @throws `FluentAuthError` with `code` `request_failed` when the request does not reach the
+ * service, a code the service answered with for a refusal it names, or `service_refused` for one
+ * it does not.
+ */
+export async function deleteSessionGrant(params: {
+  publicApiUrl: string;
+  authToken: string;
+  chainId: number;
+  pubkey: string;
+}): Promise<void> {
+  const query = new URLSearchParams({ chain_id: String(params.chainId), pubkey: params.pubkey });
+  try {
+    await requestJson<unknown>(`${params.publicApiUrl}/me/grant?${query}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${params.authToken}` },
     });
   } catch (err) {
     throw toAuthError(err);

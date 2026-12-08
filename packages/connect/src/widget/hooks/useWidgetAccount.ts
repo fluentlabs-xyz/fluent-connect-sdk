@@ -34,6 +34,13 @@ export type DeriveWidgetAccountInput = {
    * restored Privy user and the stored session, so a reload reads the same. Defaults to `false`.
    */
   walletUserPrivySession?: boolean;
+  /**
+   * The App's session under the session key opt-in, present only with it on: whether it has been
+   * restored, and its App account. It stands in for the Fluent ID: connected while it has an
+   * account, restoring until it is read, and never executing, since the App account's signatures
+   * need a consent this release does not ask for.
+   */
+  sessionKeyAccount?: { restored: boolean; address?: Address };
 };
 
 export type DerivedWidgetAccount = {
@@ -72,9 +79,13 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
     wallet,
     sessionSmartAccountAddress,
     walletUserPrivySession = false,
+    sessionKeyAccount,
   } = input;
+  const appAccountAddress = sessionKeyAccount?.address;
 
-  const fluentAccountAddress = smartAccount.smartAccountAddress ?? sessionSmartAccountAddress;
+  const fluentAccountAddress = sessionKeyAccount
+    ? appAccountAddress
+    : (smartAccount.smartAccountAddress ?? sessionSmartAccountAddress);
   // A connector may report connected before its account data is available, and an External
   // wallet without a valid address of its own is not an account.
   const externalAddress =
@@ -103,16 +114,19 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
     sessionSmartAccountAddress &&
       (!smartAccount.privyReady || (smartAccount.privyAuthenticated && !walletUserPrivySession)),
   );
-  const fluentIdTakesPrecedence = fluentAccountReady || storedFluentIdLive;
+  const fluentIdTakesPrecedence = sessionKeyAccount
+    ? Boolean(appAccountAddress)
+    : fluentAccountReady || storedFluentIdLive;
   // Beside a Fluent ID the wallet only funds a Deposit: as the account it would execute and
   // sign in for an address the person is not shown.
   const externalIsAccount = externalConnected && !fluentIdTakesPrecedence;
-  const hasConnectedAccount = Boolean(externalIsAccount || fluentAccountReady);
+  const hasConnectedAccount = Boolean(externalIsAccount || fluentAccountReady || appAccountAddress);
   // The window between Privy signing in and the ZeroDev smart account being ready, which the
   // button shows as pending. Not for a wallet user's Privy session: no smart account follows
   // it, so nothing would resolve that `connecting`.
   const connecting = Boolean(
-    !hasConnectedAccount &&
+    !sessionKeyAccount &&
+      !hasConnectedAccount &&
       smartAccount.privyAuthenticated &&
       !walletUserPrivySession &&
       !smartAccount.error,
@@ -125,7 +139,8 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
     !hasConnectedAccount &&
       !connecting &&
       !smartAccount.error &&
-      (!smartAccount.privyReady || wallet?.reconnecting),
+      ((sessionKeyAccount ? !sessionKeyAccount.restored : !smartAccount.privyReady) ||
+        wallet?.reconnecting),
   );
 
   const status: FluentWidgetStatus = hasConnectedAccount
@@ -139,13 +154,10 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
   // A Fluent ID takes precedence; otherwise a connected External wallet executes, without
   // atomic batches or Gas token fees.
   const externalReady = Boolean(externalIsAccount && wallet?.hasWalletClient);
-  const type: FluentAccountType | undefined = fluentAccountReady
-    ? "smart"
-    : externalIsAccount
-      ? "eoa"
-      : undefined;
+  const type: FluentAccountType | undefined =
+    fluentAccountReady || appAccountAddress ? "smart" : externalIsAccount ? "eoa" : undefined;
   const executionReady = fluentAccountReady || externalReady;
-  const connected = Boolean(externalIsAccount || executionReady);
+  const connected = Boolean(externalIsAccount || executionReady || appAccountAddress);
 
   const widgetAccount: FluentWidgetAccount = {
     address: (type === "eoa" ? externalAddress : fluentAccountAddress) as Address | undefined,
@@ -290,6 +302,9 @@ export function presentWidgetAccount(params: {
 /** Returns {@link deriveWidgetAccount}'s result, memoized on the fields it reads. */
 export function useWidgetAccount(input: DeriveWidgetAccountInput): DerivedWidgetAccount {
   const { sessionSmartAccountAddress, walletUserPrivySession = false } = input;
+  const sessionKeyOn = input.sessionKeyAccount !== undefined;
+  const sessionKeyRestored = input.sessionKeyAccount?.restored ?? false;
+  const sessionKeyAddress = input.sessionKeyAccount?.address;
   const {
     smartAccountReady,
     smartAccountAddress,
@@ -315,8 +330,14 @@ export function useWidgetAccount(input: DeriveWidgetAccountInput): DerivedWidget
         wallet: hasWallet ? { connected, address, hasWalletClient, reconnecting } : null,
         sessionSmartAccountAddress,
         walletUserPrivySession,
+        sessionKeyAccount: sessionKeyOn
+          ? { restored: sessionKeyRestored, address: sessionKeyAddress }
+          : undefined,
       }),
     [
+      sessionKeyOn,
+      sessionKeyRestored,
+      sessionKeyAddress,
       smartAccountReady,
       smartAccountAddress,
       error,

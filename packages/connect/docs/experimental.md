@@ -22,6 +22,7 @@ applies to: a Fluent ID, an External wallet, or both. The exact types are in [ap
 | `sponsorshipUrl` | `FluentWidgetConfig` | [`sponsorshipUrl`](#sponsorshipurl) |
 | `orderDepositUrl` | `FluentWidgetConfig` | [`orderDepositUrl`](#orderdepositurl) |
 | `privyClientId` | `FluentWidgetConfig` | [`privyClientId`](#privyclientid) |
+| `sessionKeys`, `redirectUri`, `walletLoginUrl` | `FluentWidgetConfig` | [`sessionKeys`](#sessionkeys) |
 
 ## `privyAdapter`
 
@@ -302,9 +303,35 @@ the Network's own: the base URL its quote and order requests go to
 value ([api.md](api.md#fluentwidgetconfig)). It carries the origins allow-listed for Direct
 login; `appId` is what names the App for Sponsorship, Auth tokens and analytics.
 
-- **Default**: none. It is required today although it is marked experimental: it exists while
-  login runs on the current provider, and goes when Fluent's own login replaces it.
+- **Default**: none. It is optional in the type, and required at runtime unless
+  [`sessionKeys`](#sessionkeys) is on, which does not read it: it exists while login runs on the
+  current provider, and goes when Fluent's own login replaces it.
 - **Errors**: `<FluentWidget>` throws `FluentWidgetConfigError` with `code` `missing_option`
-  when it is absent or empty, and `invalid_option` when it does not start with `client-`, an
+  when it is absent or empty without `sessionKeys: true`, and `invalid_option` when it does not start with `client-`, an
   `app_…` id included ([errors.md](errors.md#fluentwidgetconfigerror)).
 - **Applies to**: every App, whatever account kind its users connect.
+
+## `sessionKeys`
+
+`FluentWidgetConfig.sessionKeys`, with `redirectUri` and `walletLoginUrl` beside it, turns on the
+session key login: a 0.9.x opt-in on testnet, described in full in
+[session-keys-stage-2a.md](session-keys-stage-2a.md).
+
+- **What it does**: with `sessionKeys: true`, X, Google and email in the connect dialog leave
+  for Fluent's wallet login page at `walletLoginUrl`, which returns the tab to `redirectUri` with a
+  one-time code. The widget redeems the code for the App account's Auth token, keeps a
+  non-extractable session key for it in IndexedDB, and renews and revokes the App's session
+  itself. A passkey is not offered, and `privyClientId` is not read.
+- **What it does not do yet**: the App account cannot execute or sign. `execute()`,
+  `signMessage()` and `signTypedData()` reject with `FluentAuthError` `consent_required`
+  ([errors.md](errors.md#fluentautherror)). An External wallet works as without the opt-in.
+- **Default**: `false`. `redirectUri` and `walletLoginUrl` have no default and are read only with
+  `sessionKeys: true`.
+- **Errors**: `<FluentWidget>` throws `FluentWidgetConfigError` with `code` `invalid_option`
+  naming `sessionKeys` when `network` is not `"testnet"`, `missing_option` naming `redirectUri`
+  or `walletLoginUrl` when either is absent, and `invalid_option` naming it when it is not an
+  `http:` or `https:` URL without credentials and fragment (`redirectUri` also without a query)
+  ([errors.md](errors.md#fluentwidgetconfigerror)).
+- **When to use it**: to try the wallet login on testnet before it becomes the default. The
+  0.10.0 default is deferred.
+- **Applies to**: a Fluent ID, which becomes the App account. An External wallet is unchanged.

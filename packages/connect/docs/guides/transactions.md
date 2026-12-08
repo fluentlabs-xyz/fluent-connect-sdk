@@ -6,6 +6,11 @@ single transfer or a single contract call. This guide builds calls, executes the
 gas is paid, reads the result and handles rejections. The terms are defined in
 [concepts.md](../concepts.md); every type named here is in [api.md](../api.md#fluentbatchapi).
 
+With the experimental `sessionKeys` opt-in on, `execute()` rejects for the App account with
+`FluentAuthError` `consent_required`, or `unsupported_host` in a browser that cannot keep its
+Session key, before any Review, estimate or request: its execution is not available yet
+([session-keys-stage-2a.md](../session-keys-stage-2a.md)). An External wallet executes as this guide describes.
+
 How an operation lands depends on the account kind:
 
 | Widget account | How the calls land | Review | Gas |

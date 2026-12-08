@@ -1,0 +1,215 @@
+// @vitest-environment node
+/**
+ * What the shipped session key guide, `docs/session-keys-stage-2a.md`, tells a builder about the
+ * opt-in: how to turn it on, how the wallet login and its callback work and what they need, what
+ * happens when the key is lost or the tab is private, how renewal and logout fail, and that
+ * execution is not complete on this path. The package README links to the guide without naming
+ * the experimental options itself, `docs/experimental.md` lists those options, and
+ * `docs/errors.md` names the codes the opt-in adds. Each case reads the files as text; a missing
+ * file fails as an assertion. Nothing is faked.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { PACKAGE_ROOT, REPO_ROOT } from "./docsText";
+
+const GUIDE = "docs/session-keys-stage-2a.md";
+
+/** The file's text, or `""` when it does not exist, so that each case fails on its assertion. */
+function readShipped(relative: string): string {
+  const file = path.join(PACKAGE_ROOT, relative);
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
+
+/** The `##` sections of a Markdown text, by heading. */
+function sections(text: string): Map<string, string> {
+  const found = new Map<string, string>();
+  const parts = text.split(/^## /m).slice(1);
+  for (const part of parts) {
+    const [heading, ...body] = part.split("\n");
+    found.set(heading.trim(), body.join("\n"));
+  }
+  return found;
+}
+
+/** The bodies of every section whose heading matches `pattern`, joined, or `""`. */
+function section(text: string, pattern: RegExp): string {
+  return [...sections(text)]
+    .filter(([heading]) => pattern.test(heading))
+    .map(([, body]) => body)
+    .join("\n");
+}
+
+describe(GUIDE, () => {
+  const guide = readShipped(GUIDE);
+
+  it("exists and is shipped with the package docs", () => {
+    expect(existsSync(path.join(PACKAGE_ROOT, GUIDE))).toBe(true);
+  });
+
+  it("says the opt-in is a 0.9.x opt-in and that the 0.10.0 default is deferred", () => {
+    expect(guide).toContain("0.9.x opt-in");
+    expect(guide).toContain("0.10.0 default is deferred");
+  });
+
+  it("has a section on turning the opt-in on, naming its three options", () => {
+    const body = section(guide, /opt-in/i);
+    for (const option of ["sessionKeys", "redirectUri", "walletLoginUrl"]) {
+      expect(body).toContain(option);
+    }
+    expect(body).toMatch(/testnet/i);
+  });
+
+  it("has a section on the wallet redirect login, naming its query", () => {
+    const body = section(guide, /redirect/i);
+    for (const field of ["app_id", "method", "redirect_uri", "state", "code_challenge", "S256"]) {
+      expect(body).toContain(field);
+    }
+    expect(body).toContain("sessionStorage");
+  });
+
+  it("has a section on the callback prerequisites, naming the exact registration", () => {
+    const body = section(guide, /callback prerequisites/i);
+    expect(body).toMatch(/exact/i);
+    expect(body).toContain("redirectUri");
+    expect(body).toMatch(/origin/i);
+    expect(body).toContain("/auth/token");
+  });
+
+  it("has a section on key loss, naming consent_required and the new key", () => {
+    const body = section(guide, /key loss/i);
+    expect(body).toContain("consent_required");
+    expect(body).toMatch(/new key/i);
+    expect(body).toMatch(/evict/i);
+  });
+
+  it("has a section on private tabs and refused storage, naming unsupported_host", () => {
+    const body = section(guide, /private/i);
+    expect(body).toContain("unsupported_host");
+    expect(body).toMatch(/IndexedDB/);
+  });
+
+  it("has a section on renewal and logout failures", () => {
+    const body = section(guide, /(refresh|renewal).*logout|logout.*(refresh|renewal)/i);
+    expect(body).toContain("/auth/refresh");
+    expect(body).toContain("disconnect()");
+    expect(body).toMatch(/revok/i);
+    expect(body).toMatch(/fail/i);
+  });
+
+  it("has a section on the incomplete execution gate, naming consent_required", () => {
+    const body = section(guide, /execution/i);
+    expect(body).toContain("consent_required");
+    for (const call of ["createBatchOp", "signMessage", "signTypedData"]) {
+      expect(body).toContain(call);
+    }
+  });
+});
+
+describe("the documents beside the guide", () => {
+  it("README.md links to the session key guide and names none of its options", () => {
+    const readme = readShipped("README.md");
+    expect(readme).toContain("session-keys-stage-2a.md");
+    for (const option of ["sessionKeys", "redirectUri", "walletLoginUrl"]) {
+      expect(readme).not.toContain(option);
+    }
+  });
+
+  it("docs/experimental.md lists the three opt-in options", () => {
+    const experimental = readShipped("docs/experimental.md");
+    for (const option of ["sessionKeys", "redirectUri", "walletLoginUrl"]) {
+      expect(experimental).toContain(option);
+    }
+  });
+
+  it("docs/errors.md names consent_required and unsupported_host", () => {
+    const errors = readShipped("docs/errors.md");
+    expect(errors).toContain("consent_required");
+    expect(errors).toContain("unsupported_host");
+  });
+});
+
+describe("the documents that state privyClientId's requirement", () => {
+  it("ADR 0009 does not keep privyClientId's type required", () => {
+    const adrFile = path.join(REPO_ROOT, "docs/adr/0009-opt-in-wallet-login.md");
+    const adr = existsSync(adrFile) ? readFileSync(adrFile, "utf8") : "";
+    expect(adr).toContain("privyClientId");
+    expect(adr).not.toMatch(/type stays required/);
+  });
+
+  it("docs/configuration.md says privyClientId may be left out with sessionKeys on", () => {
+    const configuration = readShipped("docs/configuration.md");
+    const paragraph = configuration
+      .split(/\n\n/)
+      .find((part) => part.startsWith("**`privyClientId`**"));
+    expect(paragraph ?? "").toContain("sessionKeys");
+    expect(configuration).toContain("session-keys-stage-2a.md");
+    expect(configuration).not.toContain(
+      "Only `appId`, `privyClientId` and `network` are required;",
+    );
+  });
+});
+
+/** The runner's scenario groups, read from its `MANIFEST` literal without running it. */
+function runnerGroups(): string[] {
+  const runner = readShipped("test/browser/sessionKeys.runner.mjs");
+  const manifest = runner.match(/export const MANIFEST = \{([\s\S]*?)\n\};/)?.[1] ?? "";
+  return [...manifest.matchAll(/^ {2}"?([a-z-]+)"?: \[/gm)].map((match) => match[1] ?? "");
+}
+
+/** The `- name:` steps of a workflow job, in order, each as its own text. */
+function workflowSteps(workflow: string): string[] {
+  return workflow.split(/\n(?= {6}- )/).slice(1);
+}
+
+describe("the session key browser scenarios", () => {
+  const manifest = JSON.parse(readShipped("package.json") || "{}") as {
+    scripts?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const script = manifest.scripts?.["test:session-keys-browser"] ?? "";
+
+  it("are the six groups the runner's manifest names", () => {
+    expect(runnerGroups()).toEqual([
+      "durable",
+      "isolation",
+      "login",
+      "credentials",
+      "fail-closed",
+      "matrix",
+    ]);
+  });
+
+  it("run every group from the package's test:session-keys-browser script, failing on any", () => {
+    expect(script).toContain("test/browser/sessionKeys.runner.mjs");
+    for (const group of runnerGroups()) {
+      expect(script).toMatch(new RegExp(`--group ${group}(?![\\w-])`));
+    }
+    // A group's failure, or a required skip it reports as exit 1, must fail the script.
+    expect(script).not.toMatch(/\|\||;|\btrue\b|--passWithNoTests/);
+  });
+
+  it("pin playwright 1.65.1 and vite 6.4.3 as the package's own dev dependencies", () => {
+    expect(manifest.devDependencies?.playwright).toBe("1.65.1");
+    expect(manifest.devDependencies?.vite).toBe("6.4.3");
+  });
+
+  it("run in CI after the build, with Chromium installed, and cannot be skipped by an error", () => {
+    const workflowFile = path.join(REPO_ROOT, ".github/workflows/ci.yml");
+    const steps = workflowSteps(existsSync(workflowFile) ? readFileSync(workflowFile, "utf8") : "");
+    const at = (pattern: RegExp) => steps.findIndex((step) => pattern.test(step));
+    const build = at(/run: pnpm exec turbo run build/);
+    const install = at(/playwright install[^\n]*chromium/);
+    const browser = at(/run: pnpm --filter @fluent\.xyz\/connect run test:session-keys-browser/);
+    expect(browser).toBeGreaterThan(-1);
+    expect(build).toBeGreaterThan(-1);
+    expect(install).toBeGreaterThan(build);
+    expect(browser).toBeGreaterThan(install);
+    expect(steps[browser]).not.toContain("continue-on-error");
+  });
+
+  it("are not Vitest files: the package's Vitest config excludes test/browser", () => {
+    expect(readShipped("vitest.config.ts")).toMatch(/exclude:[^\n]*"test\/browser\/\*\*"/);
+  });
+});

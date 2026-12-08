@@ -41,7 +41,8 @@ export const config: FluentWidgetConfig = {
 };
 ```
 
-Only `appId`, `privyClientId` and `network` are required; every other option may be left out.
+Only `appId`, `privyClientId` and `network` are required by default, and `privyClientId` may be
+left out with the experimental `sessionKeys` opt-in on; every other option may be left out.
 
 ## `FluentWidgetConfig`
 
@@ -55,9 +56,10 @@ Sponsorship, Auth tokens and analytics are all decided for this id.
 - `invalid_option` when it is not a string, when it holds a `client-…` value (the login client,
   which belongs in `privyClientId`), or when it has any other shape.
 
-**`privyClientId`** (required). The login client Fluent issues for the App, a `client-…` value.
-The option is required, and it is also experimental: see
-[experimental.md](experimental.md#privyclientid). Direct login works only on an origin Fluent has
+**`privyClientId`** (required unless `sessionKeys` is on). The login client Fluent issues for the
+App, a `client-…` value. The option is required by default, and it is also experimental: see
+[experimental.md](experimental.md#privyclientid). With the experimental `sessionKeys: true` it is
+not read and may be left out ([session-keys-stage-2a.md](session-keys-stage-2a.md)). Direct login works only on an origin Fluent has
 allow-listed for the App beforehand, so ask Fluent to register each origin your App runs on.
 
 - `missing_option` when it is absent or empty after trimming.
@@ -184,7 +186,8 @@ find it; what it does is in [experimental.md](experimental.md):
 - `execution`: [experimental.md](experimental.md#execution)
 - `sponsorshipUrl`: [experimental.md](experimental.md#sponsorshipurl)
 - `orderDepositUrl`: [experimental.md](experimental.md#orderdepositurl)
-- `privyClientId`, which is required: [experimental.md](experimental.md#privyclientid)
+- `privyClientId`, which is required unless `sessionKeys` is on: [experimental.md](experimental.md#privyclientid)
+- `sessionKeys`, `redirectUri` and `walletLoginUrl`: [experimental.md](experimental.md#sessionkeys)
 
 ### Removed options
 

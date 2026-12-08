@@ -212,6 +212,40 @@ describe("FluentWidgetConfig", () => {
   });
 });
 
+describe("FluentWidgetConfig with the session key opt-in", () => {
+  it("lets a config with sessionKeys leave privyClientId out, whose TSDoc names the opt-in", () => {
+    const privyClientId = membersOf("FluentWidgetConfig").get("privyClientId");
+    expect(privyClientId?.optional).toBe(true);
+    expect(privyClientId?.typeText).toBe("string");
+    expect(privyClientId?.tags).toContain("experimental");
+    expect(privyClientId?.tsdoc).toContain("sessionKeys");
+  });
+
+  it("has sessionKeys, redirectUri and walletLoginUrl as optional @experimental members", () => {
+    const members = membersOf("FluentWidgetConfig");
+    const shapes = ["sessionKeys", "redirectUri", "walletLoginUrl"].map((name) => {
+      const member = members.get(name);
+      return {
+        name,
+        optional: member?.optional,
+        typeText: member?.typeText,
+        experimental: member?.tags.includes("experimental"),
+      };
+    });
+    expect(shapes).toEqual([
+      { name: "sessionKeys", optional: true, typeText: "boolean", experimental: true },
+      { name: "redirectUri", optional: true, typeText: "string", experimental: true },
+      { name: "walletLoginUrl", optional: true, typeText: "string", experimental: true },
+    ]);
+  });
+
+  it("adds consent_required and unsupported_host to FluentAuthErrorCode", () => {
+    expect(row("FluentAuthErrorCode").literals).toEqual(
+      expect.arrayContaining(["consent_required", "unsupported_host"]),
+    );
+  });
+});
+
 describe("FluentAuthErrorCode", () => {
   it("names the six SDK codes and none of the Privy or nonce codes", () => {
     const codes = row("FluentAuthErrorCode").literals;

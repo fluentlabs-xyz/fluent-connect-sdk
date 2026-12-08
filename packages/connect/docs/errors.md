@@ -64,8 +64,8 @@ option to fix. See [configuration.md](configuration.md).
 
 | `code` | Thrown by | What it means | What to do |
 |---|---|---|---|
-| `missing_option` | `<FluentWidget>` | A required option is absent: `config` itself `undefined` or `null`, `appId` or `privyClientId` absent or empty, or `network` `undefined` or `null` (an empty `network` is `invalid_option`). | Pass the option; `network` has no default. |
-| `invalid_option` | `<FluentWidget>` | An option holds a value the widget cannot use: an `appId` or `privyClientId` of the wrong shape, a `network` other than `"testnet"` and `"mainnet"`, a `customOAuthRedirectUrl` that is not an absolute HTTPS URL, a `gasPayment.defaultToken` that names no Gas token of the Network, an `enabledAuthMethods` or `quickSign.whitelistAddresses` that is not a list, a `quickSign.whitelistAddresses` entry that is not an address, an `avatar.defaultLogoUrl` that is not a string. | Fix the value the message names. |
+| `missing_option` | `<FluentWidget>` | A required option is absent: `config` itself `undefined` or `null`, `appId` or `privyClientId` absent or empty (`privyClientId` is not read with the experimental `sessionKeys` on), `redirectUri` or `walletLoginUrl` absent with `sessionKeys` on, or `network` `undefined` or `null` (an empty `network` is `invalid_option`). | Pass the option; `network` has no default. |
+| `invalid_option` | `<FluentWidget>` | An option holds a value the widget cannot use: an `appId` or `privyClientId` of the wrong shape, a `network` other than `"testnet"` and `"mainnet"`, a `customOAuthRedirectUrl` that is not an absolute HTTPS URL, a `gasPayment.defaultToken` that names no Gas token of the Network, an `enabledAuthMethods` or `quickSign.whitelistAddresses` that is not a list, a `quickSign.whitelistAddresses` entry that is not an address, an `avatar.defaultLogoUrl` that is not a string, a `sessionKeys` that is not a boolean or is `true` on a `network` other than `"testnet"`, a `redirectUri` or `walletLoginUrl` that is not an `http:` or `https:` URL without credentials and fragment, or a `redirectUri` with a query. | Fix the value the message names. |
 | `removed_option` | `<FluentWidget>` | An option an earlier release removed is still passed: `clientId`, `partnerId`, or an `authMode` other than `"direct"` (`"direct"` only logs a warning). | Remove the option. |
 | `invalid_fee_source` | `<FluentWidget>` | The experimental `execution.feeSource` is neither `"chain"` nor `"bundler"`. | Fix it, or leave `execution` out. |
 | `invalid_receipt_source` | `<FluentWidget>` | The experimental `execution.receiptSource` is neither `"chain"` nor `"bundler"`. | Fix it, or leave `execution` out. |
@@ -102,16 +102,20 @@ credential arrives as it was thrown.
 | `address_already_linked` | `getAuthToken()` | The External wallet is already bound to another person. | Tell the person to use the account it is bound to. |
 | `invalid_login_credential` | `getAuthToken()` | The service did not accept a Fluent ID's Direct-login credential. | Ask the person to connect again. |
 | `no_signer` | `getAuthToken()` | The service finds no Signer for the Fluent ID. | Ask the person to connect again; report it if it persists. |
-| `invalid_refresh_token` | none | Not delivered: when the service refuses the stored refresh credential, `getAuthToken()` forgets it and opens a new Service session within the same call, which can prompt an External wallet. | Nothing. |
-| `refresh_token_reused` | none | Not delivered, for the same reason as `invalid_refresh_token`. | Nothing. |
+| `invalid_refresh_token` | `getAuthToken()` | Delivered only for the App account of the experimental session key opt-in: the service refused its refresh credential, and the session in this browser has ended. Elsewhere it is not delivered: when the service refuses the stored refresh credential, `getAuthToken()` forgets it and opens a new Service session within the same call, which can prompt an External wallet. | With the opt-in, ask the person to log in again. |
+| `refresh_token_reused` | `getAuthToken()` | As `invalid_refresh_token`: delivered only for the App account of the session key opt-in, whose session has ended. | With the opt-in, ask the person to log in again. |
 | `rate_limited` | `getAuthToken()` | Too many requests. | Retry later. |
 | `internal` | `getAuthToken()` | The service failed. | Retry later. |
 | `not_authenticated` | `linkX()`, `useLinkX()` | No Fluent ID or External wallet is connected, or the External wallet's client is not ready yet. | Connect first, or wait and call again. |
 | `user_rejected` | `linkX()`, `useLinkX()` | The person said no at X, closed the flow, or declined a signature the link needed. | Nothing; offer the button again. |
 | `linked_to_another_user` | `linkX()`, `useLinkX()` | That X account is already linked to another person. | Tell the person. |
 | `link_failed` | `linkX()`, `useLinkX()` | Anything else under the link, including a refusal from the Auth token it mints (its message is kept) and a link record left in the tab for another account, which is discarded. | Call again. |
+| `consent_required` | `execute()`, `signMessage()`, `signTypedData()` | The App account of the experimental session key opt-in cannot execute or sign yet: its session key has no grant. Thrown before any Review, estimate or request. | Nothing to retry today; see [session-keys-stage-2a.md](session-keys-stage-2a.md#the-incomplete-execution-gate). |
+| `unsupported_host` | `getAuthToken()`, `execute()`, `signMessage()`, `signTypedData()` | The session key opt-in is on and the browser cannot keep the session key durably: a private tab, or IndexedDB refused or failing. With the opt-in, `disconnect()` also rejects with it, after its remote steps, when the browser's storage kept the session: `localStorage` would neither remove nor overwrite the credentials, which another tab or a reload can still read, or IndexedDB did not commit the Session keys' deletion. | Ask the person to use a regular browser window; after a `disconnect()` that rejects with it, to clear the App origin's site data and log in again; see [session-keys-stage-2a.md](session-keys-stage-2a.md#private-tabs-and-refused-storage) and [its logout failures](session-keys-stage-2a.md#renewal-and-logout-failures). |
 
-`getAuthToken()` throws the codes of its rows today, and `linkX()` throws its five. A code a later
+`getAuthToken()` throws the codes of its rows today, and `linkX()` throws its five.
+`consent_required` and `unsupported_host` are raised by this package itself, not by the service,
+and only with the experimental session key opt-in on. A code a later
 release adds arrives in the `default` branch. Keep a fallback outside the `instanceof` check too:
 not every rejection is a `FluentAuthError`.
 

@@ -402,6 +402,10 @@ export type FluentBatchOperation = {
    * fee in the Gas token, and `paymaster_rejected` when the paymaster refuses to charge the fee in
    * the Gas token for another reason. The account's balance of the Gas token is not read first:
    * the operation may acquire the fee itself.
+   * @throws `FluentAuthError` with `code` `consent_required` for the App account of the
+   * experimental `sessionKeys` opt-in, whose execution is not available yet, before any Review,
+   * estimate or request; `unsupported_host` instead when the browser cannot keep its session key
+   * durably.
    */
   execute: (options?: FluentBatchOperationExecuteOptions) => Promise<FluentExecuteResult>;
 };
