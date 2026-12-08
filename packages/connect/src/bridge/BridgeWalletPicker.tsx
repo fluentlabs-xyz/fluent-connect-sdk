@@ -9,7 +9,7 @@ import { REOWN_PROJECT_ID, getReownMetadata } from "../widget/reownAppKit";
 import { registerBridgeWalletConnectors } from "./bridgeWalletConnectors";
 import type { FluentBridgeRoute } from "./route";
 
-/** Adds the picker's phone connectors to the widget's wagmi config when the picker mounts. */
+/** Adds the picker's touch-device connectors to the widget's wagmi config when the picker mounts. */
 function BridgeWalletConnectors() {
   const config = useConfig();
 
@@ -56,8 +56,8 @@ function EscapeGuard() {
  * chain the wallet is on.
  *
  * What the picker lists depends on the device. On a desktop RainbowKit shows the extensions
- * EIP-6963 announces, under "Installed". On a phone it shows only wallets of its own making,
- * reached by deep link, so the picker adds three to the widget's config when it mounts
+ * EIP-6963 announces, under "Installed". On a phone or a tablet it shows only wallets of its own
+ * making, reached by deep link, so the picker adds three to the widget's config when it mounts
  * (`bridgeWalletConnectors.ts`).
  */
 export function BridgeWalletPicker({

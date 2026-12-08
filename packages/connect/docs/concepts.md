@@ -135,9 +135,10 @@ networks. For a person with a Fluent ID that wallet funds the Deposit, is paid a
 Withdrawal, and does nothing else: the Widget account stays the Fluent ID, and
 the render context's `wallet` does not report it as connected
 ([getting-started.md](getting-started.md#a-fluent-id-beside-an-external-wallet)).
-A desktop browser offers the wallet extensions it announces; a phone
+A desktop browser offers the wallet extensions it announces; a phone or a tablet
 offers MetaMask, Trust Wallet and Rainbow, each opened through a link that
-carries the WalletConnect pairing. An App that wants the page outside the drawer,
+carries the WalletConnect pairing, whether or not its browser asks for the
+desktop site. An App that wants the page outside the drawer,
 in a modal of its own, gets the same page from the render context's experimental
 `renderBridge(onClose)` ([experimental.md](experimental.md#renderbridge)).
 
