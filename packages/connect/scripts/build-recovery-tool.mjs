@@ -1,7 +1,9 @@
-// Builds the Recovery tool into `dist/recoveryTool.js`: one module whose default export is the
-// whole HTML page, with the script of `src/recovery/main.ts` and the widget's Latin Inter inside
-// it. The widget imports that module only when a person asks for the tool, so the page is in the
-// package a builder installed and comes from no host. Runs after tsup, which empties `dist`.
+// Builds the Recovery tool into `src/recovery/tool.generated.ts`: one module whose default
+// export is the whole HTML page, with the script of `src/recovery/main.ts` and the widget's Latin
+// Inter inside it. The widget imports that module only when a person asks for the tool, so the
+// page is in the package a builder installed and comes from no host. The file is not committed:
+// `prepare` writes it on every install, for the demos that read `src` with no `dist`, and
+// `build:js` writes it again before tsup.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,8 +51,7 @@ if (html.includes("RECOVERY_FONT") || html.includes("/* RECOVERY_SCRIPT */")) {
   throw new Error("The Recovery tool template lost a placeholder");
 }
 
-writeFileSync(join(root, "dist/recoveryTool.js"), `export default ${JSON.stringify(html)};\n`);
 writeFileSync(
-  join(root, "dist/recoveryTool.d.ts"),
-  "/** The Recovery tool: one self-contained HTML page. */\ndeclare const html: string;\nexport default html;\n",
+  join(root, "src/recovery/tool.generated.ts"),
+  `/** The Recovery tool: one self-contained HTML page. */\nexport default ${JSON.stringify(html)};\n`,
 );

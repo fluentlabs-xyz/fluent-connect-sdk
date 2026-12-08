@@ -50,7 +50,7 @@ export function PrivateKeyExportPage({ recoveryData, onContinue }: PrivateKeyExp
     setToolError(null);
     setToolBusy(true);
     try {
-      const { default: html } = await import("#recovery-tool");
+      const { default: html } = await import("../recovery/tool.generated");
       saveFile(new Blob([html], { type: "text/html" }), FLUENT_RECOVERY_TOOL_FILE_NAME);
     } catch {
       setToolError("Could not load the recovery tool. Try again.");

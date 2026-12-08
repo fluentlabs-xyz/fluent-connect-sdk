@@ -23,9 +23,6 @@ const external = [
   "@base-ui/react",
   "lucide-react",
   "posthog-js",
-  // The Recovery tool, which `scripts/build-recovery-tool.mjs` writes beside the entries: left
-  // a live `import("#recovery-tool")`, so its 360 KB load only when a person asks for the tool.
-  "#recovery-tool",
 ];
 
 /** The source specifier of the Buffer polyfill, and the dist file it must point at. */
@@ -53,6 +50,27 @@ const livePolyfillImport: NonNullable<Options["esbuildPlugins"]>[number] = {
   },
 };
 
+/** The source specifier of the Recovery tool's page, and the dist file it must point at. */
+const RECOVERY_TOOL_SPECIFIER = /\/recovery\/tool\.generated$/;
+const RECOVERY_TOOL_DIST_SPECIFIER = "./recovery/tool.generated.js";
+
+/**
+ * Keeps the Recovery tool's page a separate dist file behind a live `import()`: with
+ * `splitting` off, esbuild would inline its 380 KB into both entries, and every App would load a
+ * page a person asks for once. The fourth entry below builds the file the import resolves to.
+ */
+const lazyRecoveryToolImport: NonNullable<Options["esbuildPlugins"]>[number] = {
+  name: "fluent-lazy-recovery-tool-import",
+  setup(build) {
+    build.onResolve({ filter: RECOVERY_TOOL_SPECIFIER }, (args) =>
+      // The entry itself resolves normally; only the import of it stays live.
+      args.kind === "entry-point"
+        ? undefined
+        : { path: RECOVERY_TOOL_DIST_SPECIFIER, external: true },
+    );
+  },
+};
+
 const isWatch = process.env.npm_lifecycle_event === "dev" || process.argv.includes("--watch");
 
 export default defineConfig({
@@ -60,7 +78,12 @@ export default defineConfig({
   // with `dist/index.js` (ADR 0008). Nothing the Internal entry reaches keeps mutable module
   // state, so the copies cannot disagree, and the polyfill import stays the first statement of
   // `dist/index.js`.
-  entry: ["src/index.ts", "src/internal.ts", "src/polyfills/buffer.ts"],
+  entry: [
+    "src/index.ts",
+    "src/internal.ts",
+    "src/polyfills/buffer.ts",
+    "src/recovery/tool.generated.ts",
+  ],
   format: ["esm"],
   // Marks the public entries as client modules for React Server Components. A script
   // rather than tsup's `banner`: the tree-shaking pass below re-emits every chunk through
@@ -73,7 +96,7 @@ export default defineConfig({
   splitting: false,
   external,
   noExternal: ["@fluent.xyz/connect-sdk", "@fluent.xyz/registry"],
-  esbuildPlugins: [livePolyfillImport],
+  esbuildPlugins: [livePolyfillImport, lazyRecoveryToolImport],
   esbuildOptions(options) {
     options.alias = {
       ...(options.alias ?? {}),
