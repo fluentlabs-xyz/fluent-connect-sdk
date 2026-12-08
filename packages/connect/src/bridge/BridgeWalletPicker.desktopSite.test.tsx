@@ -16,9 +16,10 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WagmiProvider, createConfig, http } from "wagmi";
 
+import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
 import { getFluentChainForNetwork } from "../core/network";
 import { BridgeForm } from "./BridgeForm";
 import { BridgeWalletPicker } from "./BridgeWalletPicker";
@@ -129,6 +130,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+afterAll(rainbowKitResizeSettled);
 
 describe("BridgeWalletPicker on a phone that asks for the desktop site", () => {
   it("lists wallets to open from the Connect a wallet button", async () => {
