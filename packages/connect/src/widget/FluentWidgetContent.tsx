@@ -1,4 +1,4 @@
-import type { PasskeyWithMetadata, PrivyErrorCode } from "@privy-io/react-auth";
+import type { PasskeyWithMetadata, PrivyErrorCode, WalletWithMetadata } from "@privy-io/react-auth";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -20,6 +20,7 @@ import {
   type FluentStoredSession,
   type FluentWidgetConfig,
 } from "../core/config";
+import { createFluentRecoveryData } from "../core/recoveryData";
 import type { FluentAnalyticsTrack } from "../core/analytics";
 import {
   clearInlineOAuth,
@@ -360,6 +361,7 @@ export function FluentWidgetContent({
   });
   const {
     authenticated,
+    exportWallet,
     getAccessToken,
     logout,
     ready: privyReady,
@@ -1903,6 +1905,39 @@ export function FluentWidgetContent({
       }));
   }, [user?.linkedAccounts]);
 
+  /**
+   * The Signer's address, where its private key can be exported: a Fluent ID is the Widget
+   * account, and the Signer is an Ethereum wallet Privy holds for the user signed in on this
+   * page. `undefined` for an External wallet, and under a `privyAdapter` whose `usePrivy` has
+   * no `exportWallet`.
+   */
+  const exportableSignerAddress = useMemo(() => {
+    const signerAddress = smartAccount.signerAddress?.toLowerCase();
+    if (!passkeyOffered || !signerAddress || typeof exportWallet !== "function") return undefined;
+    return user?.linkedAccounts?.find(
+      (account): account is WalletWithMetadata =>
+        account.type === "wallet" &&
+        account.walletClientType === "privy" &&
+        (!account.chainType || account.chainType === "ethereum") &&
+        account.address.toLowerCase() === signerAddress,
+    )?.address;
+  }, [exportWallet, passkeyOffered, smartAccount.signerAddress, user]);
+  // Privy shows the key in its own dialog, in a frame of Privy's origin: it never reaches the
+  // widget or the App.
+  const exportPrivateKey = useCallback(async () => {
+    if (!exportableSignerAddress) return;
+    await exportWallet({ address: exportableSignerAddress });
+  }, [exportWallet, exportableSignerAddress]);
+  const recoveryData = useMemo(
+    () =>
+      createFluentRecoveryData({
+        chainId: chain.id,
+        fluentIdAddress: fluentAccountAddress,
+        signerAddress: exportableSignerAddress,
+      }),
+    [chain.id, exportableSignerAddress, fluentAccountAddress],
+  );
+
   // The Privy user, only while the account menu shows its account: connecting an External wallet
   // does not clear Privy's user, and an avatar, a name or a handle read off it beside a wallet
   // address would describe somebody else. So would one read beside a stored session of another
@@ -2118,6 +2153,8 @@ export function FluentWidgetContent({
                 onAddPasskey={passkeyOffered ? addPasskey : undefined}
                 onRemovePasskey={passkeyOffered ? removePasskey : undefined}
                 passkeys={passkeys}
+                onExportPrivateKey={exportableSignerAddress ? exportPrivateKey : undefined}
+                recoveryData={recoveryData}
               />
             ) : (
               <BridgeScreen

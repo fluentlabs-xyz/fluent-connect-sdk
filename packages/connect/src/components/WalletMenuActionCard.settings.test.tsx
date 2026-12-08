@@ -5,11 +5,13 @@
  * account cannot have. The card is mounted for real, because a failed read the controller
  * reports reaches the person only if the card renders it.
  */
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WalletMenuActionCard, type FluentSettingsPasskey } from "./WalletMenuActionCard";
 import type { FluentWidgetConfig } from "../core/config";
+import { createFluentRecoveryData, type FluentRecoveryData } from "../core/recoveryData";
 import type { FluentAccountType } from "../widget/batchOperation";
 
 const CONFIG: FluentWidgetConfig = {
@@ -35,8 +37,16 @@ function renderSettings(props?: {
   onAddPasskey?: () => Promise<void>;
   onRemovePasskey?: (credentialId: string) => Promise<void>;
   passkeys?: readonly FluentSettingsPasskey[];
+  onExportPrivateKey?: () => Promise<void>;
+  recoveryData?: FluentRecoveryData;
 }) {
-  return render(
+  return render(<SettingsCard {...props} />);
+}
+
+/** The card with the `tab` its own rows change, as the widget holds it. */
+function SettingsCard(props: Parameters<typeof renderSettings>[0]) {
+  const [tab, setTab] = useState("settings");
+  return (
     <WalletMenuActionCard
       track={() => {}}
       session={null}
@@ -49,8 +59,8 @@ function renderSettings(props?: {
       onSilentSigningChange={() => {}}
       onDisconnect={() => {}}
       onConnectWithX={() => {}}
-      tab="settings"
-      onTabChange={() => {}}
+      tab={tab}
+      onTabChange={setTab}
       settingsError={props?.settingsError ?? null}
       accountKind={props?.accountKind}
       connectedAddress={props?.connectedAddress}
@@ -58,7 +68,9 @@ function renderSettings(props?: {
       onAddPasskey={props?.onAddPasskey}
       onRemovePasskey={props?.onRemovePasskey}
       passkeys={props?.passkeys}
-    />,
+      onExportPrivateKey={props?.onExportPrivateKey}
+      recoveryData={props?.recoveryData}
+    />
   );
 }
 
@@ -297,5 +309,199 @@ describe("WalletMenuActionCard: Add passkey", () => {
     expect(status.textContent).toBe("The user closed the passkey prompt.");
     // The refusal is not terminal: the row stands ready for another try.
     expect(screen.getByText("Add passkey")).toBeTruthy();
+  });
+});
+
+describe("WalletMenuActionCard: Export private key", () => {
+  const SIGNER = "0x1111111111111111111111111111111111111111";
+  const continueButton = () => screen.getByRole("button", { name: "Continue" });
+  const acknowledge = () =>
+    fireEvent.click(screen.getByRole("button", { name: /i understand and want to see/i }));
+
+  it("offers no Export private key row without a handler, as an External wallet mounts it", () => {
+    renderSettings({ accountKind: "eoa", connectedAddress: EXTERNAL_WALLET });
+
+    expect(screen.queryByText("Security")).toBeNull();
+    expect(screen.queryByText("Export private key")).toBeNull();
+  });
+
+  it("offers the row under Security with no passkey rows when only the export is given", () => {
+    renderSettings({
+      accountKind: "smart",
+      smartAccountAddress: SMART_ACCOUNT,
+      onExportPrivateKey: () => Promise.resolve(),
+    });
+
+    expect(screen.getByText("Security")).toBeTruthy();
+    expect(screen.getByText("Export private key")).toBeTruthy();
+    expect(screen.queryByText("Add passkey")).toBeNull();
+  });
+
+  it("opens the Private key page, which exports nothing until the warning is acknowledged", () => {
+    const onExportPrivateKey = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    renderSettings({
+      accountKind: "smart",
+      smartAccountAddress: SMART_ACCOUNT,
+      onExportPrivateKey,
+    });
+
+    fireEvent.click(screen.getByText("Export private key"));
+
+    expect(screen.getByText(/anyone with this key can take your funds/i)).toBeTruthy();
+    expect(screen.getByText("Your funds aren't at this key's address")).toBeTruthy();
+    expect(isDisabled(continueButton())).toBe(true);
+    fireEvent.click(continueButton());
+    expect(onExportPrivateKey).not.toHaveBeenCalled();
+  });
+
+  it("opens one export on Continue and returns to Settings without waiting for it", async () => {
+    // As Privy's promise when its dialog is closed while it connects: never settled.
+    const onExportPrivateKey = vi.fn(() => new Promise<void>(() => {}));
+    renderSettings({
+      accountKind: "smart",
+      smartAccountAddress: SMART_ACCOUNT,
+      onExportPrivateKey,
+    });
+
+    fireEvent.click(screen.getByText("Export private key"));
+    acknowledge();
+    fireEvent.click(continueButton());
+
+    expect(onExportPrivateKey).toHaveBeenCalledTimes(1);
+    await screen.findByText("Preferences");
+    expect(screen.getByText("Export private key")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("asks for the acknowledgement again each time the page is opened", async () => {
+    renderSettings({
+      accountKind: "smart",
+      smartAccountAddress: SMART_ACCOUNT,
+      onExportPrivateKey: () => Promise.resolve(),
+    });
+
+    fireEvent.click(screen.getByText("Export private key"));
+    acknowledge();
+    fireEvent.click(continueButton());
+    fireEvent.click(await screen.findByText("Export private key"));
+
+    expect(isDisabled(continueButton())).toBe(true);
+  });
+
+  it("reports a refused export in the Settings status line", async () => {
+    renderSettings({
+      accountKind: "smart",
+      smartAccountAddress: SMART_ACCOUNT,
+      onExportPrivateKey: () => Promise.reject(new Error("The wallet could not be exported.")),
+    });
+
+    fireEvent.click(screen.getByText("Export private key"));
+    acknowledge();
+    fireEvent.click(continueButton());
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("Unable to export your private key. Please try again.");
+    // The refusal is not terminal: the row stands ready for another try.
+    expect(screen.getByText("Export private key")).toBeTruthy();
+  });
+
+  describe("the Recovery kit", () => {
+    /** Every file the page handed the browser, by the name it is saved under. */
+    const saved: Array<{ name: string; file: Blob }> = [];
+    const recoveryData = createFluentRecoveryData({
+      chainId: 20994,
+      fluentIdAddress: SMART_ACCOUNT,
+      signerAddress: SIGNER,
+    });
+
+    function stubDownloads() {
+      saved.length = 0;
+      const files = new Map<string, Blob>();
+      // jsdom 30 has neither; set on `URL` itself and left there, because the page revokes a
+      // URL a second after the save, when the case that saved it is over.
+      URL.createObjectURL = (file: Blob) => {
+        const url = `blob:test-${files.size}`;
+        files.set(url, file);
+        return url;
+      };
+      URL.revokeObjectURL = () => {};
+      // jsdom navigates on an anchor's click; the page saves through one.
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        const file = files.get(this.getAttribute("href") ?? "");
+        if (file) saved.push({ name: this.download, file });
+      });
+    }
+
+    function openPrivateKeyPage(data: FluentRecoveryData | undefined) {
+      renderSettings({
+        accountKind: "smart",
+        smartAccountAddress: SMART_ACCOUNT,
+        onExportPrivateKey: () => Promise.resolve(),
+        recoveryData: data,
+      });
+      fireEvent.click(screen.getByText("Export private key"));
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it("saves the Recovery data as JSON named for the Fluent ID, with no key in it", async () => {
+      stubDownloads();
+      openPrivateKeyPage(recoveryData);
+
+      fireEvent.click(screen.getByRole("button", { name: "Recovery data" }));
+
+      expect(saved.map(({ name }) => name)).toEqual([`fluent-aa-${SMART_ACCOUNT}.json`]);
+      expect(JSON.parse((await saved[0]?.file.text()) ?? "")).toEqual(recoveryData);
+    });
+
+    it("disables the Recovery data download where there is none to save", () => {
+      openPrivateKeyPage(undefined);
+
+      expect(isDisabled(screen.getByRole("button", { name: "Recovery data" }))).toBe(true);
+    });
+
+    it("fetches the Recovery tool and saves it as one HTML file", async () => {
+      stubDownloads();
+      const TOOL_URL = "https://connect.fluent.xyz/aa-recovery.html";
+      let toolRequests = 0;
+      // The card's own balance and price reads go through the same `fetch` and are refused.
+      vi.stubGlobal("fetch", async (url: unknown) => {
+        if (String(url) !== TOOL_URL) throw new TypeError("Failed to fetch");
+        toolRequests += 1;
+        return new Response("<!doctype html><title>Recovery</title>", { status: 200 });
+      });
+      openPrivateKeyPage(recoveryData);
+
+      fireEvent.click(screen.getByRole("button", { name: "Recovery tool" }));
+
+      await waitFor(() => expect(saved).toHaveLength(1));
+      expect(toolRequests).toBe(1);
+      expect(saved.map(({ name }) => name)).toEqual(["fluent-aa-recovery.html"]);
+      expect(await saved[0]?.file.text()).toContain("<title>Recovery</title>");
+    });
+
+    it("opens the Recovery tool in a tab when its download is refused", async () => {
+      stubDownloads();
+      vi.stubGlobal("fetch", async () => {
+        throw new TypeError("Failed to fetch");
+      });
+      const opened: string[] = [];
+      vi.stubGlobal("open", (url: string) => {
+        opened.push(url);
+        return {};
+      });
+      openPrivateKeyPage(recoveryData);
+
+      fireEvent.click(screen.getByRole("button", { name: "Recovery tool" }));
+
+      await waitFor(() => expect(opened).toEqual(["https://connect.fluent.xyz/aa-recovery.html"]));
+      expect(saved).toHaveLength(0);
+      expect(screen.queryByRole("status")).toBeNull();
+    });
   });
 });

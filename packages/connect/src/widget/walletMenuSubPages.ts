@@ -12,6 +12,12 @@ export const DEPOSIT_SWAP_TAB = "deposit-swap";
 export const SENT_TRANSFER_TAB = "sent-transfer";
 
 /**
+ * The Private key page, opened from the Settings screen's Export private key row: the warning
+ * and the Recovery data a person reads before the Signer's provider shows the key.
+ */
+export const PRIVATE_KEY_TAB = "private-key";
+
+/**
  * The wallet menu values that render a full page instead of a tab, keyed by the `tab` value that
  * opens each: the drawer swaps its account header for a back button and the title, and renders
  * the page in place of the wallet menu. `parent` makes Back walk one level up instead of out to
@@ -22,6 +28,7 @@ export const WALLET_MENU_SUB_PAGES: Record<
   { title: string; parent?: string; dismiss?: "back" | "close" }
 > = {
   settings: { title: "Settings" },
+  [PRIVATE_KEY_TAB]: { title: "Private key", parent: "settings" },
   send: { title: "Send" },
   bridge: { title: "Bridge" },
   activity: { title: "Transfer" },
