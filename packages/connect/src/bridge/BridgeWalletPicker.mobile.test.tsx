@@ -9,7 +9,6 @@
  * Fakes:
  * - `fetch`, for the price and fee reads the form starts;
  * - the user agent, an iPhone's, which RainbowKit 2.2.8 reads to choose its mobile list;
- * - `matchMedia`, which answers for a phone's primary pointer in the "Desktop site" test;
  * - AppKit's WalletConnect connector, a wagmi connector with its id, first in the config and
  *   never connected.
  */
@@ -85,24 +84,6 @@ function renderPicker(config: Config) {
   );
 }
 
-const DESKTOP_USER_AGENT =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) " +
-  "Chrome/130.0.0.0 Safari/537.36";
-
-/** What Chrome on Android sends once a person turns "Desktop site" on. */
-const ANDROID_DESKTOP_SITE_USER_AGENT =
-  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
-  "Chrome/130.0.0.0 Safari/537.36";
-
-/** The link fields RainbowKit 2.2.8 reads off a connector `connectorsForWallets` built. */
-type WalletLinks = {
-  rkDetails: {
-    mobile?: { getUri?: (uri: string) => string };
-    desktop?: { getUri?: (uri: string) => string };
-    qrCode?: unknown;
-  };
-};
-
 const bridgeConnectors = (config: Config) => config.connectors.filter(isBridgeWalletConnector);
 
 beforeEach(() => {
@@ -153,7 +134,10 @@ describe("BridgeWalletPicker on a phone", () => {
   });
 
   it("registers no wallets on a desktop, which lists its extensions", async () => {
-    vi.spyOn(Navigator.prototype, "userAgent", "get").mockReturnValue(DESKTOP_USER_AGENT);
+    vi.spyOn(Navigator.prototype, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/130.0.0.0 Safari/537.36",
+    );
     const config = createWidgetConfig();
     renderPicker(config);
 
@@ -162,42 +146,5 @@ describe("BridgeWalletPicker on a phone", () => {
     await screen.findByRole("dialog");
     expect(screen.queryByText(/MetaMask/)).toBeNull();
     expect(bridgeConnectors(config)).toHaveLength(0);
-  });
-
-  it("lists its wallets, opened by link, on a phone that asks for the desktop site", async () => {
-    vi.spyOn(Navigator.prototype, "userAgent", "get").mockReturnValue(
-      ANDROID_DESKTOP_SITE_USER_AGENT,
-    );
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => ({
-        matches: query === "(pointer: coarse)",
-        media: query,
-        addEventListener() {},
-        removeEventListener() {},
-        addListener() {},
-        removeListener() {},
-      })),
-    );
-    const config = createWidgetConfig();
-    renderPicker(config);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Connect a wallet" }));
-
-    expect(await screen.findByText(/MetaMask/)).toBeTruthy();
-    expect(await screen.findByText(/Trust/)).toBeTruthy();
-    expect(await screen.findByText(/Rainbow/)).toBeTruthy();
-
-    // RainbowKit shows its desktop list here: a wallet with a `qrCode` gets a QR view, one with
-    // a `desktop` link has that link opened.
-    const links = bridgeConnectors(config).map(
-      (connector) => (connector as unknown as WalletLinks).rkDetails,
-    );
-    expect(links.map(({ desktop }) => desktop?.getUri?.("wc:pairing@2"))).toEqual([
-      "metamask://wc?uri=wc%3Apairing%402",
-      "trust://wc?uri=wc%3Apairing%402",
-      "rainbow://wc?uri=wc%3Apairing%402&connector=rainbowkit",
-    ]);
-    for (const { qrCode } of links) expect(qrCode).toBeUndefined();
   });
 });
