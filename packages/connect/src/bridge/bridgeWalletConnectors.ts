@@ -7,11 +7,11 @@ import { metaMaskWallet, rainbowWallet, trustWallet } from "@rainbow-me/rainbowk
 import type { Config, Connector, CreateConnectorFn } from "wagmi";
 
 /**
- * The wallets `BridgeWalletPicker` lists on a phone, where a browser has no extension to find.
- * There RainbowKit 2.2.8 lists only the connectors its `connectorsForWallets` built, and the
- * widget's wagmi config, which Reown's adapter builds for AppKit, holds none of those by itself,
- * so this module adds them. A desktop gets none of these: there RainbowKit lists the extensions
- * EIP-6963 announces under "Installed".
+ * The wallets `BridgeWalletPicker` lists on a phone or a tablet, where a browser has no extension
+ * to find. There RainbowKit 2.2.8 lists only the connectors its `connectorsForWallets` built, and
+ * the widget's wagmi config, which Reown's adapter builds for AppKit, holds none of those by
+ * itself, so this module adds them. A desktop gets none of these: there RainbowKit lists the
+ * extensions EIP-6963 announces under "Installed".
  */
 
 type CreateWallet = WalletList[number]["wallets"][number];
@@ -43,8 +43,8 @@ export function isBridgeWalletConnector(connector: Connector): boolean {
 }
 
 /**
- * The wallets the picker adds, each reached over WalletConnect only and on a phone only: a tap
- * opens the wallet app on its own URL scheme, carrying the pairing URI. A scheme rather than the
+ * The wallets the picker adds, each reached over WalletConnect only and on a touch device only: a
+ * tap opens the wallet app on its own URL scheme, carrying the pairing URI. A scheme rather than the
  * wallet's universal link: the URI arrives after a relay round trip, and RainbowKit then opens
  * an `http` link from an anchor it clicks itself, which Safari on an iPhone does not open that
  * long after the tap, while it assigns a scheme to `location.href`, which needs no tap.
@@ -61,10 +61,15 @@ const WALLETS: Array<[CreateWallet, DeepLink]> = [
 ];
 
 /**
- * Reports whether the user agent is Android or iOS: the test behind RainbowKit's own mobile list.
+ * Reports whether the device is a phone or a tablet: the user agent is Android or iOS, the test
+ * behind RainbowKit's own mobile list, or the primary pointer is a finger. The pointer is what is
+ * left on a device that sends a desktop's user agent: Chrome on Android with "Desktop site" on,
+ * and an iPad.
  */
-function isPhone(): boolean {
-  return typeof navigator !== "undefined" && /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+function isTouchDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  if (/android|iphone|ipad|ipod/i.test(navigator.userAgent)) return true;
+  return typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 }
 
 function walletConnectOnly(createWallet: CreateWallet, link: DeepLink): CreateWallet {
@@ -73,8 +78,12 @@ function walletConnectOnly(createWallet: CreateWallet, link: DeepLink): CreateWa
     return {
       ...wallet,
       installed: undefined,
-      hidden: () => !isPhone(),
+      hidden: () => !isTouchDevice(),
       mobile: { getUri: link },
+      // An Android phone with "Desktop site" on gets RainbowKit's desktop list, which opens a
+      // `desktop` link and draws a `qrCode` one: the same link, and no QR for the phone itself.
+      desktop: { getUri: link },
+      qrCode: undefined,
       createConnector: getWalletConnectConnector({
         projectId: params.projectId,
         walletConnectParameters: params.walletConnectParameters,
