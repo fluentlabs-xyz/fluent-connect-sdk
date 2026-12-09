@@ -19,10 +19,13 @@ yet: see [the incomplete execution gate](#the-incomplete-execution-gate).
 Set three options of `FluentWidgetConfig` ([configuration.md](configuration.md)):
 
 - `sessionKeys: true` turns the opt-in on. It is refused on any `network` but `"testnet"`.
-- `redirectUri` is the page of the App the wallet login page returns the tab to: an `http:` or
-  `https:` URL with no credentials, no query and no fragment.
-- `walletLoginUrl` is the address of Fluent's wallet login page: an `http:` or `https:` URL with
-  no credentials and no fragment.
+- `redirectUri` is the page of the App the wallet login page returns the tab to: an `https:` URL
+  with no credentials, no query and no fragment.
+- `walletLoginUrl` is the address of Fluent's wallet login page: an `https:` URL with no
+  credentials and no fragment.
+
+Both may be `http:` only on `localhost`, `127.0.0.1` or `[::1]`, for local development; any other
+host needs `https:`.
 
 `privyClientId` is not read with the opt-in on, and the connect dialog offers X, Google and email
 but no passkey. An External wallet connects and works as it does without the opt-in.
@@ -59,6 +62,10 @@ when it has expired or its code is then refused, and `code` and `state` are remo
 address bar; every other query parameter and the hash stay. A callback that matches no attempt is
 left as it is and redeems nothing, and a code or state in the fragment is ignored.
 
+A login whose callback returns after the App's session on the chain ended in this browser, by a
+logout in any tab or a renewal that ended it, redeems nothing: its attempt is used up, the App
+account stays disconnected, and the person logs in again.
+
 ## Callback prerequisites
 
 The redemption is a `POST /auth/token` to the service from the App's page, with exactly
@@ -93,7 +100,10 @@ out, or logging in as another account, also ends with a new key.
 Before it creates a Session key, the widget checks once per page that IndexedDB keeps a write. A
 browser that refuses IndexedDB (site data blocked, or storage that fails its transactions) gets
 `FluentAuthError` `unsupported_host` from `getAuthToken()`, `execute()`, `signMessage()`,
-`signTypedData()` and from the login itself, which never reaches the wallet login page. No private
+`signTypedData()` and from the login itself, which never reaches the wallet login page. A browser
+without Web Locks (`navigator.locks`), which the App's tabs share one session through, gets
+`unsupported_host` from the login, before it leaves the page, and from every `getAuthToken()` that
+needs a renewal; nothing is sent then. No private
 key is written anywhere else, and nothing falls back to Direct login.
 
 A private window that keeps IndexedDB for its lifetime logs in normally; its Session key and
@@ -105,9 +115,10 @@ creates a new key.
 `getAuthToken()` returns the redeemed Auth token while it is valid. Within
 `authTokenRenewalOffsetSeconds` of its expiry the next call renews it with one
 `POST /auth/refresh` carrying `{ refreshToken }`, without leaving the page; concurrent callers on
-the page share that one renewal, and so do other tabs of the App where the browser has Web Locks
-(`navigator.locks`). Without Web Locks, tabs do not coordinate their renewals. The rotated refresh
-credential replaces the spent one. A renewal fails as follows:
+the page share that one renewal, and so do the other tabs of the App, through Web Locks
+(`navigator.locks`). A browser without Web Locks is refused with `unsupported_host` and sends
+nothing ([above](#private-tabs-and-refused-storage)). The rotated refresh credential replaces the
+spent one. A renewal fails as follows:
 
 | Answer | What happens |
 |---|---|
@@ -115,6 +126,12 @@ credential replaces the spent one. A renewal fails as follows:
 | no answer (the request failed or its response was lost) | The session in this browser ends, since the credential may already be spent; the call rejects with `request_failed`. It is never sent again. |
 | `403`, `429`, `5xx` | The credential is kept for the next call; the call rejects with the service's code. |
 | an answer that arrives after a logout or a login as another account | It is neither returned nor stored; the call rejects with `not_connected`. |
+| `localStorage` refuses to record that the credential is being presented | Nothing is sent and the credential is kept for the next call; the call rejects with `unsupported_host`. |
+| `localStorage` refuses to keep the renewed credentials | The session in this browser ends, the renewed refresh credential is revoked, and the spent one is never sent again; the call rejects with `unsupported_host`. |
+
+A Wallet login whose new credentials `localStorage` refuses to keep connects nothing: the session
+it would have replaced ends in this browser, and both refresh credentials are revoked. The login
+reports `unsupported_host` in the dialog.
 
 `disconnect()` first ends the session in this browser. Before it waits on anything, it retires the
 App account's credentials, so no call on the page returns their Auth token and the account is shown
@@ -129,8 +146,9 @@ removal, overwrites them with a record no page reads: other tabs and later page 
 session either. When `localStorage` refuses both, the credentials stay stored and only the page that
 called `disconnect()` stops using them: another tab or a reload still reads them, and their Auth
 token stays valid at the service until it expires. A Session key whose deletion IndexedDB does not
-commit stays stored too. In either case `disconnect()` still runs the remote steps, then rejects with
-`FluentAuthError` `unsupported_host`. To recover, ask the person to clear the site data of the App's
+commit stays stored too, and when `localStorage` refuses to record the session's end, a login
+started before the logout can still complete. In each case `disconnect()` still runs the remote
+steps, then rejects with `FluentAuthError` `unsupported_host`. To recover, ask the person to clear the site data of the App's
 origin in the browser's settings, or to use a browser that lets the App's page write its storage,
 and to log in again.
 
@@ -141,6 +159,8 @@ not revoked stays valid until it expires on its own. Where the browser has Web L
 token had expired while another tab of the App was renewing it, the logout waits for that renewal,
 and the tab that receives the renewed token deletes the grant and revokes the credential for it; if
 that tab closes first, `disconnect()` rejects with `not_connected` and the grant is not deleted.
+Without Web Locks, a logout whose grant deletion needs a renewal deletes no grant, still revokes the
+refresh credential, and rejects with `unsupported_host`.
 
 ## The incomplete execution gate
 

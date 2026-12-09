@@ -8,6 +8,8 @@ import {
   ensureSessionKey,
   getAppAuthToken,
   readAppCredentials,
+  readSessionEnd,
+  requireWebLocks,
   subscribeAppCredentials,
 } from "../../core/sessionCredentials";
 import {
@@ -44,7 +46,7 @@ export type SessionKeyAuth = {
    * and navigates to the wallet's login page.
    *
    * @throws `FluentAuthError` with `code` `unsupported_host` when the browser cannot keep the
-   * key or the attempt; the page is not left then.
+   * key or the attempt, or has no Web Locks; the page is not left then.
    */
   startLogin: (method: FluentWalletLoginMethod) => Promise<void>;
   /** The render context's `getAuthToken()` for the App account. */
@@ -122,11 +124,13 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     async (method: FluentWalletLoginMethod) => {
       if (!appId) return;
       if (!(await hasDurableStorage())) throw unsupportedHost();
+      requireWebLocks();
       const { url, attemptId } = await prepareWalletLogin({
         appId,
         method,
         redirectUri,
         walletLoginUrl,
+        sessionEnd: readSessionEnd(appId, chainId),
       });
       await createSessionKey(sessionKeySlot(appId, chainId, attemptId));
       setLoginError(null);

@@ -39,7 +39,18 @@
  *   key, then rejects with `FluentAuthError` `unsupported_host`;
  * - a logout whose session key deletion IndexedDB aborts still retires the credentials at once,
  *   deletes the known grant and revokes the session, then rejects with `FluentAuthError`
- *   `unsupported_host`; the surviving key is not reported as removed.
+ *   `unsupported_host`; the surviving key is not reported as removed;
+ * - a renewal whose presented marker `localStorage` will not store presents nothing and rejects
+ *   with `unsupported_host`, keeping the credential unspent; a renewal or a login whose new
+ *   credentials `localStorage` will not store returns and connects nothing, ends the session in
+ *   this browser, revokes what it abandons, and never presents the spent credential again;
+ * - a login started before another tab's logout is refused on its callback before any redemption,
+ *   and a fresh login afterwards works;
+ * - a browser without Web Locks presents no refresh credential and starts no login, rejecting with
+ *   `unsupported_host`, while its logout still ends the session and revokes it;
+ * - a logout whose session end `localStorage` accepts but does not keep still retires the
+ *   credentials at once, deletes the known grant and revokes the session, then rejects with
+ *   `unsupported_host`: a login started before it cannot be refused in that browser.
  */
 
 /** A browser page and context as Playwright 1.65.1 hands them to the runner. */
@@ -1574,6 +1585,393 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       !result.recovered.accepted,
       "the refused attempt is not accepted once removal works again",
       result.recovered,
+    );
+  },
+
+  async "renewal-with-refused-marker-write-presents-nothing"(env) {
+    env.registerRedirect(APP_A, `${env.baseUrl}/`);
+    const context = await env.newContext({ storageFault: "localWritesFailWhenArmed" });
+    const start = Date.now();
+    await context.clock.install({ time: start });
+    const page = await openApp(env, context);
+    await login(env, page);
+    const family = familyOf(env, String(await account(page)));
+    const initial = family.current;
+    await context.clock.setSystemTime(start + 400_000);
+    await page.evaluate(() => sessionStorage.setItem("fixture:local-write-fault", "all"));
+    const first = await call(page, "getAuthToken");
+    const second = await call(page, "getAuthToken");
+    for (const [result, when] of [
+      [first, "first"],
+      [second, "second"],
+    ] as const) {
+      expectCode(
+        result,
+        ["unsupported_host"],
+        `the ${when} renewal whose presented marker storage refuses rejects with unsupported_host`,
+      );
+    }
+    check(
+      env.service.requests("POST /auth/refresh").length === 0 &&
+        family.spent.length === 0 &&
+        env.service.reuses === 0,
+      "no refresh credential leaves the page while its presented marker cannot be stored",
+      { refreshes: env.service.requests("POST /auth/refresh").length, reuses: env.service.reuses },
+    );
+    check(
+      (await read(page, "status")) === "connected",
+      "the session whose credential stayed unspent stays connected",
+      await read(page, "status"),
+    );
+    await page.evaluate(() => sessionStorage.removeItem("fixture:local-write-fault"));
+    const renewed = await call(page, "getAuthToken");
+    check(
+      renewed.ok &&
+        family.tokens.slice(1).includes(String(renewed.value)) &&
+        family.spent.length === 1 &&
+        family.spent[0] === initial &&
+        env.service.reuses === 0,
+      "once storage keeps writes again, the kept credential renews once",
+      { renewed, spent: family.spent.length, reuses: env.service.reuses },
+    );
+  },
+
+  async "renewal-with-refused-credential-write-ends-session"(env) {
+    env.registerRedirect(APP_A, `${env.baseUrl}/`);
+    const context = await env.newContext({ storageFault: "localWritesFailWhenArmed" });
+    const start = Date.now();
+    await context.clock.install({ time: start });
+    const page = await openApp(env, context);
+    await login(env, page);
+    const family = familyOf(env, String(await account(page)));
+    const initial = family.current;
+    await context.clock.setSystemTime(start + 400_000);
+    await page.evaluate(() => sessionStorage.setItem("fixture:local-write-fault", "credentials"));
+    const first = await call(page, "getAuthToken");
+    expectCode(
+      first,
+      ["unsupported_host"],
+      "a renewal whose rotated credentials storage refuses rejects with unsupported_host",
+    );
+    check(
+      env.service.requests("POST /auth/refresh").length === 1 && family.spent[0] === initial,
+      "the renewal presents the stored credential once",
+      env.service.requests("POST /auth/refresh").length,
+    );
+    check(
+      family.revoked && revoked(env, family.current),
+      "the rotated refresh credential storage refused is revoked",
+      { revoked: family.revoked },
+    );
+    const second = await call(page, "getAuthToken");
+    expectCode(second, ["not_connected"], "the next token call finds no session");
+    check(
+      env.service.requests("POST /auth/refresh").length === 1 && env.service.reuses === 0,
+      "the spent refresh credential is never presented again",
+      { refreshes: env.service.requests("POST /auth/refresh").length, reuses: env.service.reuses },
+    );
+    await waitStatus(page, "disconnected", "the session whose renewal storage refused ends");
+    noSecrets(
+      await storageText(page),
+      env.service.issuedSecrets(),
+      "storage keeps neither the spent nor the rotated credential",
+    );
+    await page.reload();
+    await waitReady(page);
+    await waitSettled(page, "a reload after the refused renewal finishes restoring");
+    check(
+      (await read(page, "status")) === "disconnected",
+      "a reload after the refused renewal stays disconnected",
+      await read(page, "status"),
+    );
+    const other = await openApp(env, context);
+    await waitSettled(other, "another tab finishes restoring after the refused renewal");
+    const otherToken = await call(other, "getAuthToken");
+    check(
+      (await read(other, "status")) === "disconnected" &&
+        !otherToken.ok &&
+        env.service.requests("POST /auth/refresh").length === 1,
+      "another tab neither restores nor presents the spent credential",
+      { status: await read(other, "status"), token: otherToken },
+    );
+  },
+
+  async "login-with-refused-credential-write-opens-nothing"(env) {
+    env.registerRedirect(APP_A, `${env.baseUrl}/`);
+    env.service.accounts.push(ACCOUNT("d"), ACCOUNT("e"));
+    const context = await env.newContext({ storageFault: "localWritesFailWhenArmed" });
+    const page = await openApp(env, context);
+    await login(env, page);
+    const old = familyOf(env, ACCOUNT("d"));
+    await page.evaluate(() => sessionStorage.setItem("fixture:local-write-fault", "credentials"));
+    const navigated = page
+      .waitForEvent("framenavigated", {
+        predicate: (frame) => frame === page.mainFrame() && frame.url().startsWith(env.baseUrl),
+        timeout: 20_000,
+      })
+      .catch(() => null);
+    await startLogin(env, page);
+    if (!(await navigated)) fail("the wallet's redirect returns the tab to the App");
+    await waitReady(page);
+    await until(
+      () => env.service.requests("POST /auth/token").length === 2,
+      10_000,
+      "the second login's callback is sent to POST /auth/token",
+    );
+    const next = familyOf(env, ACCOUNT("e"));
+    await until(
+      async () => revoked(env, next.current) || (await read(page, "status")) === "connected",
+      20_000,
+      "the login whose credentials storage refuses is settled",
+    );
+    await waitSettled(page, "the widget settles the refused login");
+    check(
+      (await read(page, "status")) === "disconnected" && (await account(page)) === undefined,
+      "a login whose credentials storage refuses does not connect either account",
+      { status: await read(page, "status"), account: await account(page) },
+    );
+    check(
+      revoked(env, next.current) && revoked(env, old.current),
+      "the session storage refused and the session it would replace are both revoked",
+      { next: revoked(env, next.current), old: revoked(env, old.current) },
+    );
+    expectCode(
+      await call(page, "getAuthToken"),
+      ["not_connected"],
+      "no Auth token of either session is returned",
+    );
+    noSecrets(
+      await storageText(page),
+      env.service.issuedSecrets(),
+      "storage keeps no credential of either session",
+    );
+    check(
+      (await scanKeys(page)).length === 0,
+      "the refused login leaves no session key",
+      pubkeys(await scanKeys(page)),
+    );
+    await page.reload();
+    await waitReady(page);
+    await waitSettled(page, "a reload after the refused login finishes restoring");
+    check(
+      (await read(page, "status")) === "disconnected",
+      "a reload after the refused login stays disconnected",
+      await read(page, "status"),
+    );
+    await page.evaluate(() => sessionStorage.removeItem("fixture:local-write-fault"));
+    await login(env, page);
+    expectOneDurableKey(await scanKeys(page), "after a login once storage keeps writes again");
+  },
+
+  async "pending-login-refused-after-other-tab-logout"(env) {
+    env.registerRedirect(APP_A, `${env.baseUrl}/`);
+    env.service.accounts.push(ACCOUNT("f"));
+    const context = await env.newContext();
+    const tabA = await openApp(env, context);
+    await login(env, tabA);
+    const first = familyOf(env, ACCOUNT("f"));
+    const tabB = await openApp(env, context);
+    await waitStatus(tabB, "connected", "a second tab restores the connected App account");
+    env.wallet.plan.push("hold");
+    const visit = await startLogin(env, tabA);
+    check(
+      (await scanKeys(tabB)).length === 2,
+      "the login held at the wallet has its pending key beside the live one",
+      pubkeys(await scanKeys(tabB)),
+    );
+    const out = await call(tabB, "disconnect");
+    check(out.ok, "the other tab's logout completes", out);
+    check(
+      (await scanKeys(tabB)).length === 0 && revoked(env, first.current),
+      "the logout deletes the pending key with the live one and revokes the session",
+      pubkeys(await scanKeys(tabB)),
+    );
+    const redemptions = env.service.requests("POST /auth/token").length;
+    await returnFromWallet(env, tabA, visit);
+    await waitSettled(tabA, "the widget settles the callback of the login started before logout");
+    check(
+      env.service.requests("POST /auth/token").length === redemptions,
+      "the callback of a login started before another tab's logout is never redeemed",
+      env.service.requests("POST /auth/token").length - redemptions,
+    );
+    check(
+      (await read(tabA, "status")) === "disconnected" && (await account(tabA)) === undefined,
+      "the callback of a login started before the logout does not connect",
+      { status: await read(tabA, "status"), account: await account(tabA) },
+    );
+    check(
+      (await scanKeys(tabA)).length === 0,
+      "no session key is created or promoted for that login",
+      pubkeys(await scanKeys(tabA)),
+    );
+    noSecrets(
+      await storageText(tabA),
+      env.service.issuedSecrets(),
+      "the refused callback restores no credential",
+    );
+    await tabA.reload();
+    await waitReady(tabA);
+    await waitSettled(tabA, "a reload after the refused callback finishes restoring");
+    check(
+      (await read(tabA, "status")) === "disconnected" &&
+        (await read(tabB, "status")) === "disconnected",
+      "both tabs stay logged out",
+      { a: await read(tabA, "status"), b: await read(tabB, "status") },
+    );
+    await login(env, tabA);
+    expectOneDurableKey(await scanKeys(tabA), "after a fresh login following the logout");
+  },
+
+  async "no-web-locks-refuses-renewal-and-login"(env) {
+    env.registerRedirect(APP_A, `${env.baseUrl}/`);
+    const context = await env.newContext({ storageFault: "noWebLocksWhenArmed" });
+    const start = Date.now();
+    await context.clock.install({ time: start });
+    const page = await openApp(env, context);
+    await login(env, page);
+    const family = familyOf(env, String(await account(page)));
+    await context.clock.setSystemTime(start + 400_000);
+    await page.evaluate(() => localStorage.setItem("fixture:no-web-locks", "armed"));
+    await page.reload();
+    await waitReady(page);
+    await waitStatus(page, "connected", "a reload without Web Locks restores the App account");
+    const other = await openApp(env, context);
+    await waitStatus(other, "connected", "a second tab without Web Locks restores the account");
+    for (const tab of [page, other]) {
+      check(
+        await tab.evaluate(() => navigator.locks === undefined),
+        "the browser offers no Web Locks in either tab",
+      );
+    }
+    await Promise.all(
+      [page, other].map((tab) =>
+        tab.evaluate(() => {
+          const scope = window as never as {
+            __token: Promise<Settled>;
+            __harness: { getAuthToken(): Promise<Settled> };
+          };
+          scope.__token = scope.__harness.getAuthToken();
+        }),
+      ),
+    );
+    const results = await Promise.all(
+      [page, other].map((tab) =>
+        tab.evaluate(() => (window as never as { __token: Promise<Settled> }).__token),
+      ),
+    );
+    for (const result of results) {
+      expectCode(
+        result,
+        ["unsupported_host"],
+        "a renewal in a browser without Web Locks rejects with unsupported_host",
+      );
+    }
+    check(
+      env.service.requests("POST /auth/refresh").length === 0 &&
+        family.spent.length === 0 &&
+        env.service.reuses === 0,
+      "no tab presents the refresh credential without Web Locks",
+      { refreshes: env.service.requests("POST /auth/refresh").length, reuses: env.service.reuses },
+    );
+    const out = await call(page, "disconnect");
+    check(out.ok, "a logout without Web Locks completes", out);
+    check(revoked(env, family.current), "the logout revokes the unspent refresh credential");
+    check(
+      (await read(page, "status")) === "disconnected" && (await scanKeys(page)).length === 0,
+      "the logout ends the session in this browser",
+      { status: await read(page, "status"), keys: pubkeys(await scanKeys(page)) },
+    );
+    noSecrets(await storageText(page), env.service.issuedSecrets(), "the logout leaves no secret");
+    await waitStatus(other, "disconnected", "the other tab follows the logout");
+    const visits = env.wallet.visits.length;
+    await read(page, "openConnect");
+    try {
+      await page
+        .getByRole("button", { name: "Continue with X", exact: true })
+        .click({ timeout: 10_000 });
+    } catch {
+      fail('the opt-in connect dialog offers an enabled "Continue with X"');
+    }
+    await until(
+      async () =>
+        (await page.evaluate(() => document.body.textContent ?? "")).includes("Web Locks"),
+      10_000,
+      "a login without Web Locks shows its refusal in the dialog",
+    );
+    check(
+      env.wallet.visits.length === visits && env.service.requests("POST /auth/token").length === 1,
+      "a login without Web Locks never reaches the wallet or redeems a code",
+      { visits: env.wallet.visits.length - visits },
+    );
+  },
+
+  async "logout-with-dropped-end-mark-reports-failure"(env) {
+    env.registerRedirect(APP_A, `${env.baseUrl}/`);
+    const context = await env.newContext({ storageFault: "localEndMarkDroppedWhenArmed" });
+    const tabA = await openApp(env, context);
+    await login(env, tabA);
+    const key = expectOneDurableKey(await scanKeys(tabA), "after opt-in login");
+    const accountId = String(await account(tabA));
+    const family = familyOf(env, accountId);
+    await tabA.evaluate(({ storageKey, value }) => localStorage.setItem(storageKey, value), {
+      storageKey: `fluent:session-grant:v1:${APP_A}:${accountId}:${CHAIN_ID}`,
+      value: JSON.stringify({ chainId: CHAIN_ID, pubkey: key.pubHex }),
+    });
+    const tabB = await openApp(env, context);
+    await waitStatus(tabB, "connected", "a second tab restores the connected App account");
+    env.wallet.plan.push("hold");
+    await startLogin(env, tabA);
+    const deletesBefore = env.service.requests("DELETE /me/grant").length;
+    await tabB.evaluate(() => sessionStorage.setItem("fixture:end-mark-fault", "drop"));
+    await tabB.evaluate(() => {
+      const scope = window as never as {
+        __out: Promise<Settled>;
+        __token: Promise<Settled>;
+        __harness: { disconnect(): Promise<Settled>; getAuthToken(): Promise<Settled> };
+      };
+      scope.__out = scope.__harness.disconnect();
+      scope.__token = scope.__harness.getAuthToken();
+    });
+    const out = await tabB.evaluate(() => (window as never as { __out: Promise<Settled> }).__out);
+    const immediate = await tabB.evaluate(
+      () => (window as never as { __token: Promise<Settled> }).__token,
+    );
+    expectCode(
+      out,
+      ["unsupported_host"],
+      "a logout whose session end storage does not keep rejects instead of reporting success",
+    );
+    check(
+      !immediate.ok && !family.tokens.includes(String(immediate.value)),
+      "no Auth token of the logged-out session is returned right behind the logout",
+      immediate,
+    );
+    expectCode(
+      immediate,
+      ["not_connected"],
+      "a token call right behind the logout reports no session",
+    );
+    check(
+      (await read(tabB, "status")) === "disconnected" && (await account(tabB)) === undefined,
+      "the logged-out account is no longer shown",
+      { status: await read(tabB, "status"), account: await account(tabB) },
+    );
+    const deletes = env.service.requests("DELETE /me/grant").slice(deletesBefore);
+    check(
+      deletes.length === 1 && deletes[0].authorization === `Bearer ${family.tokens.at(-1)}`,
+      "the logout still deletes the known grant with the session's Auth token",
+      { deletes: deletes.length },
+    );
+    check(revoked(env, family.current), "the logout still revokes the refresh credential");
+    check(
+      (await scanKeys(tabB)).length === 0,
+      "the logout still deletes the current and the pending key",
+      pubkeys(await scanKeys(tabB)),
+    );
+    noSecrets(
+      await storageText(tabB),
+      env.service.issuedSecrets(),
+      "storage keeps no token or credential of the logged-out session",
     );
   },
 };

@@ -330,7 +330,8 @@ session key login: a 0.9.x opt-in on testnet, described in full in
 - **Errors**: `<FluentWidget>` throws `FluentWidgetConfigError` with `code` `invalid_option`
   naming `sessionKeys` when `network` is not `"testnet"`, `missing_option` naming `redirectUri`
   or `walletLoginUrl` when either is absent, and `invalid_option` naming it when it is not an
-  `http:` or `https:` URL without credentials and fragment (`redirectUri` also without a query)
+  `https:` URL without credentials and fragment (`redirectUri` also without a query); `http:` is
+  accepted only on `localhost`, `127.0.0.1` and `[::1]`
   ([errors.md](errors.md#fluentwidgetconfigerror)).
 - **When to use it**: to try the wallet login on testnet before it becomes the default. The
   0.10.0 default is deferred.

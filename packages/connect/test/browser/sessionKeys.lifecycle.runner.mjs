@@ -68,6 +68,12 @@ const MANIFEST = [
   "core-callback-removal-failure-explicit-error",
   "logout-with-refused-removal-retires-credentials",
   "logout-with-aborted-key-deletion-reports-failure",
+  "renewal-with-refused-marker-write-presents-nothing",
+  "renewal-with-refused-credential-write-ends-session",
+  "login-with-refused-credential-write-opens-nothing",
+  "pending-login-refused-after-other-tab-logout",
+  "no-web-locks-refuses-renewal-and-login",
+  "logout-with-dropped-end-mark-reports-failure",
 ];
 
 class SetupError extends Error {}
@@ -377,6 +383,53 @@ const STORAGE_FAULTS = {
         refuse();
       return setItem.call(this, key, value);
     };
+  },
+  /**
+   * Once a scenario arms it in the tab's `sessionStorage`, `localStorage` refuses writes with a
+   * full quota: every write with `"all"`, only writes of App credentials with `"credentials"`;
+   * reads and removals keep working.
+   */
+  localWritesFailWhenArmed: () => {
+    const { setItem } = Storage.prototype;
+    Storage.prototype.setItem = function (key, value) {
+      const armed = window.sessionStorage.getItem("fixture:local-write-fault");
+      if (
+        this === window.localStorage &&
+        (armed === "all" ||
+          (armed === "credentials" && /^fluent:app-session:v2:[^:]+:\d+$/.test(key)))
+      ) {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return setItem.call(this, key, value);
+    };
+  },
+  /**
+   * Once a scenario arms it in the tab's `sessionStorage`, `localStorage` accepts every write of
+   * a key ending in `:ended` without keeping it; every other read and write works.
+   */
+  localEndMarkDroppedWhenArmed: () => {
+    const { setItem } = Storage.prototype;
+    Storage.prototype.setItem = function (key, value) {
+      if (
+        this === window.localStorage &&
+        key.endsWith(":ended") &&
+        window.sessionStorage.getItem("fixture:end-mark-fault")
+      )
+        return;
+      return setItem.call(this, key, value);
+    };
+  },
+  /**
+   * Once a scenario arms it in the origin's `localStorage`, every page of the context loaded
+   * afterwards sees a browser without Web Locks: `navigator.locks` is `undefined`.
+   */
+  noWebLocksWhenArmed: () => {
+    if (window.localStorage.getItem("fixture:no-web-locks")) {
+      Object.defineProperty(Navigator.prototype, "locks", {
+        configurable: true,
+        get: () => undefined,
+      });
+    }
   },
 };
 

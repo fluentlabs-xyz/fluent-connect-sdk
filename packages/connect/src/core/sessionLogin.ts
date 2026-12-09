@@ -18,7 +18,10 @@ export const FLUENT_WALLET_LOGIN_ATTEMPT_KEY = "fluent:session-login:v1";
 /** How long a login attempt waits for its callback before the callback is refused. */
 export const FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS = 600_000;
 
-/** One login attempt: what its callback has to match, and the PKCE verifier it redeems with. */
+/**
+ * One login attempt: what its callback has to match, the PKCE verifier it redeems with, and the
+ * end mark of the App's session it started under (`readSessionEnd`).
+ */
 type LoginAttempt = {
   v: 1;
   appId: string;
@@ -26,6 +29,7 @@ type LoginAttempt = {
   state: string;
   verifier: string;
   startedAt: number;
+  sessionEnd: string | null;
 };
 
 function base64url(bytes: Uint8Array): string {
@@ -49,7 +53,8 @@ async function s256(verifier: string): Promise<string> {
 /**
  * Starts a Wallet login: stores a fresh state and PKCE verifier for this tab, then returns the
  * wallet login URL with exactly `app_id`, `method`, `redirect_uri`, `state` and `code_challenge`,
- * which the caller navigates to, and the attempt's id, which its callback returns.
+ * which the caller navigates to, and the attempt's id, which its callback returns. `sessionEnd` is
+ * the end mark of the App's session as the attempt starts, returned with its callback.
  *
  * @throws `FluentAuthError` with `code` `unsupported_host` when `sessionStorage` does not keep the
  * attempt, which the callback could then not be matched against.
@@ -59,6 +64,7 @@ export async function prepareWalletLogin(params: {
   method: FluentWalletLoginMethod;
   redirectUri: string;
   walletLoginUrl: string;
+  sessionEnd: string | null;
 }): Promise<{ url: string; attemptId: string }> {
   const attempt: LoginAttempt = {
     v: 1,
@@ -67,6 +73,7 @@ export async function prepareWalletLogin(params: {
     state: randomToken(),
     verifier: randomToken(),
     startedAt: Date.now(),
+    sessionEnd: params.sessionEnd ?? null,
   };
   const challenge = await s256(attempt.verifier);
   const storage = resolveSessionStorage();
@@ -90,27 +97,36 @@ function readAttempt(raw: string | null): LoginAttempt | null {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null) return null;
-    const { v, appId, redirectUri, state, verifier, startedAt } = value as Record<string, unknown>;
+    const { v, appId, redirectUri, state, verifier, startedAt, sessionEnd } = value as Record<
+      string,
+      unknown
+    >;
     if (
       v !== 1 ||
       typeof appId !== "string" ||
       typeof redirectUri !== "string" ||
       typeof state !== "string" ||
       typeof verifier !== "string" ||
-      typeof startedAt !== "number"
+      typeof startedAt !== "number" ||
+      (sessionEnd !== null && typeof sessionEnd !== "string")
     )
       return null;
-    return { v, appId, redirectUri, state, verifier, startedAt };
+    return { v, appId, redirectUri, state, verifier, startedAt, sessionEnd };
   } catch {
     return null;
   }
 }
 
 /**
- * A callback this tab's login attempt accepted: the code to redeem, its verifier, and the id of
- * the attempt, the one `prepareWalletLogin` returned.
+ * A callback this tab's login attempt accepted: the code to redeem, its verifier, the id of the
+ * attempt, the one `prepareWalletLogin` returned, and the session end mark it started under.
  */
-export type FluentWalletLoginCallback = { code: string; verifier: string; attemptId: string };
+export type FluentWalletLoginCallback = {
+  code: string;
+  verifier: string;
+  attemptId: string;
+  sessionEnd: string | null;
+};
 
 /**
  * Reads the Wallet login callback in the page's URL for the App, and consumes it when it answers
@@ -161,5 +177,10 @@ export function consumeWalletLoginCallback(params: {
     );
   }
   if (Date.now() - attempt.startedAt > FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS) return null;
-  return { code, verifier: attempt.verifier, attemptId: attempt.state };
+  return {
+    code,
+    verifier: attempt.verifier,
+    attemptId: attempt.state,
+    sessionEnd: attempt.sessionEnd,
+  };
 }

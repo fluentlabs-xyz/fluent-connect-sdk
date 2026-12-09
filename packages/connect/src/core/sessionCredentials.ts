@@ -92,14 +92,19 @@ function notify(key: string): void {
   for (const listener of listeners.get(key) ?? []) listener();
 }
 
+/** Stores the App's credentials on `chainId` and reports whether storage kept them. */
 function writeAppCredentials(
   appId: string,
   chainId: number,
   credentials: FluentAppCredentials,
-): void {
+): boolean {
   const key = appCredentialsStorageKey(appId, chainId);
-  writeStoredValue(resolveLocalStorage(), key, JSON.stringify({ v: 2, ...credentials }));
+  const storage = resolveLocalStorage();
+  const value = JSON.stringify({ v: 2, ...credentials });
+  // Read back: a write storage accepted but did not keep leaves the replaced credentials stored.
+  const kept = writeStoredValue(storage, key, value) && readStoredValue(storage, key) === value;
   notify(key);
+  return kept;
 }
 
 /**
@@ -141,6 +146,19 @@ function renewSessionEpoch(appId: string, chainId: number): void {
   writeStoredValue(resolveLocalStorage(), key, crypto.randomUUID());
 }
 
+function sessionEndKey(appId: string, chainId: number): string {
+  return `${appCredentialsStorageKey(appId, chainId)}:ended`;
+}
+
+/**
+ * Returns the mark the last end of the App's session on `chainId` left in `localStorage`, or
+ * `null` before the first: a login attempt keeps the mark it started under, so its callback can
+ * tell that a logout came in between.
+ */
+export function readSessionEnd(appId: string, chainId: number): string | null {
+  return readStoredValue(resolveLocalStorage(), sessionEndKey(appId, chainId));
+}
+
 /**
  * Calls `listener` whenever the App's credentials on `chainId` change, on this page or in another
  * tab of the origin; returns the unsubscribe.
@@ -164,24 +182,27 @@ export function subscribeAppCredentials(
   };
 }
 
-/** The page's own queue per lock name, where the browser has no Web Locks. */
-const pageLocks = new Map<string, Promise<unknown>>();
-
 /**
- * Runs `work` holding the lock `name` across every tab of the origin (Web Locks), or across this
- * page alone where the browser has none.
+ * Returns the browser's Web Locks, through which the App's tabs share one session.
+ *
+ * @throws `FluentAuthError` with `code` `unsupported_host` where the browser has none: its tabs
+ * could then present one refresh credential twice.
  */
-function withLock<T>(name: string, work: () => Promise<T>): Promise<T> {
+export function requireWebLocks(): LockManager {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) {
+    throw new FluentAuthError(
+      "unsupported_host",
+      "This browser has no Web Locks (navigator.locks), which the App's tabs need to share one session.",
+    );
+  }
+  return locks;
+}
+
+/** Runs `work` holding the lock `name` across every tab of the origin. */
+function withLock<T>(name: string, work: () => Promise<T>): Promise<T> {
   // Web Locks resolves with what `work` resolves with; the DOM type nests the promise.
-  if (locks) return locks.request(name, work) as unknown as Promise<T>;
-  const previous = pageLocks.get(name) ?? Promise.resolve();
-  const next = previous.then(work, work);
-  pageLocks.set(
-    name,
-    next.catch(() => undefined),
-  );
-  return next;
+  return requireWebLocks().request(name, work) as unknown as Promise<T>;
 }
 
 function tokenUsable(token: string, renewalOffsetSeconds: number): boolean {
@@ -190,16 +211,23 @@ function tokenUsable(token: string, renewalOffsetSeconds: number): boolean {
 }
 
 /**
- * Ends the App's session on `chainId` in this browser: its epoch and its credentials at once, before
- * the first await, then its session keys, current and pending. Nothing is sent. Resolves with
- * whether both are gone for good: the credentials retired durably, as `clearAppCredentials`
- * reports, and the keys' deletion committed.
+ * Ends the App's session on `chainId` in this browser: its epoch, its end mark and its credentials
+ * at once, before the first await, then its session keys, current and pending. Nothing is sent.
+ * Resolves with whether all of it holds for good: the end mark stored, the credentials retired
+ * durably, as `clearAppCredentials` reports, and the keys' deletion committed.
  */
 async function endLocalSession(appId: string, chainId: number): Promise<boolean> {
   renewSessionEpoch(appId, chainId);
+  const storage = resolveLocalStorage();
+  const mark = crypto.randomUUID();
+  // Read back: storage may accept a write it does not keep, and a lost mark lets an attempt started
+  // before this end complete.
+  const marked =
+    writeStoredValue(storage, sessionEndKey(appId, chainId), mark) &&
+    readStoredValue(storage, sessionEndKey(appId, chainId)) === mark;
   const retired = clearAppCredentials(appId, chainId);
   const deleted = await deleteSessionKeys({ appId, chainId });
-  return retired && deleted;
+  return marked && retired && deleted;
 }
 
 /**
@@ -234,8 +262,9 @@ async function fingerprintOf(refreshToken: string): Promise<string> {
  * Presents `refreshToken` at `POST /auth/refresh` for a caller that holds the session's renewal
  * lock. A credential this page or another tab of the origin already presented, which the service
  * may have spent, is refused with `not_connected` instead: `localStorage` keeps the SHA-256 of the
- * last one presented until a refusal that leaves it unspent. `current`, when given, is checked
- * right before the credential leaves, so a session ended meanwhile presents nothing.
+ * last one presented until a refusal that leaves it unspent. A credential whose fingerprint
+ * storage does not keep is refused with `unsupported_host` and never leaves. `current`, when given,
+ * is checked right before the credential leaves, so a session ended meanwhile presents nothing.
  */
 async function presentRefresh(
   appId: string,
@@ -256,7 +285,15 @@ async function presentRefresh(
       "The session's refresh credential was already presented, on this page or in another tab.",
     );
   }
-  writeStoredValue(storage, marker, fingerprint);
+  if (
+    !writeStoredValue(storage, marker, fingerprint) ||
+    readStoredValue(storage, marker) !== fingerprint
+  ) {
+    throw new FluentAuthError(
+      "unsupported_host",
+      "This browser's storage did not record the refresh credential's presentation, so it was not presented.",
+    );
+  }
   try {
     return await refreshAuthToken({ publicApiUrl, refreshToken });
   } catch (error) {
@@ -411,13 +448,16 @@ const completions = new Map<string, Promise<void>>();
  * replaces the one held before, whose refresh credential is then revoked. Concurrent calls for
  * one code share one redemption.
  *
- * A redemption answered after a logout or another completed login opens nothing, and the refresh
- * credential it returned is revoked: one on this page always, one in another tab once this page's
- * `localStorage` shows it.
+ * A callback whose attempt started before the App's session last ended, by a logout in any tab,
+ * redeems nothing. A redemption answered after a logout or another completed login opens nothing,
+ * and the refresh credential it returned is revoked: one on this page always, one in another tab
+ * once this page's `localStorage` shows it. When `localStorage` does not keep the new credentials,
+ * the login opens nothing either and ends the session it would have replaced; both Service
+ * sessions are revoked.
  *
  * @throws `FluentAuthError` the redemption answered with, `not_connected` when a logout or another
- * login overtook it, or `unsupported_host` when no session key can be kept; in the last two cases
- * the Service session it opened is revoked.
+ * login overtook it, or `unsupported_host` when no session key or credentials can be kept or the
+ * browser has no Web Locks; after a redemption, the Service session it opened is revoked.
  */
 export function completeWalletLogin(params: {
   appId: string;
@@ -429,6 +469,15 @@ export function completeWalletLogin(params: {
   const running = completions.get(callback.code);
   if (running) return running;
   const completion = (async () => {
+    const pending = sessionKeySlot(appId, chainId, callback.attemptId);
+    if (callback.sessionEnd !== readSessionEnd(appId, chainId)) {
+      // The logout deleted the attempt's key, unless the attempt stored it after the logout.
+      await deleteSessionKeys(pending);
+      throw new FluentAuthError(
+        "not_connected",
+        "A logout ended the App's session after this login started.",
+      );
+    }
     const epoch = sessionEpoch(appId, chainId);
     const redeemed = await redeemLoginCode({
       publicApiUrl,
@@ -441,10 +490,10 @@ export function completeWalletLogin(params: {
         "A logout or another login overtook this login before it completed.",
       );
     const current = sessionKeySlot(appId, chainId);
-    const pending = sessionKeySlot(appId, chainId, callback.attemptId);
-    let replaced: FluentAppCredentials | null;
+    // Typed by a cast so the assignment inside the lock is not narrowed away.
+    let replaced = null as FluentAppCredentials | null;
     try {
-      replaced = await withLock(`fluent:session-key:${appId}:${chainId}`, async () => {
+      await withLock(`fluent:session-key:${appId}:${chainId}`, async () => {
         if (sessionEpoch(appId, chainId) !== epoch) throw overtaken();
         const stored = await loadSessionKey(pending);
         const key = stored
@@ -457,21 +506,30 @@ export function completeWalletLogin(params: {
           await deleteSessionKeys(current);
           throw overtaken();
         }
-        const previous = readAppCredentials(appId, chainId);
+        replaced = readAppCredentials(appId, chainId);
         renewSessionEpoch(appId, chainId);
-        writeAppCredentials(appId, chainId, {
+        const kept = writeAppCredentials(appId, chainId, {
           account: redeemed.account,
           token: redeemed.token,
           refreshToken: redeemed.refreshToken,
           pubkey: key.pubkey,
         });
-        return previous;
+        if (!kept) {
+          // Storage still holds the replaced session, now beside the new account's key.
+          clearAppCredentials(appId, chainId);
+          await deleteSessionKeys(current);
+          throw new FluentAuthError(
+            "unsupported_host",
+            "This browser's storage did not keep the App's credentials, so the login opened no session.",
+          );
+        }
       });
     } catch (error) {
       await revokeAbandoned(publicApiUrl, redeemed.refreshToken);
       throw error;
+    } finally {
+      if (replaced) await revokeAbandoned(publicApiUrl, replaced.refreshToken);
     }
-    if (replaced) await revokeAbandoned(publicApiUrl, replaced.refreshToken);
   })();
   completions.set(callback.code, completion);
   return completion;
@@ -513,7 +571,7 @@ export async function ensureSessionKey(appId: string, chainId: number): Promise<
 /**
  * Returns an Auth token of the App's session: the stored one while it is usable, else one
  * renewal at `POST /auth/refresh`, shared by every caller on the page and in the origin's other
- * tabs through one lock, which presents each refresh credential at most once. A renewal whose
+ * tabs through one Web Lock, which presents each refresh credential at most once. A renewal whose
  * answer arrives for a session that has since ended or changed is neither returned nor stored; when
  * that session's logout asked for its remote cleanup, the renewal does it with the answer.
  *
@@ -524,7 +582,10 @@ export async function ensureSessionKey(appId: string, chainId: number): Promise<
  * @throws `FluentAuthError` with `code` `not_connected` when the App has no session in this
  * browser, it ended while the renewal was out, or its refresh credential was already presented,
  * `request_failed` when the renewal did not reach
- * the service or its answer was lost, or the code the service refused the renewal with.
+ * the service or its answer was lost, `unsupported_host` when the browser has no Web Locks or
+ * `localStorage` does not keep the record of the presentation, before anything is sent, or the
+ * renewed credentials, after which the session ends and the renewed one is revoked, or the code
+ * the service refused the renewal with.
  */
 export async function getAppAuthToken(params: {
   appId: string;
@@ -569,12 +630,21 @@ export async function getAppAuthToken(params: {
       clearAppCredentials(appId, chainId);
       return pair.token;
     }
-    writeAppCredentials(appId, chainId, {
+    const kept = writeAppCredentials(appId, chainId, {
       ...current,
       token: pair.token,
       refreshToken: pair.refresh.refreshToken,
       refreshExpiresAt: pair.refresh.refreshExpiresAt,
     });
+    if (!kept) {
+      // Storage still holds the spent credential: the session ends rather than present it again.
+      await endLocalSession(appId, chainId);
+      await revokeAbandoned(publicApiUrl, pair.refresh.refreshToken);
+      throw new FluentAuthError(
+        "unsupported_host",
+        "This browser's storage did not keep the renewed credentials, so the App's session ended.",
+      );
+    }
     return pair.token;
   });
 }
@@ -592,8 +662,9 @@ export async function getAppAuthToken(params: {
  * fails. Every step runs whatever the one before it answered.
  *
  * @throws `FluentAuthError` with `code` `unsupported_host` when storage would neither remove nor
- * overwrite the credentials, so a reload could read them again, or IndexedDB did not commit the
- * session keys' deletion; otherwise that of the first remote
+ * overwrite the credentials, so a reload could read them again, did not record the session's end,
+ * or IndexedDB did not commit the session keys' deletion, or when the browser has no Web Locks
+ * for the renewal the grant's deletion needs; otherwise that of the first remote
  * step that failed, once the local cleanup is done: `not_connected` when the renewal that held the
  * session's credential left no Auth token.
  */
@@ -632,7 +703,7 @@ export async function endAppSession(params: {
     ? null
     : new FluentAuthError(
         "unsupported_host",
-        "This browser's storage kept the App's credentials or its session key: it would not remove them.",
+        "This browser's storage kept the App's credentials or its session key, or did not record the session's end.",
       );
   let refreshToken = held?.refreshToken;
   if (held && request) {

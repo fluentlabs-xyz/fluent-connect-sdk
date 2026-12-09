@@ -570,16 +570,17 @@ export type FluentWidgetConfig = {
    */
   sessionKeys?: boolean;
   /**
-   * The absolute http(s) URL, without a query or a fragment, the wallet returns the person to
+   * The absolute HTTPS URL, without a query or a fragment, the wallet returns the person to
    * after a Wallet login, exactly as it is registered for the App; required with `sessionKeys`.
+   * `http:` is accepted only on `localhost`, `127.0.0.1` and `[::1]`, for local development.
    *
    * @experimental May change or be removed in a minor release: the session key login is a
    * 0.9.x opt-in on testnet.
    */
   redirectUri?: string;
   /**
-   * The absolute http(s) URL of the wallet's login page a Wallet login starts at; required with
-   * `sessionKeys`.
+   * The absolute HTTPS URL of the wallet's login page a Wallet login starts at; required with
+   * `sessionKeys`. `http:` is accepted only on `localhost`, `127.0.0.1` and `[::1]`.
    *
    * @experimental May change or be removed in a minor release: the session key login is a
    * 0.9.x opt-in on testnet.
@@ -782,9 +783,13 @@ const APP_ID_HINT = "Pass the app_<32 hex> id from the Fluent Dashboard as appId
 const NETWORK_HINT =
   'Pass "testnet" or "mainnet" as network; the widget reads no environment variable for it.';
 
+/** The hosts a session key opt-in URL may reach over plain `http:`: this machine's loopback. */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
 /**
- * Returns an absolute http(s) URL option of the session key opt-in, trimmed and otherwise as
- * written: the wallet compares `redirectUri` with its registration character for character.
+ * Returns an absolute HTTPS URL option of the session key opt-in, or an `http:` one on a loopback
+ * host, trimmed and otherwise as written: the wallet compares `redirectUri` with its registration
+ * character for character.
  */
 function resolveSessionKeysUrl(
   value: unknown,
@@ -793,8 +798,8 @@ function resolveSessionKeysUrl(
 ): string {
   const hint =
     option === "redirectUri"
-      ? "Pass the absolute http(s) URL the wallet returns to, without a query or a fragment, exactly as it is registered for the App."
-      : "Pass the absolute http(s) URL of the wallet's login page.";
+      ? "Pass the absolute https URL the wallet returns to, without a query or a fragment, exactly as it is registered for the App; http only on localhost, 127.0.0.1 or [::1]."
+      : "Pass the absolute https URL of the wallet's login page; http only on localhost, 127.0.0.1 or [::1].";
   const text = readStringOption(value, option, hint);
   if (!text) {
     throw new FluentWidgetConfigError(
@@ -810,7 +815,8 @@ function resolveSessionKeysUrl(
   }
   if (
     !url ||
-    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))) ||
     !url.hostname ||
     url.username ||
     url.password ||
