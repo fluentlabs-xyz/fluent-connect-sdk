@@ -1,10 +1,10 @@
 /**
- * Invariant (4) of FLU-1639, for generated configs: `resolveFluentWidgetConfig` either resolves
- * or throws `FluentWidgetConfigError`, never a `TypeError` or a plain `Error`. A JavaScript host
- * is not held to `FluentWidgetConfig`, so the generator passes any value as the whole config and
- * any value in each option, nested ones included, around valid ids and network often enough to
- * reach the options checked after them. Nothing is faked; `console.warn` is silenced for the
- * 0.4.x `authMode: "direct"` notice.
+ * A security invariant of the SDK, for generated configs:
+ * `resolveFluentWidgetConfig` either resolves or throws `FluentWidgetConfigError`, never a
+ * `TypeError` or a plain `Error`. A JavaScript host is not held to `FluentWidgetConfig`, so the
+ * generator passes any value as the whole config and any value in each option, nested ones
+ * included, around valid ids and network often enough to reach the options checked after them.
+ * Nothing is faked; `console.warn` is silenced for the 0.4.x `authMode: "direct"` notice.
  */
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,10 +39,9 @@ const mostlyValid = <T>(valid: fc.Arbitrary<T>) =>
 const nested = (keys: readonly string[]) =>
   fc.oneof(
     fc.record(Object.fromEntries(keys.map((key) => [key, anyValue])), { requiredKeys: [] }),
-    fc.record(
-      Object.fromEntries(keys.map((key) => [key, fc.array(anyValue)])),
-      { requiredKeys: [] },
-    ),
+    fc.record(Object.fromEntries(keys.map((key) => [key, fc.array(anyValue)])), {
+      requiredKeys: [],
+    }),
     anyValue,
   );
 
@@ -67,6 +66,7 @@ const configObject = fc.record(
     disableAnalytics: anyValue,
     reconnectOnMount: anyValue,
     sponsorshipUrl: anyValue,
+    orderDepositUrl: anyValue,
     authTokenRenewalOffsetSeconds: anyValue,
     assets: anyValue,
     avatar: nested(["defaultLogoUrl", "forceDefault"]),
@@ -90,7 +90,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("invariant (4): a config resolves or is refused with FluentWidgetConfigError", () => {
+describe("a config resolves or is refused with FluentWidgetConfigError", () => {
   it("resolves or throws FluentWidgetConfigError for any config a JavaScript host can pass", () => {
     fc.assert(
       fc.property(anyConfig, (config) => {
@@ -100,9 +100,10 @@ describe("invariant (4): a config resolves or is refused with FluentWidgetConfig
           expect(error).toBeInstanceOf(FluentWidgetConfigError);
         }
       }),
-      // Each run is a synchronous call, so a wider sample costs milliseconds. A missing config
-      // is tried on every run, not left to the generator: it is the slip a host makes first.
+      // A missing config is tried on every run, not left to the generator: it is the slip a host
+      // makes first.
       { numRuns: 1000, examples: [[null], [undefined]] },
     );
-  });
+    // Generating the 1000 configs takes 0.2 s alone and seconds beside the whole monorepo's tests.
+  }, 30_000);
 });

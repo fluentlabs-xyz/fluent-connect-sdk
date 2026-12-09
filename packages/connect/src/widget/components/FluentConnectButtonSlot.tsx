@@ -1,8 +1,19 @@
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 
 import { FluentWidgetConnectButton } from "../../components/FluentWidgetConnectButton";
 import { formatAddress } from "../../utils";
 import type { FluentWidgetConnectButtonRenderContext } from "../FluentWidget";
+
+/** The default button of the slot that renders the App's `renderConnectButton` output. */
+const DefaultConnectButtonContext = createContext<ReactNode>(null);
+
+/**
+ * The render context's `DefaultButton`: one component for every slot and render, so React
+ * updates the button in place rather than remounting it, and draws the enclosing slot's button.
+ */
+function DefaultConnectButton(): ReactNode {
+  return useContext(DefaultConnectButtonContext);
+}
 
 interface FluentConnectButtonSlotProps {
   hasConnectedAccount: boolean;
@@ -17,14 +28,15 @@ interface FluentConnectButtonSlotProps {
   connectButton: "fixed" | "inline" | false;
   userAvatarUrl?: string | null;
   userXDisplayName?: string;
+  userXHandle?: string;
   userGoogleName?: string;
   defaultLogoUrl?: string | null;
 }
 
 /**
- * Renders the connect/account control: the host's `renderConnectButton` when
- * provided, otherwise the default button placed per `connectButton`
- * ("fixed" top-right, "inline", or hidden with `false`).
+ * The connect button: what the App's `renderConnectButton` returns, or, when it is absent or
+ * returns `null` or `undefined`, the default button placed by `connectButton` (`"fixed"` top
+ * right, `"inline"` in place, `false` hidden).
  */
 export function FluentConnectButtonSlot({
   hasConnectedAccount,
@@ -39,10 +51,10 @@ export function FluentConnectButtonSlot({
   connectButton,
   userAvatarUrl,
   userXDisplayName,
+  userXHandle,
   userGoogleName,
   defaultLogoUrl,
 }: FluentConnectButtonSlotProps): ReactNode {
-
   const connectAddressLabel = hasConnectedAccount
     ? externalWalletConnected
       ? connectedAddress
@@ -70,19 +82,25 @@ export function FluentConnectButtonSlot({
     addressLabel: connectAddressLabel,
     userAvatarUrl: userAvatarUrl || undefined,
     userXDisplayName,
+    userXHandle,
     userGoogleName,
     onClick: onTopConnectClick,
     openConnect,
     openAccount,
-    DefaultButton: () => defaultConnectButton,
+    DefaultButton: DefaultConnectButton,
   };
 
-  return (
-    renderConnectButton?.(connectButtonContext) ??
-    (connectButton === false
-      ? null
-      : connectButton === "inline"
-        ? defaultConnectButton
-        : <div className="fixed top-5 right-5 z-50">{defaultConnectButton}</div>)
+  const appButton = renderConnectButton?.(connectButtonContext);
+  if (appButton !== null && appButton !== undefined) {
+    return (
+      <DefaultConnectButtonContext.Provider value={defaultConnectButton}>
+        {appButton}
+      </DefaultConnectButtonContext.Provider>
+    );
+  }
+  return connectButton === false ? null : connectButton === "inline" ? (
+    defaultConnectButton
+  ) : (
+    <div className="fixed top-5 right-5 z-50">{defaultConnectButton}</div>
   );
 }

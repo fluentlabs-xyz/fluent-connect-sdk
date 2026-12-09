@@ -38,9 +38,8 @@ export type BridgeAmount = {
 };
 
 /**
- * Validates against what the wallet can actually part with, not just the raw
- * balance: the bridge fee and a gas reserve are already subtracted from
- * `spendable` by the caller.
+ * Validates `input` against what the wallet can part with rather than its raw balance: for ETH
+ * the caller has already taken the bridge fee and a gas reserve off `spendable`.
  */
 export function validateBridgeAmount({
   input,
@@ -48,6 +47,7 @@ export function validateBridgeAmount({
   symbol,
   decimals = BRIDGE_AMOUNT_MAX_DECIMALS,
   native = true,
+  action = "deposit",
 }: {
   input: string;
   /** What the wallet can part with, in the token's smallest unit; `undefined` until loaded. */
@@ -56,6 +56,8 @@ export function validateBridgeAmount({
   decimals?: number;
   /** The chain's own coin pays its fee and gas; an ERC-20 does not, so its copy must not claim so. */
   native?: boolean;
+  /** Which transfer the copy names: a Deposit unless told otherwise. */
+  action?: "deposit" | "withdrawal";
 }): BridgeAmount {
   const trimmed = input.trim();
   if (!trimmed || trimmed === ".") return { incomplete: true };
@@ -71,20 +73,26 @@ export function validateBridgeAmount({
 
   if (wei <= 0n) {
     // Typing "0" before "0.5" is normal; only a settled zero is worth flagging.
-    return trimmed === "0" ? { incomplete: true } : { error: "Enter an amount greater than zero", incomplete: false };
+    return trimmed === "0"
+      ? { incomplete: true }
+      : { error: "Enter an amount greater than zero", incomplete: false };
   }
 
   if (spendable !== undefined) {
     if (spendable === 0n) {
       return {
         error: native
-          ? `Not enough ${symbol} to cover the deposit and its gas`
-          : `You have no ${symbol} to deposit`,
+          ? `Not enough ${symbol} to cover the ${action} and its gas`
+          : `You have no ${symbol} to ${action === "deposit" ? "deposit" : "withdraw"}`,
         incomplete: false,
       };
     }
     if (wei > spendable) {
-      return { wei, error: `Maximum ${formatUnits(spendable, decimals)} ${symbol}`, incomplete: false };
+      return {
+        wei,
+        error: `Maximum ${formatUnits(spendable, decimals)} ${symbol}`,
+        incomplete: false,
+      };
     }
   }
 

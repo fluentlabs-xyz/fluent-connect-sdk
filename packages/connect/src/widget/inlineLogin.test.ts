@@ -15,17 +15,15 @@ const installed = ts.transpileModule(
   },
 ).outputText;
 
-describe("inline login lifecycle", () => {
-  it("opens the in-page sign-in dialog without remounting the Privy provider or game", () => {
-    const start = installed.indexOf(
-      "const requestPrivyLogin = useCallback(() => {",
-    );
+describe("the Direct login request", () => {
+  it("asks for the Direct login dialog without remounting the Privy provider", () => {
+    const start = installed.indexOf("const requestPrivyLogin = useCallback(() => {");
     const end = installed.indexOf("useEffect(() => {", start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const setInlineLoginRequest = vi.fn();
     const clearPrivyRecentLoginMethod = vi.fn();
-    runInNewContext(installed.slice(start, end) + "\nrequestPrivyLogin();", {
+    runInNewContext(`${installed.slice(start, end)}\nrequestPrivyLogin();`, {
       useCallback: (callback: () => void) => callback,
       clearPrivyRecentLoginMethod,
       privyAppId: "fixture",
@@ -38,10 +36,7 @@ describe("inline login lifecycle", () => {
   });
   it("does not replay a consumed login request after a provider remount", () => {
     const source = ts.transpileModule(
-      readFileSync(
-        new URL("./FluentWidgetContent.tsx", import.meta.url),
-        "utf8",
-      ),
+      readFileSync(new URL("./FluentWidgetContent.tsx", import.meta.url), "utf8"),
       {
         compilerOptions: {
           target: ts.ScriptTarget.ES2022,
@@ -50,9 +45,7 @@ describe("inline login lifecycle", () => {
         },
       },
     ).outputText;
-    const guard = source.indexOf(
-      "if (inlineLoginRequest <= handledInlineLoginRequest.current)",
-    );
+    const guard = source.indexOf("if (inlineLoginRequest <= handledInlineLoginRequest.current)");
     expect(guard).toBeGreaterThan(-1);
     const start = source.lastIndexOf("useEffect(() => {", guard);
     const end = source.indexOf("const handleConnectWithX", guard);
@@ -72,9 +65,11 @@ describe("inline login lifecycle", () => {
     expect(setConnectOpen).not.toHaveBeenCalled();
     mount(1);
     expect(setConnectOpen).toHaveBeenCalledOnce();
-    mount(1); // Quick sign rebuilds the subtree, but the intent lives above it.
+    // Quick sign rebuilds the subtree, but the request lives above it.
+    mount(1);
     expect(setConnectOpen).toHaveBeenCalledOnce();
-    mount(2); // A fresh explicit login still works.
+    // A new request opens the dialog again.
+    mount(2);
     expect(setConnectOpen).toHaveBeenCalledTimes(2);
     expect(setDirectAuthRequested).toHaveBeenCalledTimes(2);
   });

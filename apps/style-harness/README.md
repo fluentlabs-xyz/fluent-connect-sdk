@@ -2,11 +2,11 @@
 
 A host app whose only job is to make the widget's stylesheet misbehave visibly.
 
-`@fluent.xyz/connect/styles.css` used to ship rules that applied to the whole
+`@fluent.xyz/connect/styles.css` must ship no rule that applies to the whole
 page rather than to the widget: Tailwind's Preflight (`*`, `html`), a `body`
-background and colour, and design tokens on `:root` under the shadcn names an
-integrator is likely to be using themselves. Symptoms ranged from an app's text
-turning white to native `<dialog>` elements no longer centring.
+background and colour, or design tokens on `:root` under the shadcn names an
+integrator is likely to be using themselves. Such a leak shows as anything from
+an app's text turning white to native `<dialog>` elements not centring.
 
 None of the other demo apps can catch that. `apps/chess` imports Tailwind itself,
 so its own Preflight masks ours, and no demo app defines CSS custom properties,
@@ -37,6 +37,11 @@ Programmatic checks worth running in the console:
 getComputedStyle(document.querySelector('.card ul')).paddingLeft  // "40px", not "0px"
 getComputedStyle(document.documentElement).getPropertyValue('--background') // the host's "#ffffff"
 document.querySelector('.dark-probe').closest('.dark')            // null
+getComputedStyle(document.documentElement).fontSize               // "14px", the host's own
+// with the sign-in dialog open, from the Connect button:
+document.querySelector('[data-slot="dialog-content"]').getBoundingClientRect().width  // 384
+getComputedStyle([...document.querySelectorAll('[data-slot="dialog-content"] button')]
+  .find((b) => b.textContent.includes('Continue with X'))).color  // dark, not "rgb(255, 255, 255)"
 ```
 
 To confirm the harness still detects a regression rather than passing
@@ -57,7 +62,10 @@ turns dark, and list indentation collapses.
 ## Constraints when editing
 
 - **No CSS reset, and never `@import "tailwindcss"`.** Browser defaults are the
-  control group; a reset here would hide what this app exists to show.
+  control group; a reset here would hide what this app exists to show. The one
+  exception is the short block of element rules in `harness.css` (`button { color:
+  inherit }`, a `:focus-visible` outline): it tests the other direction, a host's
+  rules reaching into the widget.
 - **Keep it light and serif**, and keep the `:root` token names aligned with
   shadcn/ui — the contrast and the collision are the test.
 - **No wallet functionality.** The widget only needs to mount for its stylesheet

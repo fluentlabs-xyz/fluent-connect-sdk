@@ -4,10 +4,11 @@ on:
   # Both triggers, because a pull request is checked against its own merge commit: two
   # branches that are each green alone can still leave the base red once both have landed,
   # and without the push trigger that only surfaces in the next unrelated pull request.
+  # main is the only integration branch, and a push to it publishes nothing (RELEASING.md).
   push:
-    branches: [devel, main]
+    branches: [main]
   pull_request:
-    branches: [devel, main]
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -45,6 +46,39 @@ jobs:
 
       - name: test
         run: pnpm exec turbo run test
+
+      # Formatting and lint, package validation and the release workflow's own tests gate every
+      # pull request, so a release never finds out first. Once per pull request is enough: they
+      # read only the source, the package and the workflow files, not the Node version.
+      - name: lint
+        if: matrix.node == 24
+        run: pnpm run lint
+
+      - name: lint:pack
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect run lint:pack
+
+      # The stories as browser tests (apps/storybook/README.md): each story renders, runs its play
+      # function and its axe-core check in headless Chromium. Once per pull request is enough, and
+      # `turbo run test` above starts no browser.
+      - name: playwright chromium
+        if: matrix.node == 24
+        run: pnpm --filter app-storybook exec playwright install --with-deps chromium
+
+      - name: test:stories
+        if: matrix.node == 24
+        run: pnpm --filter app-storybook run test:stories -- --coverage
+
+      # The session key scenarios (packages/connect/docs/session-keys-stage-2a.md) in the same
+      # headless Chromium against the built package: real IndexedDB, CryptoKey and storage faults
+      # that jsdom cannot give. A failed or skipped required scenario fails the step.
+      - name: test:session-keys-browser
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect run test:session-keys-browser
+
+      - name: test:release
+        if: matrix.node == 24
+        run: pnpm run test:release
 
   # The widget in a real browser: `apps/e2e-harness` with Privy and every network host faked,
   # so it needs no secrets and runs on pull requests from forks too.

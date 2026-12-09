@@ -5,6 +5,9 @@ the service has bound to the person: at most one per person, used for their repu
 Fluent ID is connected, for its Account avatar. Linking it is a single call with no widget screen
 and no settings page. The terms used here are defined in [concepts.md](../concepts.md).
 
+With the experimental `sessionKeys` opt-in on, linking is not available for the App account:
+`linkX()` rejects with `not_authenticated` ([session-keys-stage-2a.md](../session-keys-stage-2a.md)).
+
 ## The call
 
 Two ways in, both inside `<FluentWidget>`:

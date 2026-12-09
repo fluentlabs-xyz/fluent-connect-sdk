@@ -1,37 +1,20 @@
 /**
- * The external boundaries a Fluent ID's widget reaches, faked for the tests that run every module
- * of this repository for real (`docs/standards/testing.md` T3, T4): `zerodevSession.ts`,
- * `reownAppKit.tsx`, `core/settingsClient.ts`, `core/authToken.ts` and the rest of the send.
+ * The external boundaries a Fluent ID's widget reaches, faked for the tests that run the rest of
+ * this repository for real (`docs/standards/testing.md` T3, T4). A test file mocks the SDK
+ * modules with the factories below and stubs `fetch` with `stubNetwork()`; `boundary` is what
+ * each case scripts and reads back.
  *
- * A test file mocks the SDK modules with the factories below and stubs `fetch` with
- * `stubNetwork()`; `boundary` is what each case scripts and reads back. What is faked, and the
- * version whose contract each fake mirrors:
- *
- * - `@privy-io/react-auth` 2.25.0 (`privyModule`): a signed-in user, ready, with an identity
- *   token and one Signer in `useWallets` (`walletClientType: "privy"`), or nobody signed in.
- *   The Signer's EIP-1193 provider answers `eth_chainId` with the widget chain and signs
- *   `personal_sign` / `eth_signTypedData_v4` with `PROVIDER_SIGNATURE`, which is how the silent
- *   kernel signs; `useSignMessage` / `useSignTypedData` answer `PROMPT_SIGNATURE`, which is how
- *   the prompting kernel signs, or reject with `promptRefusal()` when a case scripts one
- *   (`privyUserRejection()` is the person declining). Objects keep their identity across
- *   renders, as Privy's do.
- * - `@zerodev/ecdsa-validator` 5.4.9 `signerToEcdsaValidator` and `@zerodev/sdk` 5.5.10
- *   `createKernelAccount` (`zerodevValidatorModule`, `zerodevSdkModule`): the smart account
- *   at `SMART_ACCOUNT`, which signs a user operation, a message and typed data by asking its
- *   sudo validator's signer, as the one `createKernelAccount` derives does (the ERC-1271
- *   wrapping a real one adds changes no request the Signer makes). The rest of `@zerodev/sdk`,
- *   `createKernelAccountClient` and the ZeroDev paymaster client included, and viem's
- *   user-operation actions run for real.
- * - `@reown/appkit/react` 1.8.20 (`reownAppKitModule`): `createAppKit` and `useAppKit`, the
- *   modal only; `@reown/appkit-adapter-wagmi` and wagmi run for real.
- * - `fetch` (`stubNetwork`), told apart by URL: the widget chain's JSON-RPC (viem 2.52.0
- *   `http()`), the ZeroDev bundler's and ERC-20 paymaster's JSON-RPC, the sponsorship
- *   paymaster, and fluent-connect-service `dda9976` (`POST /auth/exchange/privy`,
- *   `GET /me/settings`). The chain shows an operation's `UserOperationEvent` on the first
- *   `eth_getLogs` and the bundler its receipt on the first `eth_getUserOperationReceipt`, a
- *   receipt only after its hash, so no case waits on a poll. Any other request gets the
- *   JSON-RPC answer `"0x0"`: balances and prices are not what these tests are about. A refusal
- *   of the sponsorship paymaster or the bundler carries `vendorDetail` when a case scripts one.
+ * Fakes:
+ * - `@privy-io/react-auth@2.25.0` (`privyModule`): a signed-in user with one Signer, or nobody;
+ * - `@zerodev/ecdsa-validator@5.4.9` `signerToEcdsaValidator` and `@zerodev/sdk@5.5.10`
+ *   `createKernelAccount` (`zerodevValidatorModule`, `zerodevSdkModule`): the smart account at
+ *   `SMART_ACCOUNT`, signing through its sudo validator's signer; the rest of `@zerodev/sdk` and
+ *   viem's user-operation actions run for real;
+ * - `@reown/appkit/react@1.8.20` (`reownAppKitModule`): `createAppKit` and `useAppKit`, the modal
+ *   only;
+ * - `fetch` (`stubNetwork`), by URL: the widget chain's JSON-RPC as `viem@2.52.0` `http()` calls
+ *   it, the ZeroDev bundler and ERC-20 paymaster, the sponsorship paymaster, and
+ *   fluent-connect-service at `dda9976` (`POST /auth/exchange/privy`, `GET /me/settings`).
  */
 import { vi } from "vitest";
 import {
@@ -67,8 +50,15 @@ export const PROVIDER_SIGNATURE = `0x${"11".repeat(65)}` as Hex;
 /** What Privy's `useSignMessage` / `useSignTypedData` sign with: the prompting kernel's path. */
 export const PROMPT_SIGNATURE = `0x${"22".repeat(65)}` as Hex;
 
-/** How the sponsorship paymaster answers `zd_sponsorUserOperation`. */
-export type SponsorshipAnswer = "sponsors" | "denies" | 401 | 403 | 404;
+/**
+ * A request that gets no HTTP response: `times_out` holds it until its caller aborts it, which
+ * viem 2.52.0 `http()` does at its timeout, and `no_response` rejects as a browser's `fetch`
+ * does when it cannot reach the host.
+ */
+export type Unanswered = "times_out" | "no_response";
+
+/** How the sponsorship paymaster answers `zd_sponsorUserOperation`, if it does. */
+export type SponsorshipAnswer = "sponsors" | "denies" | 401 | 403 | 404 | Unanswered;
 
 export type Boundary = {
   /** Whether Privy has a signed-in user with a Signer. */
@@ -79,7 +69,7 @@ export type Boundary = {
   exchanges: Array<"token" | 401>;
   sponsorship: SponsorshipAnswer;
   /** One answer per `eth_sendUserOperation`, the last repeated. */
-  submissions: Array<"accept" | "reject">;
+  submissions: Array<"accept" | "reject" | Unanswered>;
   /**
    * What a vendor echoes back about the request, appended to the text of every refusal the
    * sponsorship paymaster and the bundler answer with; `null` for none. With it, the paymaster's
@@ -102,6 +92,24 @@ export type Boundary = {
    * request; `null` signs.
    */
   promptRefusal: (() => unknown) | null;
+  /** Whether the Signer's provider answers `eth_chainId`; `false` leaves the request pending. */
+  signerChainAnswers: boolean;
+  /**
+   * What each `createKernelAccount` waits for before it answers, one per call in order, as the
+   * real one waits for the chain's reads; a call past the list answers at once. A rejection is
+   * what the call rejects with.
+   */
+  accountDerivations: Array<Promise<void>>;
+  /** How many times `createKernelAccount` was called. */
+  accountDerivationCalls: number;
+  /**
+   * Whether the signed-in user's `linkedAccounts` list the Signer, as Privy lists every wallet
+   * it holds for a user. `false`, the default, leaves the list empty: the widget reads a listed
+   * Signer as one that already exists, which the cases about a Signer not created yet rule out.
+   */
+  signerLinked: boolean;
+  /** Every argument `usePrivy().exportWallet` was called with, in order. */
+  walletExports: unknown[];
 };
 
 type Endpoint = "chain" | "bundler" | "sponsorship" | "service" | "other";
@@ -121,6 +129,11 @@ function freshBoundary(): Boundary {
     providerRequests: [],
     promptSignatures: 0,
     promptRefusal: null,
+    signerChainAnswers: true,
+    accountDerivations: [],
+    accountDerivationCalls: 0,
+    signerLinked: false,
+    walletExports: [],
   };
 }
 
@@ -133,7 +146,10 @@ export function resetBoundary(script: Partial<Boundary> = {}): void {
 const signerProvider = {
   request: async ({ method }: { method: string; params?: unknown[] }) => {
     boundary.providerRequests.push(method);
-    if (method === "eth_chainId") return numberToHex(CHAIN_ID);
+    if (method === "eth_chainId") {
+      if (!boundary.signerChainAnswers) return new Promise(() => {});
+      return numberToHex(CHAIN_ID);
+    }
     if (method === "personal_sign" || method === "eth_signTypedData_v4") return PROVIDER_SIGNATURE;
     throw new Error(`the Signer's provider has no method ${method}`);
   },
@@ -147,7 +163,21 @@ const signerWallet = {
   switchChain: async () => undefined,
 };
 
-const privyUser = { id: PRIVY_USER, linkedAccounts: [] };
+// Built once, so they keep their identity across renders, as Privy's objects do.
+const privyUser = {
+  id: PRIVY_USER,
+  linkedAccounts: [
+    {
+      type: "wallet",
+      address: SIGNER,
+      walletClientType: "privy",
+      connectorType: "embedded",
+      chainType: "ethereum",
+    },
+  ],
+};
+const privyUserWithoutSigner = { id: PRIVY_USER, linkedAccounts: [] };
+const signedInUser = () => (boundary.signerLinked ? privyUser : privyUserWithoutSigner);
 const signedOut = { ready: true, wallets: [] as unknown[] };
 const signedInWallets = { ready: true, wallets: [signerWallet] };
 const promptSign = async () => {
@@ -157,10 +187,9 @@ const promptSign = async () => {
 };
 
 /**
- * What Privy 2.25.0 rejects a signature request with when the person declines it: its provider
- * error (`new po(new uo("The user rejected the request.", 4001))` in its bundle), an `Error`
- * whose `name` stays `"Error"`, with `type`, the EIP-1193 `code` and, in Privy's own, `details`
- * set to an entry of its error table, left out here.
+ * Returns the error Privy 2.25.0 rejects a signature request with when the person declines it:
+ * an `Error` whose `name` stays `"Error"`, with `type` and the EIP-1193 `code`. Privy's own also
+ * sets `details`, left out here.
  */
 export function privyUserRejection(): Error {
   return Object.assign(new Error("The user rejected the request."), {
@@ -172,17 +201,30 @@ export function privyUserRejection(): Error {
 const signMessageHook = { signMessage: promptSign };
 const signTypedDataHook = { signTypedData: promptSign };
 
+/** Privy's provider: the fake's hooks read `boundary`, not a context. */
+function PrivyProvider({ children }: { children: unknown }) {
+  return children;
+}
+/** Privy's hCaptcha widget, which the fake never needs. */
+function Captcha() {
+  return null;
+}
+
 /** The `@privy-io/react-auth` module, for `vi.mock`. */
 export function privyModule(): Record<string, unknown> {
   const noop = () => {};
   return {
-    PrivyProvider: ({ children }: { children: unknown }) => children,
+    PrivyProvider,
     usePrivy: () => ({
       ready: true,
       authenticated: boundary.signedIn,
-      user: boundary.signedIn ? privyUser : null,
+      user: boundary.signedIn ? signedInUser() : null,
       getAccessToken: async () => (boundary.signedIn ? "privy-access-token" : null),
       login: noop,
+      // As Privy's: resolves once the person has closed the export dialog.
+      exportWallet: async (options: unknown) => {
+        boundary.walletExports.push(options);
+      },
       // As Privy's: the user is signed out once it resolves.
       logout: async () => {
         boundary.signedIn = false;
@@ -203,7 +245,7 @@ export function privyModule(): Record<string, unknown> {
     useLoginWithEmail: () => ({ sendCode: noop, loginWithCode: noop }),
     useLoginWithOAuth: () => ({ initOAuth: noop, state: { status: "initial" } }),
     useLoginWithPasskey: () => ({ loginWithPasskey: noop }),
-    Captcha: () => null,
+    Captcha,
   };
 }
 
@@ -231,6 +273,8 @@ export function zerodevSdkModule(actual: Record<string, unknown>): Record<string
       params: { plugins: { sudo: { signer: Signer } } },
     ) => {
       const { signer } = params.plugins.sudo;
+      boundary.accountDerivationCalls += 1;
+      await boundary.accountDerivations.shift();
       return {
         address: SMART_ACCOUNT,
         type: "smart" as const,
@@ -337,16 +381,19 @@ function answerChain(id: unknown, method: string): Response {
     return rpcResult(id, boundary.paidBy === null ? [] : [userOperationEvent(boundary.paidBy)]);
   }
   if (method === "eth_getTransactionReceipt") return rpcResult(id, transactionReceipt());
+  // A Gas token send reads its allowance to the ERC-20 paymaster: 0, so it approves.
+  if (method === "eth_call") return rpcResult(id, encodeAbiParameters([{ type: "uint256" }], [0n]));
   if (method === "eth_getBlockByNumber") {
     return rpcResult(id, {
       number: numberToHex(INCLUDED_BLOCK),
       timestamp: numberToHex(1_700_000_000n),
     });
   }
+  // Balances and prices are not what these tests are about.
   return rpcResult(id, "0x0");
 }
 
-function answerBundler(id: unknown, method: string): Response {
+function answerBundler(id: unknown, method: string): Response | Unanswered {
   if (method === "eth_chainId") return rpcResult(id, numberToHex(CHAIN_ID));
   if (method === "eth_estimateUserOperationGas") {
     return rpcResult(id, {
@@ -355,14 +402,17 @@ function answerBundler(id: unknown, method: string): Response {
       verificationGasLimit: numberToHex(80_000n),
     });
   }
+  if (method === "zd_pm_accounts") return rpcResult(id, [ERC20_PAYMASTER]);
   if (method === "zd_sponsorUserOperation") return rpcResult(id, paymasterData(ERC20_PAYMASTER));
   if (method === "eth_sendUserOperation") {
     const next = boundary.submissions[submission] ?? boundary.submissions.at(-1);
     submission += 1;
     if (next === "reject") return rpcError(id, `AA21 didn't pay prefund${detail()}`);
+    if (next === "times_out" || next === "no_response") return next;
     return rpcResult(id, USER_OP_HASH);
   }
   if (method === "eth_getUserOperationReceipt") {
+    // A receipt only after a submission, and on the first ask, so no case waits on a poll.
     if (submission === 0) return rpcResult(id, null);
     return rpcResult(id, {
       userOpHash: USER_OP_HASH,
@@ -380,8 +430,9 @@ function answerBundler(id: unknown, method: string): Response {
   throw new Error(`the bundler has no method ${method}`);
 }
 
-function answerSponsorship(id: unknown): Response {
+function answerSponsorship(id: unknown): Response | Unanswered {
   const answer = boundary.sponsorship;
+  if (answer === "times_out" || answer === "no_response") return answer;
   if (answer === "sponsors") return rpcResult(id, paymasterData(PAYMASTER));
   if (answer === "denies") {
     return rpcError(id, `the App's sponsorship policy denies this call${detail()}`);
@@ -415,13 +466,23 @@ function endpointOf(url: URL): Endpoint {
  * Node's `Request`, minus the abort signal. viem's `http()` builds a `Request` before it calls
  * `fetch`, with an `AbortController` the jsdom environment supplies, and Node's `Request`
  * refuses jsdom's `AbortSignal`, so under jsdom every request fails before it reaches `fetch`.
- * Nothing here is ever aborted: the fake `fetch` answers at once.
+ * The signal still reaches the fake `fetch` in its `init`, which is where `unanswered` reads it.
  */
 const NodeRequest = globalThis.Request;
 class RequestWithoutSignal extends NodeRequest {
   constructor(input: RequestInfo | URL, init?: RequestInit) {
     super(input, { ...init, signal: undefined });
   }
+}
+
+/** Ends a request the way `how` says, rejecting as `fetch` does: never with a `Response`. */
+function unanswered(how: Unanswered, signal: AbortSignal | null | undefined): Promise<Response> {
+  if (how === "no_response") return Promise.reject(new TypeError("Failed to fetch"));
+  return new Promise((_, reject) => {
+    signal?.addEventListener("abort", () =>
+      reject(new DOMException("The operation was aborted.", "AbortError")),
+    );
+  });
 }
 
 /** Stubs `fetch` with the endpoints above, from a fresh count of submissions and exchanges. */
@@ -440,10 +501,15 @@ export function stubNetwork(): void {
       let endpoint = endpointOf(url);
       if (endpoint === "other" && rpcMethod) endpoint = "chain";
       boundary.requests.push({ endpoint, method: rpcMethod ?? url.pathname });
-      if (endpoint === "bundler") return answerBundler(body?.id, rpcMethod ?? "");
-      if (endpoint === "sponsorship") return answerSponsorship(body?.id);
-      if (endpoint === "chain") return answerChain(body?.id, rpcMethod ?? "");
-      return answerService(url.pathname);
+      const answer =
+        endpoint === "bundler"
+          ? answerBundler(body?.id, rpcMethod ?? "")
+          : endpoint === "sponsorship"
+            ? answerSponsorship(body?.id)
+            : endpoint === "chain"
+              ? answerChain(body?.id, rpcMethod ?? "")
+              : answerService(url.pathname);
+      return typeof answer === "string" ? unanswered(answer, init?.signal) : answer;
     }),
   );
 }

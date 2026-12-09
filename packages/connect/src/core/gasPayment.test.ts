@@ -1,4 +1,9 @@
-import { fluentTestnetTokenDefaults, fluentTokenIdentity } from "@fluent.xyz/connect-sdk";
+import {
+  fluentTestnetTokenDefaults,
+  fluentTokenIdentity,
+  getFluentDefaultWidgetGasTokens,
+  isFluentNativeToken,
+} from "@fluent.xyz/connect-sdk";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -6,6 +11,7 @@ import {
   getFluentGasPaymentEthValue,
   getFluentGasPaymentTokens,
   getFluentGasTokenAddress,
+  getFluentGasTokenApproval,
 } from "./gasPayment";
 
 describe("getFluentGasPaymentTokens", () => {
@@ -16,8 +22,8 @@ describe("getFluentGasPaymentTokens", () => {
   });
 
   it("ignores a gasPriority on a token we do not ship", () => {
-    // An integrator's tokens come straight off a prop, so the flag alone must
-    // not be enough to have the widget pay fees in someone else's token.
+    // Integrator tokens come straight off a prop, so the flag alone must not be
+    // enough to have the widget pay fees in someone else's token.
     const integratorToken = {
       chainId: 20994,
       address: "0x000000000000000000000000000000000000dEaD" as const,
@@ -27,10 +33,7 @@ describe("getFluentGasPaymentTokens", () => {
       gasPriority: 0,
     };
 
-    const gas = getFluentGasPaymentTokens([
-      integratorToken,
-      fluentTestnetTokenDefaults.USDnr,
-    ]);
+    const gas = getFluentGasPaymentTokens([integratorToken, fluentTestnetTokenDefaults.USDnr]);
 
     expect(gas.map((token) => token.symbol)).toEqual(["USDnr"]);
   });
@@ -43,7 +46,7 @@ describe("getFluentGasPaymentTokens", () => {
 });
 
 describe("getFluentGasTokenAddress", () => {
-  it("returns the paymaster address for an ERC-20 fee token", () => {
+  it("returns the paymaster address for a Gas token", () => {
     expect(getFluentGasTokenAddress("USDnr", "testnet")).toBe(
       fluentTestnetTokenDefaults.USDnr.address,
     );
@@ -56,8 +59,43 @@ describe("getFluentGasTokenAddress", () => {
   });
 });
 
+describe("getFluentGasTokenApproval", () => {
+  it.each(["testnet", "mainnet"] as const)(
+    "gives every ERC-20 Gas token Fluent ships on %s an automatic approval",
+    (network) => {
+      const erc20 = getFluentDefaultWidgetGasTokens(network).filter(
+        (token) => !isFluentNativeToken(token),
+      );
+      expect(erc20.length).toBeGreaterThan(0);
+      for (const token of erc20) {
+        expect(getFluentGasTokenApproval(token.address!, network), token.symbol).toBeDefined();
+      }
+    },
+  );
+
+  it.each(["testnet", "mainnet"] as const)(
+    "approves 1 USDnr below 0.1 USDnr and 10 BLEND below 1 BLEND on %s",
+    (network) => {
+      expect(
+        getFluentGasTokenApproval(getFluentGasTokenAddress("USDnr", network)!, network),
+      ).toEqual({ amount: 1_000_000n, refreshBelow: 100_000n });
+      expect(
+        getFluentGasTokenApproval(getFluentGasTokenAddress("BLEND", network)!, network),
+      ).toEqual({ amount: 10n * 10n ** 18n, refreshBelow: 10n ** 18n });
+    },
+  );
+
+  it("gives nothing for an address that is no Gas token", () => {
+    expect(
+      getFluentGasTokenApproval("0x3333333333333333333333333333333333333333", "testnet"),
+    ).toBeUndefined();
+  });
+});
+
 describe("deriveFluentGasEthRates", () => {
-  const withIdentity = <T extends { chainId: number; address?: string; native?: true }>(token: T) => ({
+  const withIdentity = <T extends { chainId: number; address?: string; native?: true }>(
+    token: T,
+  ) => ({
     ...token,
     identity: fluentTokenIdentity(token as Parameters<typeof fluentTokenIdentity>[0]),
   });
@@ -65,7 +103,7 @@ describe("deriveFluentGasEthRates", () => {
   const blend = withIdentity(fluentTestnetTokenDefaults.BLEND);
   const tokens = [eth, blend];
 
-  it("prices every gas token against the native one", () => {
+  it("prices every Gas token against ETH", () => {
     const rates = deriveFluentGasEthRates({
       tokens,
       usdPrices: { [eth.identity]: 2000, [blend.identity]: 2 },
@@ -104,9 +142,9 @@ describe("deriveFluentGasEthRates", () => {
     expect(
       deriveFluentGasEthRates({ tokens, usdPrices: {}, configured: { BLEND: "0.5" } }),
     ).toEqual({ BLEND: "0.5" });
-    expect(
-      deriveFluentGasEthRates({ tokens, usdPrices: { [eth.identity]: 2000 } }),
-    ).toEqual({ ETH: "1.000000000000000000" });
+    expect(deriveFluentGasEthRates({ tokens, usdPrices: { [eth.identity]: 2000 } })).toEqual({
+      ETH: "1.000000000000000000",
+    });
   });
 
   it("never writes a rate in exponential notation", () => {
@@ -119,9 +157,11 @@ describe("deriveFluentGasEthRates", () => {
     expect(rates.BLEND).not.toMatch(/e/i);
     // 0.0000002 / 2000 = 1e-10 ETH per BLEND, so one whole BLEND is 1e8 wei.
     // The point is that it is not 0: exponential notation would parse to that.
-    expect(getFluentGasPaymentEthValue({
-      balance: { ...blend, raw: 10n ** 18n, formatted: "1", status: "ready" },
-      ethValueByToken: rates,
-    }).ethValueWei).toBe(100_000_000n);
+    expect(
+      getFluentGasPaymentEthValue({
+        balance: { ...blend, raw: 10n ** 18n, formatted: "1", status: "ready" },
+        ethValueByToken: rates,
+      }).ethValueWei,
+    ).toBe(100_000_000n);
   });
 });

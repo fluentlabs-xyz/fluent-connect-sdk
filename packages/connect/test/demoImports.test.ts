@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
- * The demos under `apps/` import only what `@fluent.xyz/connect` exports (FLU-1622, criterion
- * 2.21), and reach anything else through an internal alias both their `tsconfig.json` and their
- * `vite.config.ts` declare.
+ * The demos under `apps/` import only what `@fluent.xyz/connect` exports, and reach anything
+ * else through an internal alias both their `tsconfig.json` and their `vite.config.ts` declare.
+ * A demo's test may also import the package's shared fakes from `test/fakes/` by path.
  *
  * Demos are not the public API, so this check lives outside the lock tests: a demo added,
  * removed or reshaped changes this file, never the lock. The exported names are the census's
@@ -108,7 +108,10 @@ function viteAliased(keys: string[], specifier: string): boolean {
   return keys.some((key) => key === specifier || specifier.startsWith(`${key}/`));
 }
 
-/** The seven demos the Issue names as importing removed names at a733e95. */
+/** A demo's test file, which may import the package's shared fakes by a relative path. */
+const DEMO_TEST = /\.test\.tsx?$/;
+
+/** The demos that import the package, so a demo the walk stops reading fails the test. */
 const DEMOS_TO_MOVE = [
   "auth-demo",
   "chess",
@@ -119,11 +122,12 @@ const DEMOS_TO_MOVE = [
   "widget-preview",
 ];
 
-describe("criterion 2.21: the demos under apps/", () => {
+describe("the demos under apps/", () => {
   it("import only exported names, and anything else through an internal alias", () => {
     const appsDir = path.join(ROOT, "apps");
     const connectDir = path.join(ROOT, "packages/connect");
     const connectSrc = path.join(connectDir, "src");
+    const connectFakes = path.join(connectDir, "test", "fakes");
     const problems: string[] = [];
     const importing = new Set<string>();
     for (const app of readdirSync(appsDir)) {
@@ -145,7 +149,6 @@ describe("criterion 2.21: the demos under apps/", () => {
               if (!exported.has(name)) problems.push(`${where} imports ${name}`);
             }
           } else if (specifier === "@fluent.xyz/connect/styles.css") {
-            continue;
           } else if (specifier.startsWith("@fluent.xyz/connect/internal/")) {
             const target = pathsTarget(paths, appDir, specifier);
             if (!target) problems.push(`${where}: ${specifier} is not in tsconfig.json paths`);
@@ -160,11 +163,17 @@ describe("criterion 2.21: the demos under apps/", () => {
             }
           } else if (specifier.startsWith("@fluent.xyz/connect/")) {
             problems.push(`${where}: ${specifier} is no published path and no internal alias`);
-          } else if (
-            specifier.startsWith(".") &&
-            path.resolve(path.dirname(file), specifier).startsWith(`${connectDir}${path.sep}`)
-          ) {
-            problems.push(`${where}: ${specifier} reaches the package's source by a relative path`);
+          } else if (specifier.startsWith(".")) {
+            const target = path.resolve(path.dirname(file), specifier);
+            // A demo's test may share the package's fakes of external boundaries; nothing else
+            // in a demo reaches the package by path.
+            const sharedFake =
+              DEMO_TEST.test(file) && target.startsWith(`${connectFakes}${path.sep}`);
+            if (target.startsWith(`${connectDir}${path.sep}`) && !sharedFake) {
+              problems.push(
+                `${where}: ${specifier} reaches the package's source by a relative path`,
+              );
+            }
           }
         }
       }

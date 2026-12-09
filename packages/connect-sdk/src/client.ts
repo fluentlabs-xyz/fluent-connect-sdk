@@ -4,30 +4,20 @@ import {
   type FluentChainDefinition,
   type L1ChainDefinition,
 } from "@fluent.xyz/registry";
-import {
-  createPublicClient,
-  http,
-  type Chain,
-  type PublicClient,
-  type Transport,
-} from "viem";
+import { createPublicClient, http, type Chain, type PublicClient, type Transport } from "viem";
 
 import { fluentBridgeAbi } from "./abis/fluent-bridge.js";
 import { fluent } from "./chains.js";
-import {
-  resolveBridgeAddresses,
-  resolveL1Definition,
-  type BridgeAddresses,
-} from "./addresses.js";
+import { resolveBridgeAddresses, resolveL1Definition, type BridgeAddresses } from "./addresses.js";
 
 export type FluentClientConfig = {
-  /** Fluent network to target. Defaults to `"testnet"`. */
+  /** The Network to target. Defaults to `"testnet"`; ignored when `chain` is set. */
   network?: "testnet" | "mainnet";
-  /** Custom RPC URL. Defaults to the selected chain's built-in RPC. */
+  /** The RPC URL to call. Defaults to the chain's own; ignored when `transport` is set. */
   rpcUrl?: string;
-  /** Advanced override: pass a viem chain directly (takes precedence over `network`). */
+  /** A viem chain to use instead of `network`'s; one the registry does not know throws. */
   chain?: Chain;
-  /** Advanced override: pass a viem transport directly (takes precedence over `rpcUrl`). */
+  /** A viem transport to use instead of one built from `rpcUrl`. */
   transport?: Transport;
 };
 
@@ -42,7 +32,10 @@ export type FluentClient = {
     universalTokenFactory?: `0x${string}`;
   };
   l1: L1ChainDefinition | undefined;
-  /** Read L2 bridge `otherSideChainId` when deployed */
+  /**
+   * Reads `otherSideChainId` from the Fluent chain's bridge: `undefined` when the chain has no
+   * bridge address or the read fails.
+   */
   readOtherSideChainId: () => Promise<bigint | undefined>;
 };
 
@@ -66,7 +59,8 @@ export function createFluentClient(config: FluentClientConfig = {}): FluentClien
 
   const bridge = resolveBridgeAddresses(definition);
   const l2BridgeProxy =
-    bridge.l2?.proxy ?? (chain.contracts as { fluentBridge?: { address: `0x${string}` } })?.fluentBridge?.address;
+    bridge.l2?.proxy ??
+    (chain.contracts as { fluentBridge?: { address: `0x${string}` } })?.fluentBridge?.address;
 
   return {
     chain,
@@ -74,13 +68,13 @@ export function createFluentClient(config: FluentClientConfig = {}): FluentClien
     public: publicClient,
     addresses: {
       bridge,
-      peggedTokenPrecompile: definition.contracts?.peggedTokenPrecompile
-        ?.address as `0x${string}` | undefined,
-      paymentGateway: definition.contracts?.paymentGateway?.address as
+      peggedTokenPrecompile: definition.contracts?.peggedTokenPrecompile?.address as
         | `0x${string}`
         | undefined,
-      universalTokenFactory: definition.contracts?.universalTokenFactory
-        ?.address as `0x${string}` | undefined,
+      paymentGateway: definition.contracts?.paymentGateway?.address as `0x${string}` | undefined,
+      universalTokenFactory: definition.contracts?.universalTokenFactory?.address as
+        | `0x${string}`
+        | undefined,
     },
     l1: resolveL1Definition(definition),
     readOtherSideChainId: async () => {

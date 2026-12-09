@@ -1,7 +1,6 @@
 // @vitest-environment node
 /**
- * The export list of `@fluent.xyz/connect` 0.6.0, held literally (FLU-1622, criteria 1.1, 1.2
- * and 2.1).
+ * The export list of `@fluent.xyz/connect` 0.6.0, held literally.
  *
  * A failure here means the change broke the public API: fix the change, never this file; the
  * file changes only by the maintainer's own edit.
@@ -22,10 +21,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { apiCensus, type CensusRow } from "./apiCensus";
 
-/** The kept values of the Issue's Outcome, sorted. */
+/** The values the package exports, sorted. */
 const KEPT_VALUES = [
   "AccountAvatar",
   "FluentAuthError",
+  "FluentGasPaymentError",
   "FluentReviewRejectedError",
   "FluentSponsorshipFallbackError",
   "FluentUserOperationGasError",
@@ -40,7 +40,7 @@ const KEPT_VALUES = [
   "useLinkX",
 ];
 
-/** The kept types of the Issue's Outcome, sorted. */
+/** The types the package exports, sorted. */
 const KEPT_TYPES = [
   "AccountAvatarProps",
   "FluentAccountCapabilities",
@@ -60,6 +60,7 @@ const KEPT_TYPES = [
   "FluentFixedAccountGas",
   "FluentFixedPaymasterGas",
   "FluentGasPayment",
+  "FluentGasPaymentErrorCode",
   "FluentGasPaymentEthRates",
   "FluentGasTokenSymbol",
   "FluentIframeElement",
@@ -93,67 +94,196 @@ const KEPT_TYPES = [
   "UseFluentIframeBridgeOptions",
 ];
 
-/** Appendix A of the Issue: the 188 names 0.5.x exported and 0.6.0 does not. */
+/** The 188 names 0.5.x exported and 0.6.0 does not. */
 const REMOVED = [
-  "AppDefinition", "BackendUserTokenStore", "BridgeAddresses", "Button", "CallType", "Dialog",
-  "DialogClose", "DialogContent", "DialogDescription", "DialogFooter", "DialogHeader",
-  "DialogOverlay", "DialogPortal", "DialogTitle", "DialogTrigger", "FLUENT_CONNECT_DEFAULT_ASSETS",
-  "FLUENT_GAS_PAYMENT_DEFAULT_ETH_RATES", "FLUENT_USER_TOKEN_LIMIT",
-  "FLUENT_WIDGET_DEFAULT_GAS_TOKEN", "FLUENT_WIDGET_SESSION_STORAGE_KEY",
-  "FLUENT_WIDGET_USER_TOKENS_IMPORT_MARKER_KEY", "FLUENT_WIDGET_USER_TOKENS_STORAGE_KEY",
-  "FLUENT_ZERODEV_ERC20_PAYMASTER_QUERY", "FLUENT_ZERODEV_PAYMASTER_DEMO_RECIPIENT",
-  "FluentAccountDrawer", "FluentBatchConfirmationMode", "FluentBatchOperationExecutor",
-  "FluentBatchOperationReview", "FluentCallPermission", "FluentClient", "FluentClientConfig",
-  "FluentFamilies", "FluentFamiliesClient", "FluentFamiliesClientConfig", "FluentFamily",
-  "FluentFamilyTier", "FluentFamilyType", "FluentGasPaymentSelection", "FluentGasPaymentValueTier",
-  "FluentIframeBridge", "FluentIframeBridgeOptions", "FluentIframeRpcError",
-  "FluentIframeRpcExecutor", "FluentIframeRpcHandler", "FluentIframeRpcRequest",
-  "FluentPermissionApi", "FluentPermissionArgConstraint", "FluentPermissionArgs",
-  "FluentPermissionBatchPolicy", "FluentPermissionBatchPolicyInput", "FluentPermissionCallInput",
-  "FluentPermissionCallPolicy", "FluentPermissionClient", "FluentPermissionClientConfig",
-  "FluentPermissionGrant", "FluentPermissionGrantRequest", "FluentPermissionPolicy",
-  "FluentPermissionPolicyBuilders", "FluentPermissionPreview", "FluentPermissionSession",
-  "FluentPermissionSessionExecutor", "FluentPermissionSessionInput", "FluentPermissionStatus",
-  "FluentPortalContainerProvider", "FluentProfile", "FluentSession", "FluentSettingsClient",
-  "FluentSettingsError", "FluentSettingsErrorCode", "FluentSignatureReview", "FluentSpendPeriod",
-  "FluentSpendPermission", "FluentTokenBalance", "FluentTokenTransferOutcome",
-  "FluentTokenTransferRequest", "FluentTokenTransferSender", "FluentTransferAmount",
-  "FluentTransferFee", "FluentTransferRecipient", "FluentTypedDataRequest", "FluentUserSettings",
-  "FluentUserSettingsPatch", "FluentUserTokenAddResult", "FluentWidgetConnectButton",
-  "FluentWidgetConnectButtonProps", "FluentWidgetNetworkProvider",
-  "FluentZeroDevErc20PaymasterToken", "FluentZeroDevErc20PaymasterTokenInfo",
-  "FluentZeroDevKernel", "FluentZeroDevPaymasterDemoResult", "FluentZeroDevPaymasterKernel",
-  "FluentZeroDevPermissionCall", "FluentZeroDevPermissionSession", "FluentZeroDevSignerMode",
-  "FluentZeroDevSponsorshipTokenSource", "Icon", "IconName", "L1ChainDefinition", "Label",
-  "ParamCondition", "ResolvedFluentWidgetConfig", "ResolvedFluentWidgetExecution", "Separator",
-  "Switch", "UserTokenStore", "WIDGET_STYLE_SCOPE", "WalletMenuActionCard", "ZerodevIntegration",
-  "buildFluentTransferCall", "buttonVariants", "checkFluentTransferFee",
-  "clearPrivyRecentLoginMethod", "createFluentBackendUserTokenStore", "createFluentBatchOp",
-  "createFluentClient", "createFluentFamiliesClient", "createFluentIframeBridge",
-  "createFluentIframeRpcHandler", "createFluentPermissionApi", "createFluentPermissionClient",
-  "createFluentPermissionPolicyBuilders", "createFluentPermissionSession",
-  "createFluentSettingsClient", "createFluentSponsorshipRpcUrl", "createFluentUserTokenStore",
-  "createFluentZeroDevErc20Paymaster", "createFluentZeroDevErc20PaymasterApprovalCall",
-  "createFluentZeroDevErc20PaymasterClient", "createFluentZeroDevErc20PaymasterRpcUrl",
-  "createFluentZeroDevPermissionSession", "createFluentZeroDevRpcUrl",
-  "createFluentZeroDevSponsoredPaymaster", "deriveFluentGasEthRates", "findFluentSymbolCollisions",
-  "fluent", "fluentApps", "fluentBridgeAbi", "fluentChain", "fluentChains",
-  "fluentDefinitionToViemChain", "fluentIntegrations", "fluentL1Chains",
-  "fluentMainnetTokenDefaults", "fluentTestnetTokenDefaults", "fluentTokenIdentity",
-  "fluentTransferAbi", "fluentZeroDevChainIds", "getApp", "getContractAddressFromChain",
-  "getFluentChain", "getFluentDefaultWidgetDisplayTokens", "getFluentDefaultWidgetGasTokens",
-  "getFluentExplorerBaseUrl", "getFluentGasPaymentEthValue", "getFluentGasPaymentTokens",
-  "getFluentGasPaymentValueTier", "getFluentGasTokenAddress", "getFluentTokenDefaults",
-  "getFluentTokenDefaultsForNetwork", "getFluentZeroDevErc20PaymasterTokens", "getL1Chain",
-  "getL1ForFluentChain", "getZeroDevRpcUrl", "getZerodevIntegration", "isFaucetNetwork",
-  "isFluentDefaultToken", "isFluentNativeToken", "isFluentZeroDevChain", "l1DefinitionToViemChain",
-  "mergeFluentDisplayTokens", "normalizeFluentWidgetNetwork", "parseFluentTransferAmount",
-  "parseFluentTransferRecipient", "readFluentTokenBalances", "readFluentTokenMetadata",
-  "registryVersion", "resolveBridgeAddresses", "resolveDefaultGasToken",
-  "resolveFluentWidgetNetworkFromEnv", "resolveFluentZeroDevErc20PaymasterToken",
-  "resolveL1Definition", "selectFluentGasPaymentToken", "sendFluentZeroDevErc20PaymasterDemo",
-  "sortFluentGasTokens", "useFluentUserTokens", "useFluentWidgetNetwork",
-  "useFluentZeroDevAccount", "useWidget",
+  "AppDefinition",
+  "BackendUserTokenStore",
+  "BridgeAddresses",
+  "Button",
+  "CallType",
+  "Dialog",
+  "DialogClose",
+  "DialogContent",
+  "DialogDescription",
+  "DialogFooter",
+  "DialogHeader",
+  "DialogOverlay",
+  "DialogPortal",
+  "DialogTitle",
+  "DialogTrigger",
+  "FLUENT_CONNECT_DEFAULT_ASSETS",
+  "FLUENT_GAS_PAYMENT_DEFAULT_ETH_RATES",
+  "FLUENT_USER_TOKEN_LIMIT",
+  "FLUENT_WIDGET_DEFAULT_GAS_TOKEN",
+  "FLUENT_WIDGET_SESSION_STORAGE_KEY",
+  "FLUENT_WIDGET_USER_TOKENS_IMPORT_MARKER_KEY",
+  "FLUENT_WIDGET_USER_TOKENS_STORAGE_KEY",
+  "FLUENT_ZERODEV_ERC20_PAYMASTER_QUERY",
+  "FLUENT_ZERODEV_PAYMASTER_DEMO_RECIPIENT",
+  "FluentAccountDrawer",
+  "FluentBatchConfirmationMode",
+  "FluentBatchOperationExecutor",
+  "FluentBatchOperationReview",
+  "FluentCallPermission",
+  "FluentClient",
+  "FluentClientConfig",
+  "FluentFamilies",
+  "FluentFamiliesClient",
+  "FluentFamiliesClientConfig",
+  "FluentFamily",
+  "FluentFamilyTier",
+  "FluentFamilyType",
+  "FluentGasPaymentSelection",
+  "FluentGasPaymentValueTier",
+  "FluentIframeBridge",
+  "FluentIframeBridgeOptions",
+  "FluentIframeRpcError",
+  "FluentIframeRpcExecutor",
+  "FluentIframeRpcHandler",
+  "FluentIframeRpcRequest",
+  "FluentPermissionApi",
+  "FluentPermissionArgConstraint",
+  "FluentPermissionArgs",
+  "FluentPermissionBatchPolicy",
+  "FluentPermissionBatchPolicyInput",
+  "FluentPermissionCallInput",
+  "FluentPermissionCallPolicy",
+  "FluentPermissionClient",
+  "FluentPermissionClientConfig",
+  "FluentPermissionGrant",
+  "FluentPermissionGrantRequest",
+  "FluentPermissionPolicy",
+  "FluentPermissionPolicyBuilders",
+  "FluentPermissionPreview",
+  "FluentPermissionSession",
+  "FluentPermissionSessionExecutor",
+  "FluentPermissionSessionInput",
+  "FluentPermissionStatus",
+  "FluentPortalContainerProvider",
+  "FluentProfile",
+  "FluentSession",
+  "FluentSettingsClient",
+  "FluentSettingsError",
+  "FluentSettingsErrorCode",
+  "FluentSignatureReview",
+  "FluentSpendPeriod",
+  "FluentSpendPermission",
+  "FluentTokenBalance",
+  "FluentTokenTransferOutcome",
+  "FluentTokenTransferRequest",
+  "FluentTokenTransferSender",
+  "FluentTransferAmount",
+  "FluentTransferFee",
+  "FluentTransferRecipient",
+  "FluentTypedDataRequest",
+  "FluentUserSettings",
+  "FluentUserSettingsPatch",
+  "FluentUserTokenAddResult",
+  "FluentWidgetConnectButton",
+  "FluentWidgetConnectButtonProps",
+  "FluentWidgetNetworkProvider",
+  "FluentZeroDevErc20PaymasterToken",
+  "FluentZeroDevErc20PaymasterTokenInfo",
+  "FluentZeroDevKernel",
+  "FluentZeroDevPaymasterDemoResult",
+  "FluentZeroDevPaymasterKernel",
+  "FluentZeroDevPermissionCall",
+  "FluentZeroDevPermissionSession",
+  "FluentZeroDevSignerMode",
+  "FluentZeroDevSponsorshipTokenSource",
+  "Icon",
+  "IconName",
+  "L1ChainDefinition",
+  "Label",
+  "ParamCondition",
+  "ResolvedFluentWidgetConfig",
+  "ResolvedFluentWidgetExecution",
+  "Separator",
+  "Switch",
+  "UserTokenStore",
+  "WIDGET_STYLE_SCOPE",
+  "WalletMenuActionCard",
+  "ZerodevIntegration",
+  "buildFluentTransferCall",
+  "buttonVariants",
+  "checkFluentTransferFee",
+  "clearPrivyRecentLoginMethod",
+  "createFluentBackendUserTokenStore",
+  "createFluentBatchOp",
+  "createFluentClient",
+  "createFluentFamiliesClient",
+  "createFluentIframeBridge",
+  "createFluentIframeRpcHandler",
+  "createFluentPermissionApi",
+  "createFluentPermissionClient",
+  "createFluentPermissionPolicyBuilders",
+  "createFluentPermissionSession",
+  "createFluentSettingsClient",
+  "createFluentSponsorshipRpcUrl",
+  "createFluentUserTokenStore",
+  "createFluentZeroDevErc20Paymaster",
+  "createFluentZeroDevErc20PaymasterApprovalCall",
+  "createFluentZeroDevErc20PaymasterClient",
+  "createFluentZeroDevErc20PaymasterRpcUrl",
+  "createFluentZeroDevPermissionSession",
+  "createFluentZeroDevRpcUrl",
+  "createFluentZeroDevSponsoredPaymaster",
+  "deriveFluentGasEthRates",
+  "findFluentSymbolCollisions",
+  "fluent",
+  "fluentApps",
+  "fluentBridgeAbi",
+  "fluentChain",
+  "fluentChains",
+  "fluentDefinitionToViemChain",
+  "fluentIntegrations",
+  "fluentL1Chains",
+  "fluentMainnetTokenDefaults",
+  "fluentTestnetTokenDefaults",
+  "fluentTokenIdentity",
+  "fluentTransferAbi",
+  "fluentZeroDevChainIds",
+  "getApp",
+  "getContractAddressFromChain",
+  "getFluentChain",
+  "getFluentDefaultWidgetDisplayTokens",
+  "getFluentDefaultWidgetGasTokens",
+  "getFluentExplorerBaseUrl",
+  "getFluentGasPaymentEthValue",
+  "getFluentGasPaymentTokens",
+  "getFluentGasPaymentValueTier",
+  "getFluentGasTokenAddress",
+  "getFluentTokenDefaults",
+  "getFluentTokenDefaultsForNetwork",
+  "getFluentZeroDevErc20PaymasterTokens",
+  "getL1Chain",
+  "getL1ForFluentChain",
+  "getZeroDevRpcUrl",
+  "getZerodevIntegration",
+  "isFaucetNetwork",
+  "isFluentDefaultToken",
+  "isFluentNativeToken",
+  "isFluentZeroDevChain",
+  "l1DefinitionToViemChain",
+  "mergeFluentDisplayTokens",
+  "normalizeFluentWidgetNetwork",
+  "parseFluentTransferAmount",
+  "parseFluentTransferRecipient",
+  "readFluentTokenBalances",
+  "readFluentTokenMetadata",
+  "registryVersion",
+  "resolveBridgeAddresses",
+  "resolveDefaultGasToken",
+  "resolveFluentWidgetNetworkFromEnv",
+  "resolveFluentZeroDevErc20PaymasterToken",
+  "resolveL1Definition",
+  "selectFluentGasPaymentToken",
+  "sendFluentZeroDevErc20PaymasterDemo",
+  "sortFluentGasTokens",
+  "useFluentUserTokens",
+  "useFluentWidgetNetwork",
+  "useFluentZeroDevAccount",
+  "useWidget",
 ];
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -205,7 +335,7 @@ function namesListedInEntry(): string[] {
   );
 }
 
-describe("criterion 1.1: the census the lock tests read", () => {
+describe("the census the lock tests read", () => {
   it("returns one row per export, each with its name, kind, closure, externals and tags", () => {
     const names = rows.map((row) => row.name);
     expect(new Set(names).size).toBe(rows.length);
@@ -241,10 +371,10 @@ describe("criterion 1.1: the census the lock tests read", () => {
   });
 });
 
-describe("criterion 1.2: the names @fluent.xyz/connect exports", () => {
-  it("are exactly the 63 names of the kept list, 14 values and 49 types", () => {
-    expect(KEPT_VALUES).toHaveLength(14);
-    expect(KEPT_TYPES).toHaveLength(49);
+describe("the names @fluent.xyz/connect exports", () => {
+  it("are exactly the 65 names of the kept list, 15 values and 50 types", () => {
+    expect(KEPT_VALUES).toHaveLength(15);
+    expect(KEPT_TYPES).toHaveLength(50);
     expect(rows.map((row) => row.name).sort()).toEqual([...KEPT_VALUES, ...KEPT_TYPES].sort());
     expect(
       rows
@@ -254,47 +384,52 @@ describe("criterion 1.2: the names @fluent.xyz/connect exports", () => {
     ).toEqual([...KEPT_VALUES].sort());
   });
 
-  it(
-    "are the names the built dist/index.d.ts exports, and it reaches no private package",
-    { timeout: 60_000 },
-    () => {
-      const dist = path.join(ROOT, "packages/connect/dist");
-      const entry = path.join(dist, "index.d.ts");
-      expect(existsSync(entry), "the package is built (turbo run build)").toBe(true);
-      const built = builtDeclarations(entry);
-      expect([...built.exports].sort()).toEqual([...KEPT_VALUES, ...KEPT_TYPES].sort());
-      // The private packages are bundled into the JavaScript; a declaration file that still names
-      // one leaves a builder's compiler with a module it cannot resolve.
-      const files = built.files.filter((file) => file.startsWith(`${dist}${path.sep}`));
-      expect(files).toContain(entry);
-      const privateReferences = files.flatMap((file) =>
-        [...readFileSync(file, "utf8").matchAll(PRIVATE_PACKAGE)].map(
-          (match) => `${path.relative(ROOT, file)} names ${match[1] ?? ""}`,
-        ),
-      );
-      expect(privateReferences).toEqual([]);
-    },
-  );
+  it("are the names the built dist/index.d.ts exports, and it reaches no private package", {
+    timeout: 60_000,
+  }, () => {
+    const dist = path.join(ROOT, "packages/connect/dist");
+    const entry = path.join(dist, "index.d.ts");
+    expect(existsSync(entry), "the package is built (turbo run build)").toBe(true);
+    const built = builtDeclarations(entry);
+    expect([...built.exports].sort()).toEqual([...KEPT_VALUES, ...KEPT_TYPES].sort());
+    // The private packages are bundled into the JavaScript; a declaration file that still names
+    // one leaves a builder's compiler with a module it cannot resolve.
+    const files = built.files.filter((file) => file.startsWith(`${dist}${path.sep}`));
+    expect(files).toContain(entry);
+    const privateReferences = files.flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(PRIVATE_PACKAGE)].map(
+        (match) => `${path.relative(ROOT, file)} names ${match[1] ?? ""}`,
+      ),
+    );
+    expect(privateReferences).toEqual([]);
+  });
 });
 
-describe("criterion 2.1: the names 0.6.0 removes", () => {
-  it("leaves none of Appendix A's 188 names on the package entry", () => {
+describe("the names 0.6.0 removes", () => {
+  it("leaves none of the 188 names on the package entry", () => {
     expect(new Set(REMOVED).size).toBe(188);
     const exported = new Set(rows.map((row) => row.name));
     expect(REMOVED.filter((name) => exported.has(name))).toEqual([]);
   });
 
+  // `./internal` is the Internal entry (ADR 0008): a built file, `dist/internal.js`, that
+  // publishes removed names again, promised nothing; it is no path into the source.
   it("publishes no path into the source, so a removed name stays inside packages/", () => {
     const manifestPath = path.join(ROOT, "packages/connect/package.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
       exports: Record<string, unknown>;
       files: string[];
     };
-    expect(Object.keys(manifest.exports).sort()).toEqual([".", "./package.json", "./styles.css"]);
+    expect(Object.keys(manifest.exports).sort()).toEqual([
+      ".",
+      "./internal",
+      "./package.json",
+      "./styles.css",
+    ]);
     expect(manifest.files.filter((entry) => entry.startsWith("src"))).toEqual([]);
   });
 
-  it("has the built entry carry exactly the 14 kept values at runtime", { timeout: 60_000 }, () => {
+  it("has the built entry carry exactly the 15 kept values at runtime", { timeout: 60_000 }, () => {
     // In a child Node process, as `entryImport.node.test.ts` does: Vite would transform the import.
     const built = path.join(ROOT, "packages/connect/dist/index.js");
     expect(existsSync(built), "the package is built (turbo run build)").toBe(true);

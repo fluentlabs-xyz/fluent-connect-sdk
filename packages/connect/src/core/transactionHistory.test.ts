@@ -131,9 +131,7 @@ describe("reading history from the explorer", () => {
     expect(urls).toContainEqual(
       `${EXPLORER}/api/v2/addresses/${ACCOUNT}/token-transfers?type=ERC-20`,
     );
-    expect(urls).toContainEqual(
-      `${EXPLORER}/api/v2/addresses/${ACCOUNT}/internal-transactions`,
-    );
+    expect(urls).toContainEqual(`${EXPLORER}/api/v2/addresses/${ACCOUNT}/internal-transactions`);
     // User operations are not address-scoped by path: the account is the sender.
     expect(urls).toContainEqual(
       `${EXPLORER}/api/v2/proxy/account-abstraction/operations?sender=${ACCOUNT}`,
@@ -211,7 +209,11 @@ describe("reading history from the explorer", () => {
   it("drops the gas prefund to the EntryPoint", async () => {
     stubExplorer({
       internals: [
-        internalTransaction({ from: { hash: ACCOUNT }, to: { hash: PEER }, value: "100000000000000" }),
+        internalTransaction({
+          from: { hash: ACCOUNT },
+          to: { hash: PEER },
+          value: "100000000000000",
+        }),
         internalTransaction({
           index: 2,
           from: { hash: ACCOUNT },
@@ -263,9 +265,7 @@ describe("reading history from the explorer", () => {
       transfers: Array.from({ length: 40 }, (_unused, index) =>
         tokenTransfer({ log_index: index }),
       ),
-      internals: Array.from({ length: 40 }, (_unused, index) =>
-        internalTransaction({ index }),
-      ),
+      internals: Array.from({ length: 40 }, (_unused, index) => internalTransaction({ index })),
     });
 
     expect(await fetchHistory()).toHaveLength(80);
@@ -314,7 +314,39 @@ describe("reading history from the explorer", () => {
     expect(operation!.kind).toBe("operation");
     expect(
       operation!.kind === "operation" ? operation!.movements.map((m) => m.symbol) : [],
-    ).toEqual(["BLEND", "sBLEND", "ETH"]);
+    ).toEqual(["ETH", "BLEND", "sBLEND"]);
+  });
+
+  // A Gas token fee is charged in the paymaster's postOp, after everything the
+  // operation did, so it is the last token transfer; the chain's own currency
+  // moves in internal calls, which Blockscout lists after every token transfer.
+  // Left in that order, a send of ETH paid for in USDnr would lead with the fee.
+  it("leads with ETH, so a send of it paid for in a Gas token reads as the send", async () => {
+    const hash = "0xethsend";
+    stubExplorer({
+      transfers: [
+        tokenTransfer({
+          transaction_hash: hash,
+          log_index: 7,
+          to: { hash: "0x766362585c175D0f2983D8D193252E4a05Cd8077" },
+          total: { value: "527", decimals: "6" },
+        }),
+      ],
+      internals: [
+        internalTransaction({
+          transaction_hash: hash,
+          value: "100000000000000",
+          from: { hash: ACCOUNT },
+          to: { hash: PEER },
+        }),
+      ],
+      operations: [userOperation({ transaction_hash: hash })],
+    });
+
+    const [operation] = await fetchHistory();
+    expect(
+      operation!.kind === "operation" ? operation!.movements.map((m) => m.symbol) : [],
+    ).toEqual(["ETH", "USDnr"]);
   });
 
   // The operation's movements share one truncating line, so leading with dust
@@ -375,7 +407,11 @@ describe("reading history from the explorer", () => {
       vi.fn(async (input: string | URL) =>
         String(input).includes("/internal-transactions")
           ? ({ ok: false, status: 502, json: async () => ({}) } as Response)
-          : ({ ok: true, status: 200, json: async () => ({ items: [tokenTransfer()] }) } as Response),
+          : ({
+              ok: true,
+              status: 200,
+              json: async () => ({ items: [tokenTransfer()] }),
+            } as Response),
       ),
     );
 
@@ -424,9 +460,9 @@ describe("filtering by the listed tokens", () => {
     expect(filterFluentTransactionHistory([kept, dropped], listed("1:0xaaa"))).toEqual([kept]);
   });
 
-  // The trap GLOSSARY.md names: a hand-added token can call itself USDnr, and
-  // matching on the label would pull the real one's history into its place.
-  it("matches on identity, not on symbol", () => {
+  // A User token can call itself USDnr, and matching on the symbol would pull the
+  // real one's history into its place.
+  it("matches on Token identity, not on symbol", () => {
     const real = movement("1:0xreal", { symbol: "USDnr" });
     const impostor = movement("1:0xfake", { symbol: "USDnr" });
 
@@ -462,7 +498,7 @@ describe("filtering by the listed tokens", () => {
   });
 });
 
-describe("token identity on fetched rows", () => {
+describe("Token identity on fetched rows", () => {
   it("identifies a transfer by its contract and a native move by the chain", async () => {
     stubExplorer({ transfers: [tokenTransfer()], internals: [internalTransaction()] });
     const entries = onlyMovements(await fetchHistory());
@@ -617,8 +653,8 @@ describe("transaction amounts", () => {
     ).toBe(`−0${FLUENT_DECIMAL_SEPARATOR}000045 ETH`);
   });
 
-  // Live testnet BLEND transfers really are this small. Six decimal places
-  // would render each of them as `+0 BLEND`.
+  // Testnet BLEND transfers are this small: six decimal places would render each
+  // of them as `+0 BLEND`.
   it("marks dust rather than rounding it away to zero", () => {
     expect(
       formatFluentTransactionAmount({
@@ -633,6 +669,21 @@ describe("transaction amounts", () => {
     expect(
       formatFluentTransactionAmount({ amount: "0", direction: "received", symbol: "ETH" }),
     ).toBe("+0 ETH");
+  });
+
+  it("prints a dollar-pegged token in cents", () => {
+    expect(
+      formatFluentTransactionAmount({ amount: "12.345678", direction: "sent", symbol: "USDnr" }),
+    ).toBe(`−12${FLUENT_DECIMAL_SEPARATOR}35 USDnr`);
+    expect(
+      formatFluentTransactionAmount({ amount: "3.1", direction: "received", symbol: "USDC" }),
+    ).toBe(`+3${FLUENT_DECIMAL_SEPARATOR}1 USDC`);
+  });
+
+  it("marks a dollar-pegged amount below a cent instead of printing zero", () => {
+    expect(
+      formatFluentTransactionAmount({ amount: "0.004", direction: "received", symbol: "USDnr" }),
+    ).toBe(`+<0${FLUENT_DECIMAL_SEPARATOR}01 USDnr`);
   });
 });
 
@@ -688,7 +739,10 @@ describe("describing a row", () => {
   it("calls value going both ways a swap, with no single other side", () => {
     expect(
       describeFluentTransaction(
-        operation([movement(), movement({ direction: "received", symbol: "U", counterparty: OTHER })]),
+        operation([
+          movement(),
+          movement({ direction: "received", symbol: "U", counterparty: OTHER }),
+        ]),
       ),
     ).toEqual({ title: "Swapped" });
   });
@@ -698,14 +752,19 @@ describe("describing a row", () => {
   // coin toss, so the row names neither.
   it("keeps the direction but drops the address when the movements disagree on it", () => {
     expect(
-      describeFluentTransaction(operation([movement(), movement({ symbol: "U", counterparty: OTHER })])),
+      describeFluentTransaction(
+        operation([movement(), movement({ symbol: "U", counterparty: OTHER })]),
+      ),
     ).toEqual({ title: "Sent", direction: "sent" });
   });
 
   it("matches the other side case-insensitively", () => {
     expect(
       describeFluentTransaction(
-        operation([movement(), movement({ symbol: "U", counterparty: PEER.toLowerCase() as `0x${string}` })]),
+        operation([
+          movement(),
+          movement({ symbol: "U", counterparty: PEER.toLowerCase() as `0x${string}` }),
+        ]),
       ).counterparty,
     ).toBe(PEER);
   });

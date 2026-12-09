@@ -1,3 +1,15 @@
+/**
+ * The execution gas policy of `withUserOperationGas` without `skipEstimation`: a fixed
+ * `callGasLimit` and a `callGasBuffer`, applied through `sendUserOperationWithTiming`. The last
+ * test runs `createKernelAccountClient` (`@zerodev/sdk@5.5.10`) and viem's preparation for real.
+ *
+ * Fakes:
+ * - the kernel client, as an object with `request` and `sendUserOperation`, in all but the last
+ *   test;
+ * - the ZeroDev bundler's JSON-RPC endpoint, a `viem@2.52.0` `custom()` transport;
+ * - the paymaster adapter, with and without `getPaymasterStubData`, as `viem@2.52.0` calls it;
+ * - the smart account, answering what `viem@2.52.0` `prepareUserOperation` asks of it.
+ */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createKernelAccountClient } from "@zerodev/sdk";
 import { BaseError, custom, numberToHex } from "viem";
@@ -20,42 +32,48 @@ afterEach(() => {
 });
 
 describe("UserOperation execution gas", () => {
-  it.each([false, true])("buffers before preparation independently of diagnostics (%s)", async (debug) => {
-    setDebugLogging(debug);
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    const account = { entryPoint: { address } };
-    const args = { account, calls };
-    const client = {
-      request: vi.fn().mockResolvedValue({ callGasLimit: numberToHex(331_265n) }),
-      sendUserOperation: vi.fn(async ({ account }) => {
-        const estimated = await account.userOperation.estimateGas({ sender: address, callData: "0x1234" });
-        expect(estimated.callGasLimit).toBe(546_898n);
-        return hash;
-      }),
-    };
-    expect((await sendUserOperationWithTiming(client, args, gas)).userOpHash).toBe(hash);
-    expect(client.request).toHaveBeenCalledOnce();
-    expect(client.sendUserOperation.mock.calls[0][0].calls).toBe(calls);
-    expect(args).not.toHaveProperty("callGasLimit");
-  });
+  it.each([false, true])(
+    "buffers the execution gas before preparation whatever `debugLogging` is (%s)",
+    async (debug) => {
+      setDebugLogging(debug);
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      const account = { entryPoint: { address } };
+      const args = { account, calls };
+      const client = {
+        request: vi.fn().mockResolvedValue({ callGasLimit: numberToHex(331_265n) }),
+        sendUserOperation: vi.fn(async ({ account }) => {
+          const estimated = await account.userOperation.estimateGas({
+            sender: address,
+            callData: "0x1234",
+          });
+          expect(estimated.callGasLimit).toBe(546_898n);
+          return hash;
+        }),
+      };
+      expect((await sendUserOperationWithTiming(client, args, gas)).userOpHash).toBe(hash);
+      expect(client.request).toHaveBeenCalledOnce();
+      expect(client.sendUserOperation.mock.calls[0][0].calls).toBe(calls);
+      expect(args).not.toHaveProperty("callGasLimit");
+    },
+  );
 
   it.each([undefined, { callGasBuffer: {} }, { callGasLimit: 600_000n }])(
-    "avoids the additional estimate without a nonzero buffer (case %#)",
+    "asks for no extra estimate without a policy, with a zero buffer or a fixed limit (case %#)",
     async (gas) => {
       const args = { account: {}, calls };
       const client = {
-      request: vi.fn(),
+        request: vi.fn(),
         sendUserOperation: vi.fn().mockResolvedValue(hash),
       };
       await sendUserOperationWithTiming(client, args, gas);
       expect(client.request).not.toHaveBeenCalled();
       if (gas?.callGasLimit) {
-        expect(client.sendUserOperation).toHaveBeenCalledWith(expect.objectContaining({ calls, callGasLimit: 600_000n }));
+        expect(client.sendUserOperation).toHaveBeenCalledWith(
+          expect.objectContaining({ calls, callGasLimit: 600_000n }),
+        );
       } else {
-        // `withUserOperationGas` returned `args` untouched. The account still arrives wrapped,
-        // because the signing boundary is observed whatever `debugLogging` says — so this
-        // asserts the wrapper is the timing one alone: a `signUserOperation` observer and no
-        // `userOperation.estimateGas` hook, which is what "no additional estimate" means here.
+        // `args` pass through; the account carries only the timing wrapper's
+        // `signUserOperation` observer, and no `userOperation.estimateGas` hook.
         expect(client.sendUserOperation).toHaveBeenCalledExactlyOnceWith({
           ...args,
           account: { signUserOperation: expect.any(Function) },
@@ -80,12 +98,14 @@ describe("UserOperation execution gas", () => {
     { callGasBuffer: { fixed: 1n << 128n } },
   ])("rejects invalid gas policies before estimation or sending (case %#)", async (gas) => {
     const client = { request: vi.fn(), sendUserOperation: vi.fn() };
-    await expect(sendUserOperationWithTiming(client, { account: {}, calls }, gas)).rejects.toThrow();
+    await expect(
+      sendUserOperationWithTiming(client, { account: {}, calls }, gas),
+    ).rejects.toThrow();
     expect(client.request).not.toHaveBeenCalled();
     expect(client.sendUserOperation).not.toHaveBeenCalled();
   });
 
-  it("propagates estimation failure and rejects a buffered uint128 overflow without sending", async () => {
+  it("rejects on an estimation failure and on a buffer past uint128, before signing", async () => {
     const error = new BaseError("estimation failed");
     const client = {
       request: vi.fn().mockRejectedValue(error),
@@ -99,26 +119,32 @@ describe("UserOperation execution gas", () => {
       return hash;
     });
     const args = { account: { entryPoint: { address } }, calls };
-    await expect(sendUserOperationWithTiming(client, args, gas)).rejects.toThrow("estimation failed");
+    await expect(sendUserOperationWithTiming(client, args, gas)).rejects.toThrow(
+      "estimation failed",
+    );
     client.request.mockResolvedValue({ callGasLimit: numberToHex((1n << 128n) - 1n) });
     await expect(sendUserOperationWithTiming(client, args, gas)).rejects.toThrow("uint128");
     expect(sign).not.toHaveBeenCalled();
   });
 
-  it("preserves the account's gas hook and an explicit execution limit takes precedence", async () => {
-    const estimateGas = vi.fn().mockResolvedValue({ callGasLimit: 400_001n, preVerificationGas: 90_000n });
+  it("keeps the account's gas hook, and a fixed callGasLimit overrides its estimate", async () => {
+    const estimateGas = vi
+      .fn()
+      .mockResolvedValue({ callGasLimit: 400_001n, preVerificationGas: 90_000n });
     const account = { entryPoint: { address }, userOperation: { estimateGas } };
     const args = { account, calls };
     const client = { request: vi.fn().mockResolvedValue({ callGasLimit: numberToHex(331_265n) }) };
     const operation = { sender: address, callData: "0x1234" };
     const buffered = withUserOperationGas(client, args, gas);
     expect(await buffered.account.userOperation.estimateGas(operation)).toMatchObject({
-      callGasLimit: 650_002n, preVerificationGas: 90_000n,
+      callGasLimit: 650_002n,
+      preVerificationGas: 90_000n,
     });
     expect(estimateGas).toHaveBeenCalledExactlyOnceWith(operation);
     const explicit = withUserOperationGas(client, args, { callGasLimit: 600_000n });
     expect(await explicit.account.userOperation.estimateGas(operation)).toMatchObject({
-      callGasLimit: 600_000n, preVerificationGas: 90_000n,
+      callGasLimit: 600_000n,
+      preVerificationGas: 90_000n,
     });
     expect(account.userOperation.estimateGas).toBe(estimateGas);
     expect(client.request).toHaveBeenCalledOnce();
@@ -139,7 +165,7 @@ describe("UserOperation execution gas", () => {
         address,
         type: "smart",
         entryPoint: { address, version: "0.7" },
-        getFactoryArgs: async () => undeployed ? { factory, factoryData: "0x4321" } : {},
+        getFactoryArgs: async () => (undeployed ? { factory, factoryData: "0x4321" } : {}),
         encodeCalls: vi.fn(async (batch) => {
           expect(batch).toEqual(calls);
           return "0x1234";
@@ -156,11 +182,13 @@ describe("UserOperation execution gas", () => {
       const getPaymasterData = vi.fn(async (operation) => ({
         paymaster: paymasterAddress,
         paymasterData: numberToHex(operation.callGasLimit ?? 331_265n),
-        ...(paymasterMode === "data-only" ? {
-          callGasLimit: operation.callGasLimit ?? 331_265n,
-          preVerificationGas: operation.preVerificationGas ?? 80_000n,
-          verificationGasLimit: operation.verificationGasLimit ?? 100_000n,
-        } : {}),
+        ...(paymasterMode === "data-only"
+          ? {
+              callGasLimit: operation.callGasLimit ?? 331_265n,
+              preVerificationGas: operation.preVerificationGas ?? 80_000n,
+              verificationGasLimit: operation.verificationGasLimit ?? 100_000n,
+            }
+          : {}),
         paymasterVerificationGasLimit: 50_000n,
         paymasterPostOpGasLimit: 50_000n,
       }));
@@ -171,15 +199,18 @@ describe("UserOperation execution gas", () => {
           callData: "0x1234",
           ...(undeployed ? { factory, factoryData: "0x4321" } : {}),
         });
-        if (method === "eth_estimateUserOperationGas") return {
-          callGasLimit: numberToHex(331_265n),
-          preVerificationGas: numberToHex(80_000n),
-          verificationGasLimit: numberToHex(100_000n),
-          ...(sponsored ? {
-            paymasterVerificationGasLimit: numberToHex(50_000n),
-            paymasterPostOpGasLimit: numberToHex(50_000n),
-          } : {}),
-        };
+        if (method === "eth_estimateUserOperationGas")
+          return {
+            callGasLimit: numberToHex(331_265n),
+            preVerificationGas: numberToHex(80_000n),
+            verificationGasLimit: numberToHex(100_000n),
+            ...(sponsored
+              ? {
+                  paymasterVerificationGasLimit: numberToHex(50_000n),
+                  paymasterPostOpGasLimit: numberToHex(50_000n),
+                }
+              : {}),
+          };
         expect(method).toBe("eth_sendUserOperation");
         expect(params[0]).toMatchObject({
           callGasLimit: numberToHex(546_898n),
@@ -194,30 +225,39 @@ describe("UserOperation execution gas", () => {
         account,
         chain,
         bundlerTransport: custom({ request }),
-        ...(sponsored ? {
-          paymaster: {
-            ...(paymasterMode === "stub" ? { getPaymasterStubData: async () => ({
-              paymaster: paymasterAddress, paymasterData: "0x1234", isFinal: true,
-            }) } : {}),
-            getPaymasterData,
-          },
-        } : {}),
+        ...(sponsored
+          ? {
+              paymaster: {
+                ...(paymasterMode === "stub"
+                  ? {
+                      getPaymasterStubData: async () => ({
+                        paymaster: paymasterAddress,
+                        paymasterData: "0x1234",
+                        isFinal: true,
+                      }),
+                    }
+                  : {}),
+                getPaymasterData,
+              },
+            }
+          : {}),
         userOperation: {
           estimateFeesPerGas: async () => ({ maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }),
         },
       });
-      expect(
-        (await sendUserOperationWithTiming(client, { account, calls }, gas)).userOpHash,
-      ).toBe(hash);
+      expect((await sendUserOperationWithTiming(client, { account, calls }, gas)).userOpHash).toBe(
+        hash,
+      );
       expect(account.signUserOperation).toHaveBeenCalledOnce();
       expect(request.mock.calls.map(([args]) => args.method)).toEqual(
-        paymasterMode === "data-only" ? ["eth_sendUserOperation"] : [
-          "eth_estimateUserOperationGas", "eth_sendUserOperation",
-        ],
+        paymasterMode === "data-only"
+          ? ["eth_sendUserOperation"]
+          : ["eth_estimateUserOperationGas", "eth_sendUserOperation"],
       );
-      if (sponsored) expect(getPaymasterData).toHaveBeenLastCalledWith(
-        expect.objectContaining({ callGasLimit: 546_898n }),
-      );
+      if (sponsored)
+        expect(getPaymasterData).toHaveBeenLastCalledWith(
+          expect.objectContaining({ callGasLimit: 546_898n }),
+        );
     },
   );
 });

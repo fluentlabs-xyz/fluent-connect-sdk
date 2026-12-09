@@ -1,43 +1,46 @@
 /**
- * Wallet-menu values that render a full page instead of a tab: the drawer swaps
- * its account header for a back button and the title below, and renders that
- * page in place of the wallet menu. Keyed by the `tab` value that opens it.
- *
- * `parent` makes Back walk one level up the stack instead of all the way out to
- * the tab the user came in from; a page without one returns to that tab.
- * `dismiss: "close"` swaps the Back chevron for an X on the right.
- *
- * Deliberately its own module: this is drawer chrome, and the pages behind these
- * keys live in different places — Settings and Send inside the wallet menu
- * card, which already holds the balances Send draws on; Bridge in its own
- * self-contained screen with its own web3 provider.
- * Bridge history is not a page: the card's Activity panel lists it, beside the
- * account's on-chain transactions, and a transfer picked there opens as
- * `activity`, which the card renders too.
- */
-/**
  * A Two-step deposit as a Transfer page, opened at its signature and again when its swap's
- * review is confirmed: drawn from the deposit the widget holds rather than from a row of the
+ * Review is confirmed: drawn from the deposit the widget holds rather than from a row of the
  * history, which does not list it yet.
  */
 export const DEPOSIT_SWAP_TAB = "deposit-swap";
 
+/**
+ * A Send as a Transfer page, opened when its Review is confirmed: drawn from the transfer the
+ * widget holds, Pending until it is mined, rather than from a row of the history.
+ */
+export const SENT_TRANSFER_TAB = "sent-transfer";
+
+/**
+ * The Private key page, opened from the Settings screen's Export private key row: the warning
+ * and the Recovery data a person reads before the Signer's provider shows the key.
+ */
+export const PRIVATE_KEY_TAB = "private-key";
+
+/**
+ * The wallet menu values that render a full page instead of a tab, keyed by the `tab` value that
+ * opens each: the drawer swaps its account header for a back button and the title, and renders
+ * the page in place of the wallet menu. `parent` makes Back walk one level up instead of out to
+ * the tab the person came in from; `dismiss: "close"` swaps the Back chevron for an X.
+ */
 export const WALLET_MENU_SUB_PAGES: Record<
   string,
   { title: string; parent?: string; dismiss?: "back" | "close" }
 > = {
   settings: { title: "Settings" },
+  [PRIVATE_KEY_TAB]: { title: "Private key", parent: "settings" },
   send: { title: "Send" },
-  bridge: { title: "Swap" },
+  bridge: { title: "Bridge" },
   activity: { title: "Transfer" },
   [DEPOSIT_SWAP_TAB]: { title: "Transfer" },
+  [SENT_TRANSFER_TAB]: { title: "Transfer" },
   // Closed with an X, not walked back from: leaving it is the rejection.
   review: { title: "Confirm transaction", dismiss: "close" },
 };
 
 /**
- * The transaction review: a page the widget opens on its own when an execution
- * needs confirming, rendered in place of the wallet menu. Back is a rejection.
+ * The Review of a Batch operation: a page the widget opens on its own when an execution needs
+ * confirming, rendered in place of the wallet menu. Closing it rejects the operation.
  */
 export const REVIEW_TAB = "review";
 

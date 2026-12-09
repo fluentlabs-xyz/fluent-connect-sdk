@@ -5,12 +5,15 @@
   "scripts": {
     "build": "turbo run build",
     "test": "turbo run test",
+    "test:release": "vitest run --config scripts/release/vitest.config.ts",
     "test:e2e": "turbo run test:e2e",
-    "lint": "turbo run lint",
+    "lint": "biome ci --error-on-warnings .",
+    "lint:fix": "biome check --write .",
     "typecheck": "turbo run typecheck",
     "clean": "turbo run clean && rm -rf node_modules",
     "app:chess": "pnpm --filter app-chess dev",
     "app:sdk-showcase": "pnpm --filter app-sdk-showcase dev",
+    "app:storybook": "pnpm --filter app-storybook dev",
     "app:widget-preview": "pnpm --filter app-widget-preview dev",
     "config:run": "node ./scripts/with-config.mjs",
     "dev:chess:local": "node ./scripts/with-config.mjs local -- pnpm --filter app-chess dev --host 0.0.0.0 --port 5173",
@@ -26,10 +29,12 @@
     "app:style-harness": "pnpm --filter app-style-harness dev"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.6",
     "@types/node": "^22.15.21",
     "turbo": "^2.5.4",
     "typescript": "^5.8.3",
-    "vitest": "^3.2.1"
+    "vitest": "^3.2.1",
+    "yaml": "^2.8.1"
   },
   "pnpm": {
     "overrides": {

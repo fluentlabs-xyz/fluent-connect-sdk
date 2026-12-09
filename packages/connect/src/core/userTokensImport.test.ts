@@ -1,3 +1,11 @@
+/**
+ * The one-time import that carries the User tokens kept in browser storage into the person's
+ * list on the service, resumes what a failed run left behind, and stops once the person it ran
+ * for is gone.
+ *
+ * Fakes: browser storage, an in-memory `StorageLike`; the service-backed store's `add`, scripted
+ * with the results a test chooses.
+ */
 import type { FluentTokenDefinition, StorageLike } from "@fluent.xyz/connect-sdk";
 import { describe, expect, it, vi } from "vitest";
 
@@ -129,12 +137,22 @@ describe("importLocalUserTokensOnce", () => {
       { status: "added" },
       { status: "failed", message: "Failed to fetch" },
     ]);
-    await importLocalUserTokensOnce({ storage, backend: failing, owner: PERSON_A, remoteTokens: [] });
+    await importLocalUserTokensOnce({
+      storage,
+      backend: failing,
+      owner: PERSON_A,
+      remoteTokens: [],
+    });
 
     const resuming = scriptedBackend([{ status: "added" }]);
     await expect(
       // The marker, not the empty remote list, is what lets this run.
-      importLocalUserTokensOnce({ storage, backend: resuming, owner: PERSON_A, remoteTokens: [ONE] }),
+      importLocalUserTokensOnce({
+        storage,
+        backend: resuming,
+        owner: PERSON_A,
+        remoteTokens: [ONE],
+      }),
     ).resolves.toEqual({ status: "imported", added: 1, dropped: 0 });
 
     expect(resuming.calls).toEqual([TWO]);

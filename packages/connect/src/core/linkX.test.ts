@@ -34,7 +34,7 @@ import {
 const PUBLIC_API_URL = "https://api.test.fluent.xyz/api/v1";
 const SUBJECT = "did:privy:owner";
 
-/** The connected external wallet, as a connector spells it: lowercase, like wagmi's `address`. */
+/** The connected External wallet, as a connector spells it: lowercase, like wagmi's `address`. */
 const EOA = "0x2222222222222222222222222222222222222222";
 const EOA_CHECKSUM = "0x2222222222222222222222222222222222222222";
 /** An address whose EIP-55 form differs from both its lowercase and its uppercase spelling. */
@@ -45,7 +45,8 @@ const OTHER_EOA = "0x3333333333333333333333333333333333333333";
 const CHAIN_ID = 20994;
 /** The Privy user SIWE signs the wallet in as. */
 const WALLET_SUBJECT = "did:privy:wallet-owner";
-const SIWE_MESSAGE = "localhost wants you to sign in with your Ethereum account:\n0x2222…\n\nNonce: n-1";
+const SIWE_MESSAGE =
+  "localhost wants you to sign in with your Ethereum account:\n0x2222…\n\nNonce: n-1";
 const SIGNATURE = "0xsigned-siwe-message";
 
 const X_ACCOUNT = {
@@ -99,7 +100,10 @@ const TOKEN_WITHOUT_X = identityTokenWith({
 /** The wallet user's own token, as the refresh after SIWE produces it once they have X. */
 const WALLET_TOKEN_WITH_X = identityTokenWith({
   sub: WALLET_SUBJECT,
-  linked_accounts: linkedAccountsClaim([{ type: "wallet", chain_type: "ethereum", address: EOA }, X_ENTRY]),
+  linked_accounts: linkedAccountsClaim([
+    { type: "wallet", chain_type: "ethereum", address: EOA },
+    X_ENTRY,
+  ]),
 });
 
 function memoryStorage(seed: Record<string, string> = {}): StorageLike {
@@ -195,9 +199,12 @@ function siweArrange(
   return { wallet, siwe };
 }
 
-function arrange(
-  overrides: Partial<RequestLinkXParams> & { response?: Response } = {},
-): { params: RequestLinkXParams; journal: Journal; fetchMock: ReturnType<typeof vi.fn>; storage: StorageLike } {
+function arrange(overrides: Partial<RequestLinkXParams> & { response?: Response } = {}): {
+  params: RequestLinkXParams;
+  journal: Journal;
+  fetchMock: ReturnType<typeof vi.fn>;
+  storage: StorageLike;
+} {
   const journal: Journal = [];
   const storage = memoryStorage();
   const fetchMock = vi.fn(async () => {
@@ -235,8 +242,8 @@ function arrange(
 }
 
 /**
- * `arrange` for an external wallet: `accountKind: "eoa"`, no Fluent ID subject, the wallet, the
- * SIWE steps and the Fluent token's mint journaled. `readIdentityToken` answers `null`, as it
+ * `arrange` for an External wallet: `accountKind: "eoa"`, no Fluent ID subject, the wallet, the
+ * SIWE steps and the Auth token's mint journaled. `readIdentityToken` answers `null`, as it
  * does for a wallet user whose Privy session the widget has not seen a token for yet; the
  * refresh after SIWE answers it.
  *
@@ -304,9 +311,9 @@ describe("identityTokenHasLinkedX", () => {
   });
 
   it("is not linked when the claim string holds JSON that is not an array", () => {
-    expect(identityTokenHasLinkedX(identityTokenWith({ linked_accounts: '{"type":"twitter_oauth"}' }))).toBe(
-      false,
-    );
+    expect(
+      identityTokenHasLinkedX(identityTokenWith({ linked_accounts: '{"type":"twitter_oauth"}' })),
+    ).toBe(false);
   });
 
   it("is not linked when the claim string is not JSON at all", () => {
@@ -334,9 +341,9 @@ describe("identityTokenHasLinkedX", () => {
     expect(
       identityTokenHasLinkedX(identityTokenWith({ linked_accounts: linkedAccountsClaim([]) })),
     ).toBe(false);
-    expect(identityTokenHasLinkedX(identityTokenWith({ linked_accounts: '["twitter_oauth"]' }))).toBe(
-      false,
-    );
+    expect(
+      identityTokenHasLinkedX(identityTokenWith({ linked_accounts: '["twitter_oauth"]' })),
+    ).toBe(false);
   });
 });
 
@@ -379,7 +386,9 @@ describe("privyUserOwnsWallet", () => {
     expect(privyUserOwnsWallet(null, EOA)).toBe(false);
     expect(privyUserOwnsWallet(undefined, EOA)).toBe(false);
     expect(privyUserOwnsWallet(walletUser(EOA), undefined)).toBe(false);
-    expect(privyUserOwnsWallet({ id: WALLET_SUBJECT } as unknown as FluentLinkXPrivyUser, EOA)).toBe(false);
+    expect(
+      privyUserOwnsWallet({ id: WALLET_SUBJECT } as unknown as FluentLinkXPrivyUser, EOA),
+    ).toBe(false);
   });
 });
 
@@ -392,7 +401,13 @@ describe("privyUserHasExternalWallet", () => {
       privyUserHasExternalWallet({
         id: WALLET_SUBJECT,
         linkedAccounts: [
-          { type: "wallet", chainType: "ethereum", address: EOA, walletClientType: "metamask", connectorType: "injected" },
+          {
+            type: "wallet",
+            chainType: "ethereum",
+            address: EOA,
+            walletClientType: "metamask",
+            connectorType: "injected",
+          },
         ],
       }),
     ).toBe(true);
@@ -408,7 +423,10 @@ describe("privyUserHasExternalWallet", () => {
       expect(
         privyUserHasExternalWallet({
           id: SUBJECT,
-          linkedAccounts: [{ type: "twitter_oauth" }, { type: "wallet", chainType: "ethereum", address: EMBEDDED_WALLET, ...marked }],
+          linkedAccounts: [
+            { type: "twitter_oauth" },
+            { type: "wallet", chainType: "ethereum", address: EMBEDDED_WALLET, ...marked },
+          ],
         }),
       ).toBe(false);
     }
@@ -417,10 +435,14 @@ describe("privyUserHasExternalWallet", () => {
   it("still holds one with an embedded wallet beside it, whichever wallet is connected", () => {
     const user: FluentLinkXPrivyUser = {
       id: WALLET_SUBJECT,
-      linkedAccounts: [{ type: "wallet", chainType: "ethereum", address: OTHER_EOA }, embeddedWalletEntry()],
+      linkedAccounts: [
+        { type: "wallet", chainType: "ethereum", address: OTHER_EOA },
+        embeddedWalletEntry(),
+      ],
     };
     expect(privyUserHasExternalWallet(user)).toBe(true);
-    // Not the connected wallet's — a mismatched session — yet an external wallet's all the same.
+    // Not the connected wallet's, so a mismatched session, yet an External wallet's all the
+    // same.
     expect(privyUserOwnsWallet(user, EOA)).toBe(false);
   });
 
@@ -442,7 +464,9 @@ describe("privyUserHasExternalWallet", () => {
     expect(privyUserHasExternalWallet(null)).toBe(false);
     expect(privyUserHasExternalWallet(undefined)).toBe(false);
     expect(privyUserHasExternalWallet({ id: SUBJECT, linkedAccounts: [] })).toBe(false);
-    expect(privyUserHasExternalWallet({ id: WALLET_SUBJECT } as unknown as FluentLinkXPrivyUser)).toBe(false);
+    expect(
+      privyUserHasExternalWallet({ id: WALLET_SUBJECT } as unknown as FluentLinkXPrivyUser),
+    ).toBe(false);
   });
 });
 
@@ -552,7 +576,7 @@ describe("the link-X marker", () => {
 });
 
 describe("toLinkXPrivyError", () => {
-  it("maps the three codes an integrator can act on, by value", () => {
+  it("maps the three codes an App can act on, by value", () => {
     expect(toLinkXPrivyError("oauth_user_denied").code).toBe("user_rejected");
     expect(toLinkXPrivyError("exited_link_flow").code).toBe("user_rejected");
     expect(toLinkXPrivyError("linked_to_another_user").code).toBe("linked_to_another_user");
@@ -623,7 +647,9 @@ describe("requestLinkX: a user who already has X", () => {
 
 describe("requestLinkX: a user who has no X account", () => {
   it("writes the marker, then redirects, and sends nothing", async () => {
-    const { params, journal, fetchMock, storage } = arrange({ readIdentityToken: () => TOKEN_WITHOUT_X });
+    const { params, journal, fetchMock, storage } = arrange({
+      readIdentityToken: () => TOKEN_WITHOUT_X,
+    });
 
     await expect(requestLinkX(params)).resolves.toEqual({ status: "redirecting" });
 
@@ -639,7 +665,10 @@ describe("requestLinkX: a user who has no X account", () => {
 
   it("probes the token it holds before it refreshes anything", async () => {
     const getIdentityToken = vi.fn(async () => TOKEN_WITH_X);
-    const { params, journal } = arrange({ readIdentityToken: () => TOKEN_WITH_X, getIdentityToken });
+    const { params, journal } = arrange({
+      readIdentityToken: () => TOKEN_WITH_X,
+      getIdentityToken,
+    });
 
     await requestLinkX(params);
 
@@ -689,7 +718,7 @@ describe("requestLinkX: freshness", () => {
   });
 });
 
-describe("requestLinkX: an external wallet signs in to Privy first", () => {
+describe("requestLinkX: an External wallet signs in to Privy first", () => {
   it("runs SIWE — message, signature, login — and only then the marker and the redirect", async () => {
     const { params, journal, fetchMock, storage } = arrangeWallet();
 
@@ -697,8 +726,14 @@ describe("requestLinkX: an external wallet signs in to Privy first", () => {
 
     // The three SIWE steps in order, with exactly what each was handed: Privy's message for the
     // EIP-55 address on the widget's chain, the wallet's signature over that very message, and
-    // the login with the two — then FLU-1552's path with the signed-in user as the subject.
-    expect(journal).toEqual([...SIWE_STEPS, "getAuthToken", "refresh", MARKER_WRITE, "linkTwitter"]);
+    // the login with the two — then the X link's steps with the signed-in user as subject.
+    expect(journal).toEqual([
+      ...SIWE_STEPS,
+      "getAuthToken",
+      "refresh",
+      MARKER_WRITE,
+      "linkTwitter",
+    ]);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(readLinkXMarker(storage)).toEqual({
       kind: "marker",
@@ -710,16 +745,19 @@ describe("requestLinkX: an external wallet signs in to Privy first", () => {
     ["lowercase", MIXED_EOA_LOWER],
     ["EIP-55", MIXED_EOA_CHECKSUM],
     ["uppercase", MIXED_EOA_UPPER],
-  ])("hands Privy the EIP-55 form of a %s address, and changes the connected one nowhere", async (_, address) => {
-    const { params, journal } = arrangeWallet({ address });
+  ])(
+    "hands Privy the EIP-55 form of a %s address, and changes the connected one nowhere",
+    async (_, address) => {
+      const { params, journal } = arrangeWallet({ address });
 
-    await requestLinkX(params);
+      await requestLinkX(params);
 
-    expect(journal[0]).toBe(`generateSiweMessage:${MIXED_EOA_CHECKSUM}:eip155:${CHAIN_ID}`);
-    // The connector's spelling is what the ownership check compared against, and what the
-    // widget's Fluent subject and cache key keep reading: nothing here rewrote it.
-    expect(params.wallet?.address).toBe(address);
-  });
+      expect(journal[0]).toBe(`generateSiweMessage:${MIXED_EOA_CHECKSUM}:eip155:${CHAIN_ID}`);
+      // The connector's spelling is what the ownership check compared against, and what the
+      // widget's subject and cache key keep reading: nothing here rewrote it.
+      expect(params.wallet?.address).toBe(address);
+    },
+  );
 
   it("signs exactly the message Privy generated, and logs in with that message and signature", async () => {
     const signMessage = vi.fn(async () => SIGNATURE);
@@ -739,11 +777,19 @@ describe("requestLinkX: an external wallet signs in to Privy first", () => {
   it("refreshes after SIWE even when the widget holds a token with X from before it", async () => {
     // A token left from whoever was signed in before — not this wallet's user, since nobody was
     // signed in as them. It says nothing about the user SIWE just made.
-    const { params, journal, fetchMock } = arrangeWallet({ overrides: { readIdentityToken: () => TOKEN_WITH_X } });
+    const { params, journal, fetchMock } = arrangeWallet({
+      overrides: { readIdentityToken: () => TOKEN_WITH_X },
+    });
 
     await expect(requestLinkX(params)).resolves.toEqual({ status: "redirecting" });
 
-    expect(journal).toEqual([...SIWE_STEPS, "getAuthToken", "refresh", MARKER_WRITE, "linkTwitter"]);
+    expect(journal).toEqual([
+      ...SIWE_STEPS,
+      "getAuthToken",
+      "refresh",
+      MARKER_WRITE,
+      "linkTwitter",
+    ]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -789,7 +835,11 @@ describe("requestLinkX: a wallet user with a live Privy session of their own", (
     const session: FluentLinkXPrivyUser = {
       id: WALLET_SUBJECT,
       linkedAccounts: [
-        { type: "wallet", chainType: "ethereum", address: "0x1111111111111111111111111111111111111111" },
+        {
+          type: "wallet",
+          chainType: "ethereum",
+          address: "0x1111111111111111111111111111111111111111",
+        },
         { type: "wallet", chainType: "ethereum", address: MIXED_EOA_CHECKSUM },
       ],
     };
@@ -801,8 +851,8 @@ describe("requestLinkX: a wallet user with a live Privy session of their own", (
   });
 });
 
-describe("requestLinkX: the wallet's Fluent token is minted before the hop", () => {
-  // Criterion 13: the wallet signs everything before the page leaves for X. The token's mint
+describe("requestLinkX: the wallet's Auth token is minted before the hop", () => {
+  // The wallet signs everything before the page leaves for X. The token's mint
   // runs with the session settled — after SIWE, or at once on a live owning session — and
   // before the probe, the marker and the redirect, so that the return page renews the token
   // from the credential the mint persisted and opens the wallet for nothing.
@@ -817,7 +867,13 @@ describe("requestLinkX: the wallet's Fluent token is minted before the hop", () 
     await expect(requestLinkX(params)).resolves.toEqual({ status: "redirecting" });
 
     expect(getAuthToken).toHaveBeenCalledTimes(1);
-    expect(journal).toEqual([...SIWE_STEPS, "getAuthToken", "refresh", MARKER_WRITE, "linkTwitter"]);
+    expect(journal).toEqual([
+      ...SIWE_STEPS,
+      "getAuthToken",
+      "refresh",
+      MARKER_WRITE,
+      "linkTwitter",
+    ]);
     expect(readLinkXMarker(storage)).toEqual({
       kind: "marker",
       marker: { started: expect.any(Number), subject: WALLET_SUBJECT },
@@ -829,7 +885,10 @@ describe("requestLinkX: the wallet's Fluent token is minted before the hop", () 
       journal.push("getAuthToken");
       return "fluent-token";
     });
-    const { params, journal } = arrangeWallet({ session: walletUser(EOA), overrides: { getAuthToken } });
+    const { params, journal } = arrangeWallet({
+      session: walletUser(EOA),
+      overrides: { getAuthToken },
+    });
 
     await expect(requestLinkX(params)).resolves.toEqual({ status: "redirecting" });
 
@@ -840,34 +899,46 @@ describe("requestLinkX: the wallet's Fluent token is minted before the hop", () 
   it.each([
     [
       "as getAuthToken() reports it",
-      new FluentAuthError("request_failed", "User rejected the request.\n\nDetails: MetaMask Typed Message Signature: User denied message signature."),
+      new FluentAuthError(
+        "request_failed",
+        "User rejected the request.\n\nDetails: MetaMask Typed Message Signature: User denied message signature.",
+      ),
     ],
-    ["as the wallet throws it", Object.assign(new Error("User rejected the request."), { code: 4001 })],
-  ])("maps a refused challenge signature — %s — to user_rejected, with no marker and no redirect", async (_, thrown) => {
-    const { params, journal, fetchMock, storage } = arrangeWallet({
-      overrides: {
-        getAuthToken: async () => {
-          journal.push("getAuthToken");
-          throw thrown;
+    [
+      "as the wallet throws it",
+      Object.assign(new Error("User rejected the request."), { code: 4001 }),
+    ],
+  ])(
+    "maps a refused challenge signature — %s — to user_rejected, with no marker and no redirect",
+    async (_, thrown) => {
+      const { params, journal, fetchMock, storage } = arrangeWallet({
+        overrides: {
+          getAuthToken: async () => {
+            journal.push("getAuthToken");
+            throw thrown;
+          },
         },
-      },
-    });
+      });
 
-    const error = await rejection(requestLinkX(params));
+      const error = await rejection(requestLinkX(params));
 
-    expect(error.code).toBe("user_rejected");
-    // SIWE had run, and the mint was the last thing: no probe, no marker, no redirect, no POST.
-    expect(journal).toEqual([...SIWE_STEPS, "getAuthToken"]);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(readLinkXMarker(storage)).toEqual({ kind: "none" });
-  });
+      expect(error.code).toBe("user_rejected");
+      // SIWE had run, and the mint was the last thing: no probe, no marker, no redirect, no POST.
+      expect(journal).toEqual([...SIWE_STEPS, "getAuthToken"]);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(readLinkXMarker(storage)).toEqual({ kind: "none" });
+    },
+  );
 
   it("keeps a mint that failed for any other reason under link_failed, with its message", async () => {
     const { params, journal, storage } = arrangeWallet({
       overrides: {
         getAuthToken: async () => {
           journal.push("getAuthToken");
-          throw new FluentAuthError("origin_mismatch", "Challenge origin https://elsewhere does not match https://here");
+          throw new FluentAuthError(
+            "origin_mismatch",
+            "Challenge origin https://elsewhere does not match https://here",
+          );
         },
       },
     });
@@ -914,12 +985,21 @@ describe("requestLinkX: the wallet's Fluent token is minted before the hop", () 
 });
 
 describe("requestLinkX: a live Privy session that is not the connected wallet's", () => {
-  it("logs it out, waits, then signs the wallet in — the wallet and its Fluent session untouched", async () => {
-    const { params, journal, storage } = arrangeWallet({ session: walletUser(OTHER_EOA, "did:privy:other-wallet") });
+  it("logs it out, waits, then signs the wallet in and takes the hop", async () => {
+    const { params, journal, storage } = arrangeWallet({
+      session: walletUser(OTHER_EOA, "did:privy:other-wallet"),
+    });
 
     await expect(requestLinkX(params)).resolves.toEqual({ status: "redirecting" });
 
-    expect(journal).toEqual(["logout", ...SIWE_STEPS, "getAuthToken", "refresh", MARKER_WRITE, "linkTwitter"]);
+    expect(journal).toEqual([
+      "logout",
+      ...SIWE_STEPS,
+      "getAuthToken",
+      "refresh",
+      MARKER_WRITE,
+      "linkTwitter",
+    ]);
     expect(readLinkXMarker(storage)).toEqual({
       kind: "marker",
       marker: { started: expect.any(Number), subject: WALLET_SUBJECT },
@@ -937,7 +1017,14 @@ describe("requestLinkX: a live Privy session that is not the connected wallet's"
 
     await expect(requestLinkX(params)).resolves.toEqual({ status: "redirecting" });
 
-    expect(journal).toEqual(["logout", ...SIWE_STEPS, "getAuthToken", "refresh", MARKER_WRITE, "linkTwitter"]);
+    expect(journal).toEqual([
+      "logout",
+      ...SIWE_STEPS,
+      "getAuthToken",
+      "refresh",
+      MARKER_WRITE,
+      "linkTwitter",
+    ]);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(readLinkXMarker(storage)).toEqual({
       kind: "marker",
@@ -948,7 +1035,10 @@ describe("requestLinkX: a live Privy session that is not the connected wallet's"
   it("sends the token the refresh produced after SIWE, never the one held before it", async () => {
     const { params, fetchMock } = arrangeWallet({
       session: walletUser(OTHER_EOA, "did:privy:other-wallet"),
-      overrides: { readIdentityToken: () => TOKEN_WITH_X, getIdentityToken: async () => WALLET_TOKEN_WITH_X },
+      overrides: {
+        readIdentityToken: () => TOKEN_WITH_X,
+        getIdentityToken: async () => WALLET_TOKEN_WITH_X,
+      },
     });
 
     await expect(requestLinkX(params)).resolves.toEqual({ status: "linked", x: X_ACCOUNT });
@@ -962,7 +1052,7 @@ describe("requestLinkX: a live Privy session that is not the connected wallet's"
   });
 
   it("reaches no probe, no refresh, no marker, no redirect and no POST before the mismatch is settled", async () => {
-    // The ownership check comes first. Nothing of FLU-1552's path runs as the connected wallet
+    // The ownership check comes first. Nothing of the X link's path runs as the connected wallet
     // until the mismatched session is gone and the wallet is signed in.
     const logout = vi.fn(async () => {
       throw new FluentAuthError("link_failed", "Privy did not sign the previous session out.");
@@ -981,25 +1071,31 @@ describe("requestLinkX: a live Privy session that is not the connected wallet's"
     expect(readLinkXMarker(storage)).toEqual({ kind: "none" });
   });
 
-  it("rejects link_failed, calling neither logout nor any SIWE step, when the Fluent session names that user", async () => {
-    // A Fluent ID whose smart account is still arriving reads as `eoa` while an external wallet
-    // is connected. Signing it out from under the person is not this call's to do.
-    const { params, journal, fetchMock, storage } = arrangeWallet({
-      session: fluentIdUser(SUBJECT),
-      fluentSessionUserId: SUBJECT,
-      overrides: { readIdentityToken: () => TOKEN_WITH_X },
-    });
+  it(
+    "rejects link_failed, calling neither logout nor any SIWE step, when the Privy " +
+      "session is the Fluent ID's",
+    async () => {
+      // The widget asks as no account kind for a Fluent ID whose smart account is still arriving.
+      // Asked as `eoa` all the same, signing it out from under the person is not this call's to do.
+      const { params, journal, fetchMock, storage } = arrangeWallet({
+        session: fluentIdUser(SUBJECT),
+        fluentSessionUserId: SUBJECT,
+        overrides: { readIdentityToken: () => TOKEN_WITH_X },
+      });
 
-    const error = await rejection(requestLinkX(params));
+      const error = await rejection(requestLinkX(params));
 
-    expect(error.code).toBe("link_failed");
-    expect(journal).toEqual([]);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(readLinkXMarker(storage)).toEqual({ kind: "none" });
-  });
+      expect(error.code).toBe("link_failed");
+      expect(journal).toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(readLinkXMarker(storage)).toEqual({ kind: "none" });
+    },
+  );
 
   it("fails link_failed when the logout does not complete within the bound", async () => {
-    const { params, journal } = arrangeWallet({ session: walletUser(OTHER_EOA, "did:privy:other-wallet") });
+    const { params, journal } = arrangeWallet({
+      session: walletUser(OTHER_EOA, "did:privy:other-wallet"),
+    });
     params.siwe = {
       ...params.siwe,
       logout: async () => {
@@ -1016,9 +1112,18 @@ describe("requestLinkX: a live Privy session that is not the connected wallet's"
 
 describe("requestLinkX: what SIWE can fail with", () => {
   it.each([
-    ["an EIP-1193 4001 on the error", Object.assign(new Error("User rejected the request."), { code: 4001 })],
-    ["an EIP-1193 4001 on the cause", Object.assign(new Error("Signature failed"), { cause: { code: 4001 } })],
-    ["a wallet that says so in prose", new Error("MetaMask Message Signature: User denied message signature.")],
+    [
+      "an EIP-1193 4001 on the error",
+      Object.assign(new Error("User rejected the request."), { code: 4001 }),
+    ],
+    [
+      "an EIP-1193 4001 on the cause",
+      Object.assign(new Error("Signature failed"), { cause: { code: 4001 } }),
+    ],
+    [
+      "a wallet that says so in prose",
+      new Error("MetaMask Message Signature: User denied message signature."),
+    ],
   ])("maps a refused signature — %s — to user_rejected, and logs nothing in", async (_, thrown) => {
     const loginWithSiwe = vi.fn();
     const { params, journal, fetchMock, storage } = arrangeWallet();
@@ -1091,23 +1196,29 @@ describe("requestLinkX: what SIWE can fail with", () => {
   it.each([
     ["owns another wallet", walletUser(OTHER_EOA)],
     ["owns no wallet at all", { id: WALLET_SUBJECT, linkedAccounts: [{ type: "google_oauth" }] }],
-    ["has no id", { id: "", linkedAccounts: [{ type: "wallet", chainType: "ethereum", address: EOA }] }],
+    [
+      "has no id",
+      { id: "", linkedAccounts: [{ type: "wallet", chainType: "ethereum", address: EOA }] },
+    ],
     ["is not a user", null as unknown as FluentLinkXPrivyUser],
-  ])("fails closed when the user loginWithSiwe resolved %s: nothing probed, written or sent, and that session logged out", async (_, signedIn) => {
-    const { params, journal, fetchMock, storage } = arrangeWallet({
-      signedInUser: () => signedIn,
-      overrides: { readIdentityToken: () => TOKEN_WITH_X },
-    });
+  ])(
+    "fails closed when the user loginWithSiwe resolved %s: nothing probed, written or sent, and that session logged out",
+    async (_, signedIn) => {
+      const { params, journal, fetchMock, storage } = arrangeWallet({
+        signedInUser: () => signedIn,
+        overrides: { readIdentityToken: () => TOKEN_WITH_X },
+      });
 
-    const error = await rejection(requestLinkX(params));
+      const error = await rejection(requestLinkX(params));
 
-    expect(error.code).toBe("link_failed");
-    // The logout is the last thing the call does — after SIWE, and with no probe, refresh,
-    // marker or POST anywhere: the session Privy made is not left behind.
-    expect(journal).toEqual([...SIWE_STEPS, "logout"]);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(readLinkXMarker(storage)).toEqual({ kind: "none" });
-  });
+      expect(error.code).toBe("link_failed");
+      // The logout is the last thing the call does — after SIWE, and with no probe, refresh,
+      // marker or POST anywhere: the session Privy made is not left behind.
+      expect(journal).toEqual([...SIWE_STEPS, "logout"]);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(readLinkXMarker(storage)).toEqual({ kind: "none" });
+    },
+  );
 
   it("does not settle the failed-ownership rejection before the logout has", async () => {
     let release!: () => void;
@@ -1184,7 +1295,7 @@ describe("requestLinkX: what SIWE can fail with", () => {
 });
 
 /**
- * Criterion 17: the hop is Privy's `linkTwitter()` for the user the call is linking, awaited.
+ * The hop is Privy's `linkTwitter()` for the user the call is linking, awaited.
  * The core cannot pick the render Privy's function comes from — that is the widget's — but it
  * can name the user, and it can refuse to answer `redirecting` until the hop has settled: a
  * refusal Privy raises before the page leaves is this call's rejection, not a status nobody
@@ -1215,7 +1326,13 @@ describe("requestLinkX: the hop is the signed-in user's, and is awaited", () => 
 
     requestNavigation();
     await expect(pending).resolves.toEqual({ status: "redirecting" });
-    expect(journal).toEqual([...SIWE_STEPS, "getAuthToken", "refresh", MARKER_WRITE, `linkTwitter:${WALLET_SUBJECT}`]);
+    expect(journal).toEqual([
+      ...SIWE_STEPS,
+      "getAuthToken",
+      "refresh",
+      MARKER_WRITE,
+      `linkTwitter:${WALLET_SUBJECT}`,
+    ]);
   });
 
   it("hands linkTwitter a Fluent ID's own subject", async () => {
@@ -1273,7 +1390,7 @@ describe("requestLinkX: the hop is the signed-in user's, and is awaited", () => 
 
   it("reads the identity token when the probe runs, not when the call started", async () => {
     // The wallet path with an owning session: the token the widget holds is read at the probe,
-    // after the Fluent token's mint — which is the earliest the wallet path reads it at all.
+    // after the Auth token's mint — which is the earliest the wallet path reads it at all.
     const reads: string[] = [];
     const { params, journal, fetchMock } = arrangeWallet({
       session: walletUser(EOA),
@@ -1304,7 +1421,7 @@ describe("requestLinkX: refusals", () => {
     );
   });
 
-  it("refuses with not_authenticated when the external wallet has no signer yet", async () => {
+  it("refuses with not_authenticated when the External wallet has no signer yet", async () => {
     const { params, journal, fetchMock, storage } = arrangeWallet({ overrides: { wallet: null } });
 
     expect((await rejection(requestLinkX(params))).code).toBe("not_authenticated");
@@ -1316,7 +1433,10 @@ describe("requestLinkX: refusals", () => {
 
   it("maps the service's own refusals", async () => {
     const cases: Array<[Response, string]> = [
-      [jsonResponse({ code: "bad_request", message: "accessToken is required" }, 400), "bad_request"],
+      [
+        jsonResponse({ code: "bad_request", message: "accessToken is required" }, 400),
+        "bad_request",
+      ],
       [
         jsonResponse({ code: "privy_identity_already_linked", message: "already linked" }, 409),
         "linked_to_another_user",
@@ -1346,7 +1466,11 @@ describe("requestLinkX: refusals", () => {
   });
 
   it("refuses a 200 whose x is null, missing or malformed", async () => {
-    const bodies = [profileBody(null), { subject: "fcid_owner", appId: "app_1" }, profileBody({ id: "1458" })];
+    const bodies = [
+      profileBody(null),
+      { subject: "fcid_owner", appId: "app_1" },
+      profileBody({ id: "1458" }),
+    ];
 
     for (const body of bodies) {
       const { params } = arrange({ response: jsonResponse(body) });
@@ -1363,9 +1487,9 @@ describe("requestLinkX: refusals", () => {
   });
 });
 
-describe("requestLinkX: every rejection is one of its own six codes", () => {
+describe("requestLinkX: every rejection is one of its own five codes", () => {
   it("keeps a refusal from under the call under link_failed, with its message", async () => {
-    // `getAuthToken()` has a vocabulary of its own. A code from it must not reach an integrator's
+    // `getAuthToken()` has a vocabulary of its own. A code from it must not reach an App's
     // `switch` over `linkX()`'s codes unannounced; what it said is still worth reading.
     const { params, fetchMock } = arrange({
       getAuthToken: async () => {

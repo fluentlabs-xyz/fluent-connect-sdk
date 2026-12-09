@@ -1,7 +1,7 @@
 import { BridgeActivityDetail } from "@fluent.xyz/connect/internal/bridge/BridgeActivityDetail";
-import {
-  type BridgeActivitySelection,
-  type BridgeHistoryRow,
+import type {
+  BridgeActivitySelection,
+  BridgeHistoryRow,
 } from "@fluent.xyz/connect/internal/bridge/historyRows";
 import { WIDGET_STYLE_SCOPE } from "@fluent.xyz/connect/internal/portalContainer";
 import type { FluentTransactionHistoryEntry } from "@fluent.xyz/connect/internal/transactionHistory";
@@ -18,8 +18,8 @@ import {
 } from "@fluent.xyz/connect/internal/WalletMenuActivity";
 import { useState, type ReactNode } from "react";
 
-// The External wallet the fabricated transfers were listed for, and the Fluent
-// account whose transactions sit beside them.
+// The External wallet the fabricated transfers were listed for, and the Fluent ID whose
+// transactions sit beside them.
 const account = "0x8077c0aa108b77a4c0848471b88f97f4fb8fa4df";
 const fluentAccount = "0x92b70EDC8975E9Cac4dB54C75c136465817Bb8C7" as const;
 
@@ -29,9 +29,33 @@ const hash = (seed: string) => `0x${seed.repeat(64 / seed.length)}` as `0x${stri
 // know only a symbol — a bridge deposit, a transfer in flight — a way in.
 const usdPrices = { eth: 4_180.25, usdnr: 1, blend: 0.072 };
 const tokens = [
-  { chainId: 20994, symbol: "ETH", name: "Ether", decimals: 18, native: true, source: "default", identity: "eth" },
-  { chainId: 20994, symbol: "USDnr", name: "USDnr", decimals: 6, address: "0x0000000000000000000000000000000000000001", source: "default", identity: "usdnr" },
-  { chainId: 20994, symbol: "BLEND", name: "Blend", decimals: 18, address: "0x0000000000000000000000000000000000000002", source: "default", identity: "blend" },
+  {
+    chainId: 20994,
+    symbol: "ETH",
+    name: "Ether",
+    decimals: 18,
+    native: true,
+    source: "default",
+    identity: "eth",
+  },
+  {
+    chainId: 20994,
+    symbol: "USDnr",
+    name: "USDnr",
+    decimals: 6,
+    address: "0x0000000000000000000000000000000000000001",
+    source: "default",
+    identity: "usdnr",
+  },
+  {
+    chainId: 20994,
+    symbol: "BLEND",
+    name: "Blend",
+    decimals: 18,
+    address: "0x0000000000000000000000000000000000000002",
+    source: "default",
+    identity: "blend",
+  },
 ] as const;
 
 const depositSwapLeg = {
@@ -95,7 +119,12 @@ const rows: BridgeHistoryRow[] = [
   },
 ];
 
-/** The Fluent account's side, interleaved with the transfers above: a receipt,
+// The Activity page opens on the first row, so the list has to have one.
+const foundFirstRow = rows[0];
+if (!foundFirstRow) throw new Error("ActivityPreview: rows[0] is missing");
+const firstRow = foundFirstRow;
+
+/** The Fluent ID's side, interleaved with the transfers above: a receipt,
  *  the widget's own send (a user operation with one outgoing movement), a
  *  failed send and a swap — an operation that moved two tokens. First, a send
  *  the explorer has listed as an operation but whose transfer it has not
@@ -140,6 +169,43 @@ const fluentEntries: FluentTransactionHistoryEntry[] = [
         tokenIdentity: "usdnr",
         symbol: "USDnr",
         amount: "40",
+        counterparty: "0xdC9BF18a1c307ce1A84e2775C7645e57eB373CD4",
+      },
+    ],
+  },
+  // A send of 1 USDnr whose gas was paid in USDnr too: the send and its fee,
+  // two outgoing movements of one token in one operation, the fee listed
+  // first as the explorer may list it.
+  {
+    kind: "operation",
+    id: "f5",
+    status: "confirmed",
+    timestamp: Date.parse("2026-09-25T09:30:00Z"),
+    hash: hash("9629"),
+    transactionHash: hash("5413"),
+    movements: [
+      {
+        kind: "movement",
+        id: "f5a",
+        status: "confirmed",
+        timestamp: Date.parse("2026-09-25T09:30:00Z"),
+        hash: hash("5413"),
+        direction: "sent",
+        tokenIdentity: "usdnr",
+        symbol: "USDnr",
+        amount: "0.0006",
+        counterparty: "0x766362585c175D0f2983D8D193252E4a05Cd8077",
+      },
+      {
+        kind: "movement",
+        id: "f5b",
+        status: "confirmed",
+        timestamp: Date.parse("2026-09-25T09:30:00Z"),
+        hash: hash("5413"),
+        direction: "sent",
+        tokenIdentity: "usdnr",
+        symbol: "USDnr",
+        amount: "1",
         counterparty: "0xdC9BF18a1c307ce1A84e2775C7645e57eB373CD4",
       },
     ],
@@ -192,7 +258,15 @@ const fluentEntries: FluentTransactionHistoryEntry[] = [
   },
 ];
 
-export function PreviewCard({ title, note, children }: { title: string; note: string; children: ReactNode }) {
+export function PreviewCard({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note: string;
+  children: ReactNode;
+}) {
   return (
     <section className="overflow-hidden rounded-xl border border-white/10 bg-neutral-950">
       <header className="flex flex-col gap-1.5 border-b border-white/10 px-5 py-4">
@@ -211,13 +285,14 @@ export function PreviewCard({ title, note, children }: { title: string; note: st
 
 /**
  * The Activity list and its detail page with fabricated transfers. The live
- * list needs a connected external wallet and two indexers, so this is the only
+ * list needs a connected External wallet and two indexers, so this is the only
  * way to see either without one.
  */
 export function ActivityPreview() {
   const [open, setOpen] = useState<
-    { kind: "bridge"; selection: BridgeActivitySelection } | { kind: "fluent"; selection: FluentActivitySelection }
-  >({ kind: "bridge", selection: { row: rows[0]!, account } });
+    | { kind: "bridge"; selection: BridgeActivitySelection }
+    | { kind: "fluent"; selection: FluentActivitySelection }
+  >({ kind: "bridge", selection: { row: firstRow, account } });
   const priceOf = useActivityPrices(usdPrices, tokens);
 
   return (
@@ -281,7 +356,10 @@ export function ActivityPreview() {
         />
       </PreviewCard>
 
-      <PreviewCard title="Activity — detail" note="The `activity` sub-page for the tapped row; the drawer adds Back and the title.">
+      <PreviewCard
+        title="Activity — detail"
+        note="The `activity` sub-page for the tapped row; the drawer adds Back and the title."
+      >
         {open.kind === "bridge" ? (
           <BridgeActivityDetail
             selection={open.selection}
@@ -319,7 +397,7 @@ export function ActivityPreview() {
               network="mainnet"
               priceOf={priceOf}
               track={() => {}}
-              onOpenSwapPage={() => {}}
+              onOpenBridgePage={() => {}}
             />
           ))}
         </div>

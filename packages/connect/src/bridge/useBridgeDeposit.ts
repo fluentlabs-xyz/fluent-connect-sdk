@@ -18,6 +18,7 @@ import {
   useDisconnect,
   usePublicClient,
   useReadContract,
+  useSendTransaction,
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
@@ -26,6 +27,7 @@ import { toast } from "../components/ui/toast";
 import { debugError, debugLog } from "../core/debugLogger";
 import type { FluentWidgetNetwork } from "../core/network";
 import { createFluentRpcTransport } from "../core/rpc";
+import { isSafeWaitStoppedError } from "../widget/safeWait";
 import {
   erc20GatewayAbi,
   fastPathPortalAbi,
@@ -34,15 +36,28 @@ import {
   swapFacilityAbi,
 } from "./abi";
 import { sanitizeBridgeAmountInput, validateBridgeAmount } from "./amount";
+import { describeDepositError } from "./depositError";
 import { readFastPathFeeWei } from "./fastPathFee";
+import {
+  estimateOrderDepositGas,
+  findOrderDepositQuoteFault,
+  getOrderDepositFeeShare,
+  getOrderDepositMinimum,
+  ORDER_DEPOSIT_MIN_TOKENS,
+  readOrderDepositApproval,
+  sendOrderDeposit,
+} from "./orderDeposit";
+import { getOrderDeposit, getOrderDeposits } from "./orderDepositApi";
 import type { FluentBridgeRoute } from "./route";
 import { getDeliveredToken, type BridgeToken } from "./tokens";
 import { findBridgeTxBySentHash, getBridgeTransactions, type BridgeTxItem } from "./txHistory";
+import { isKeyControlledAccount, type BridgeWalletRecipientProblem } from "./walletRecipient";
+import { useOrderDepositQuote, useOrderDepositRoute } from "./useOrderDepositQuote";
 import { describeSwitchError, switchWalletChain, type Eip1193Provider } from "./walletChain";
 
 /** ETH left unspent on the source chain so the deposit itself can pay for gas. */
 const GAS_HEADROOM_WEI = parseEther("0.0005");
-/** After this the transfer is late, not broken — the copy changes, nothing else. */
+/** How long a relay runs before it counts as slow: the copy changes, nothing else. */
 const RELAY_SLOW_AFTER_MS = 120_000;
 /**
  * How long a stored connection gets to come back before the page offers a fresh
@@ -70,8 +85,10 @@ export type BridgeDepositState = {
   hash?: Hash;
   /** The transaction that credited the funds on Fluent — the one worth showing once landed. */
   receivedHash?: Hash;
-  /** For a swap route: how much of the delivered token the swap actually produced. */
+  /** For a `swap` route: how much of the Delivered token the swap produced. */
   swappedAmount?: bigint;
+  /** The deposit is an Order deposit: a solver delivers it, and the order API follows it. */
+  viaOrder?: boolean;
   /** Relay is taking longer than usual — the funds are not lost. */
   slow: boolean;
   message?: string;
@@ -83,7 +100,7 @@ export type BridgeDepositForm = {
   setAmount: (value: string) => void;
   /** Everything the wallet can part with: ETH minus fee and gas, an ERC-20 whole. */
   setMax: () => void;
-  /** Empty while the amount is blank or unparseable — not an error yet. */
+  /** Absent while the amount is blank or still being typed ("0.", "0"): not an error yet. */
   validationError?: string;
   canSubmit: boolean;
 };
@@ -91,10 +108,22 @@ export type BridgeDepositForm = {
 export type UseBridgeDeposit = {
   /** What the user is paying with. */
   token: BridgeToken;
-  /** What arrives on Fluent — differs from `token` on a swap route. */
+  /** The Delivered token: differs from `token` on a `swap` route. */
   deliveredToken: BridgeToken;
   connected: boolean;
   address?: Address;
+  /**
+   * Where the Deposit lands on Fluent: the Fluent ID, or without one the connected wallet's own
+   * address. Absent with neither, and while `walletRecipientProblem` is set.
+   */
+  recipient?: Address;
+  /** `recipient` is the wallet that signs the Deposit, not a Fluent ID. */
+  recipientIsWallet: boolean;
+  /**
+   * Set while a wallet is connected with no Fluent ID to credit and the wallet's own address is
+   * not credited either.
+   */
+  walletRecipientProblem?: BridgeWalletRecipientProblem;
   /** Opens RainbowKit's wallet picker. */
   connect: () => void;
   connecting: boolean;
@@ -107,6 +136,24 @@ export type UseBridgeDeposit = {
   restoring: boolean;
   /** Waiting on the fee read — the deposit's value is not known yet. */
   feeLoading: boolean;
+  /**
+   * Still finding out whether the token crosses as an Order deposit. Nothing can be signed
+   * until that is known, because the two routes ask the wallet for different transactions.
+   */
+  routeLoading: boolean;
+  /**
+   * Set while the token crosses as an Order deposit, with what the quote for the typed amount
+   * says once there is one.
+   */
+  order?: {
+    quoteLoading: boolean;
+    /** What the solver keeps out of the amount sent, in the sent token's smallest unit. */
+    solverFee?: bigint;
+    /** `solverFee` as a share of the amount sent, 0 to 1. */
+    solverFeeShare?: number;
+    /** The solver's own estimate of the time to fill, in seconds. */
+    fillSeconds?: number;
+  };
   /** The wallet is connected but pointed at some other chain. */
   wrongChain: boolean;
   switchToSource: () => void;
@@ -114,9 +161,9 @@ export type UseBridgeDeposit = {
   /** Why the last chain switch failed — the button alone cannot say. */
   switchError?: string;
   /**
-   * Drops the wallet. It is the app's wallet, not a bridge-only one, so this
-   * disconnects it everywhere — the escape hatch when a wallet is on a chain it
-   * will not leave.
+   * Drops the wallet. It is the widget's wallet connection, not a bridge-only one, so this
+   * disconnects it from the whole widget: the escape hatch when a wallet is on a chain it will
+   * not leave.
    */
   disconnect: () => void;
   /** Balance of the selected token on the source chain, in its smallest unit. */
@@ -126,12 +173,20 @@ export type UseBridgeDeposit = {
   fee?: bigint;
   /**
    * What the source chain charges to run the deposit itself, in wei: the gas a
-   * dry run of `submit`'s call needs, at the current gas price. Absent until
-   * the form is complete, and when the dry run fails — a token still awaiting
-   * its approval reverts it, for one.
+   * dry run of `submit`'s call needs, at the current gas price. An Order deposit is priced
+   * from its quote's transactions, the approval included while one is due. Absent until the
+   * form is complete, on a `swap` route that goes through the facility, while an approval is
+   * still needed on a bridge route, and when the dry run fails.
    */
   gasFee?: bigint;
   gasFeeLoading: boolean;
+  /**
+   * The wallet holds less ETH on the source chain than `gasFee`. The deposit is still offered,
+   * since a wallet may pay gas with a token instead, but one that pays in ETH refuses it.
+   */
+  gasFeeShort: boolean;
+  /** ETH held on the source chain, in wei, whatever `token` is. */
+  ethBalance?: bigint;
   /** The first signature will be an approval rather than the transfer itself. */
   needsApproval: boolean;
   /**
@@ -156,10 +211,9 @@ function isUserRejection(error: unknown): boolean {
 }
 
 /**
- * The amount the facility handed out, read from its own event. Extensions swap
- * at par today, but the bridge leg must carry what actually arrived — a
- * predicted number that ran ahead of reality would try to bridge USDnr the
- * wallet does not hold.
+ * Reads the amount the facility handed out from its own event, or `undefined` when the receipt
+ * holds none. Extensions swap at par, but the bridge leg must carry what arrived: a predicted
+ * number ahead of it would try to bridge USDnr the wallet does not hold.
  */
 function readSwappedAmount(receipt: TransactionReceipt, facility: Address): bigint | undefined {
   for (const log of receipt.logs) {
@@ -179,12 +233,13 @@ function readSwappedAmount(receipt: TransactionReceipt, facility: Address): bigi
 export function useBridgeDeposit({
   route,
   network,
-  recipient,
+  recipient: fluentId,
   token,
   onSubmitted,
 }: {
   route: FluentBridgeRoute;
   network: FluentWidgetNetwork;
+  /** The Fluent ID to credit. Without one the Deposit goes to the connected wallet's address. */
   recipient?: Address;
   token: BridgeToken;
   /**
@@ -207,6 +262,39 @@ export function useBridgeDeposit({
   const [switchingChain, setSwitchingChain] = useState(false);
   const { disconnect } = useDisconnect();
 
+  // Without a Fluent ID the Deposit is credited to the wallet that signs it, at the same address
+  // on Fluent. Only an account a key controls is known to own that address there, so the
+  // wallet's code on the source chain is read before its address is used.
+  const walletCode = useQuery({
+    queryKey: ["fluent-bridge-wallet-code", route.source.id, address],
+    queryFn: async () => {
+      if (!publicClient || !address) {
+        const missing = !publicClient ? "publicClient" : "address";
+        throw new Error(`useBridgeDeposit wallet code: ${missing} is missing`);
+      }
+      // `null` for no code: a query may not resolve with `undefined`.
+      return (await publicClient.getCode({ address })) ?? null;
+    },
+    enabled: !fluentId && Boolean(publicClient && address),
+    staleTime: 30_000,
+  });
+  // A connector may report connected before its account is known: still "checking" then. The
+  // code is judged from the last read that answered, so a later read that fails changes nothing.
+  const walletRecipientProblem: BridgeWalletRecipientProblem | undefined =
+    fluentId || !isConnected
+      ? undefined
+      : !address
+        ? "checking"
+        : walletCode.data !== undefined
+          ? isKeyControlledAccount(walletCode.data)
+            ? undefined
+            : "contract"
+          : walletCode.isError || !publicClient
+            ? "unchecked"
+            : "checking";
+  const recipientIsWallet = !fluentId && Boolean(address) && !walletRecipientProblem;
+  const recipient = fluentId ?? (recipientIsWallet ? address : undefined);
+
   const isErc20 = token.route !== "native";
   const isSwap = token.route === "swap";
   // On a swap route the bridge leg is the *delivered* token's route.
@@ -217,24 +305,24 @@ export function useBridgeDeposit({
       : deliveredToken.route === "fast-path"
         ? route.fastPathPortal
         : undefined;
-  // Who the *first* approval goes to: the facility for a swap, the bridge otherwise.
-  const firstSpender = isSwap ? route.swapFacility : bridgeSpender;
+  // A `swap` token crosses as an Order deposit where the order API quotes one, and through the
+  // facility and the bridge where it does not. Which of the two is known once the probe answers.
+  const orderRoute = useOrderDepositRoute({ route, token, deliveredToken });
+  const isOrder = isSwap && orderRoute.available;
+  const routeChecking = isSwap && orderRoute.checking;
+  const viaFacility = isSwap && !isOrder && !routeChecking;
 
   // Switching tokens invalidates the typed amount: the decimals differ, and so
   // does what "max" means.
-  useEffect(() => {
+  const [amountSymbol, setAmountSymbol] = useState(token.symbol);
+  if (amountSymbol !== token.symbol) {
+    setAmountSymbol(token.symbol);
     setAmount("");
-  }, [token.symbol]);
+  }
 
-  // The wallet's own chain, read from the provider rather than from
-  // `useAccount().chainId`.
-  //
-  // The bridge shares the app's wagmi config, and AppKit owns that config's
-  // chain bookkeeping: a wallet sitting on a chain the widget does not list
-  // (Ethereum mainnet, say — the MetaMask default) parks AppKit on "Unknown
-  // Network" and leaves the cached `chainId` stale, so `useSwitchChain` reported
-  // nothing and the button looked dead. Asking the wallet directly is the only
-  // reading that is true from any starting chain.
+  // The wallet's own chain, read from the provider: on a chain the widget does not list (Ethereum
+  // mainnet on testnet, MetaMask's default) AppKit parks on "Unknown Network" and leaves the
+  // cached `useAccount().chainId` stale. Asking the wallet is true from any starting chain.
   const [walletChainId, setWalletChainId] = useState<number | undefined>(undefined);
 
   useEffect(() => {
@@ -308,15 +396,6 @@ export function useBridgeDeposit({
     query: { enabled: isErc20 && Boolean(address && token.l1Address) },
   });
 
-  const { data: allowance, refetch: refetchAllowance } = useReadContract({
-    address: token.l1Address,
-    abi: erc20Abi,
-    functionName: "allowance",
-    args: address && firstSpender ? [address, firstSpender] : undefined,
-    chainId: route.source.id,
-    query: { enabled: isErc20 && Boolean(address && firstSpender && token.l1Address) },
-  });
-
   // The facility's own gate: whether this wallet may put this stablecoin in.
   // Asked up front, so an opaque revert becomes a sentence before any signing.
   const { data: canSwap } = useReadContract({
@@ -330,7 +409,8 @@ export function useBridgeDeposit({
     chainId: route.source.id,
     query: {
       enabled:
-        isSwap && Boolean(address && route.swapFacility && token.l1Address && deliveredToken.l1Address),
+        viaFacility &&
+        Boolean(address && route.swapFacility && token.l1Address && deliveredToken.l1Address),
     },
   });
 
@@ -345,16 +425,33 @@ export function useBridgeDeposit({
 
   const fastPathFee = useQuery({
     queryKey: ["fluent-bridge-fast-path-fee", route.fastPathPortal, route.destination.id],
-    queryFn: () => readFastPathFeeWei(publicClient!, route.fastPathPortal!, route.destination.id),
-    enabled: deliveredToken.route === "fast-path" && Boolean(publicClient && route.fastPathPortal),
+    queryFn: () => {
+      const portal = route.fastPathPortal;
+      if (!publicClient || !portal) {
+        const missing = !publicClient ? "publicClient" : "route.fastPathPortal";
+        throw new Error(`useBridgeDeposit fast path fee: ${missing} is missing`);
+      }
+      return readFastPathFeeWei(publicClient, portal, route.destination.id);
+    },
+    enabled:
+      deliveredToken.route === "fast-path" &&
+      // Nothing is bridged on an Order deposit, so there is no bridge fee to read.
+      !isOrder &&
+      !routeChecking &&
+      Boolean(publicClient && route.fastPathPortal),
     staleTime: 30_000,
   });
 
-  const fee = deliveredToken.route === "fast-path" ? fastPathFee.data : messageFee;
-  const feeLoading =
-    deliveredToken.route === "fast-path" ? fastPathFee.isPending : messageFeeLoading;
+  // An Order deposit pays no fee in ETH: the solver takes its own out of the amount sent.
+  const fee = isOrder ? 0n : deliveredToken.route === "fast-path" ? fastPathFee.data : messageFee;
+  const feeLoading = isOrder
+    ? false
+    : deliveredToken.route === "fast-path"
+      ? fastPathFee.isPending
+      : messageFeeLoading;
 
   const { writeContractAsync, isPending: signing } = useWriteContract();
+  const { sendTransactionAsync } = useSendTransaction();
   const { data: receipt, isError: receiptFailed } = useWaitForTransactionReceipt({
     hash: state.hash,
     chainId: route.source.id,
@@ -365,6 +462,9 @@ export function useBridgeDeposit({
   // watching the destination does not depend on which chain the shared wallet
   // happens to sit on.
   const relayBaseline = useRef<bigint | undefined>(undefined);
+  // Whom the Deposit in flight is credited to, fixed when it is submitted: `recipient` is the
+  // form's, and becomes another account when a Fluent ID signs in before the funds land.
+  const depositRecipient = useRef<Address | undefined>(undefined);
   const destinationClient = useMemo(
     () =>
       createPublicClient({
@@ -407,23 +507,80 @@ export function useBridgeDeposit({
     ethBalance !== undefined &&
     !feeLoading &&
     ethBalance.value < ethReserve;
+
+  // Asked for the amount as typed, over the balance or not, so the Receive side can answer it.
+  const orderQuotable =
+    isOrder &&
+    validated.wei !== undefined &&
+    validated.wei >= getOrderDepositMinimum(token.decimals);
+  const orderQuote = useOrderDepositQuote({
+    route,
+    token,
+    deliveredToken,
+    amountIn: validated.wei,
+    sender: address,
+    recipient,
+    enabled: orderQuotable,
+    // The form is on screen in these two phases only, and a quote is not refreshed under a
+    // deposit that is being signed or followed.
+    paused: state.phase !== "idle" && state.phase !== "error",
+  });
+  const orderError =
+    !isOrder || validated.wei === undefined
+      ? undefined
+      : !orderQuotable
+        ? `Minimum deposit is ${ORDER_DEPOSIT_MIN_TOKENS} ${token.symbol}`
+        : orderQuote.missing
+          ? "No quote for this amount right now. Try another amount, or again in a moment."
+          : orderQuote.failed
+            ? `${token.symbol} deposits cannot be priced right now. Try again in a moment.`
+            : undefined;
   const validationError =
     validated.error ??
     (ethShortForFee && validated.wei !== undefined
-      ? `Not enough ETH for the bridge fee and gas (about ${formatUnits(ethReserve, 18)} ETH)`
-      : isSwap && canSwap === false
-        ? `${token.symbol} cannot be converted to ${deliveredToken.symbol} on this network right now`
-        : undefined);
+      ? isOrder
+        ? `Not enough ETH for gas (about ${formatUnits(ethReserve, 18)} ETH)`
+        : `Not enough ETH for the bridge fee and gas (about ${formatUnits(ethReserve, 18)} ETH)`
+      : (orderError ??
+        (viaFacility && canSwap === false
+          ? `${token.symbol} cannot be converted to ${deliveredToken.symbol} on this network ` +
+            "right now"
+          : undefined)));
   const amountWei = validationError ? undefined : validated.wei;
 
-  const needsApproval =
-    isErc20 && amountWei !== undefined && allowance !== undefined && allowance < amountWei;
+  // The approval an Order deposit's quote starts with, when it has one.
+  const orderApproval = useMemo(() => {
+    const payloads = orderQuote.quote?.payloads ?? [];
+    return payloads.length > 1 && payloads[0] ? readOrderDepositApproval(payloads[0]) : undefined;
+  }, [orderQuote.quote]);
+  // Who the *first* approval goes to: the contract the quote names for an Order deposit, the
+  // facility for a swap, the bridge otherwise.
+  const firstSpender = isOrder
+    ? orderApproval?.spender
+    : isSwap
+      ? route.swapFacility
+      : bridgeSpender;
 
-  // Price the gas of the very call `submit` sends, so the summary can show a
-  // total rather than the bridge fee alone. The swap route signs a chain of
-  // transactions whose later legs depend on the first, so it is not estimated;
-  // a pending approval makes the dry run revert, which reads as no estimate
-  // rather than an error.
+  const { data: allowance, refetch: refetchAllowance } = useReadContract({
+    address: token.l1Address,
+    abi: erc20Abi,
+    functionName: "allowance",
+    args: address && firstSpender ? [address, firstSpender] : undefined,
+    chainId: route.source.id,
+    query: { enabled: isErc20 && Boolean(address && firstSpender && token.l1Address) },
+  });
+
+  const needsApproval =
+    isErc20 &&
+    amountWei !== undefined &&
+    allowance !== undefined &&
+    (isOrder
+      ? orderApproval !== undefined && allowance < orderApproval.amount
+      : allowance < amountWei);
+
+  // Prices the gas of the very calls `submit` sends, so the summary shows a total. The facility
+  // route is not estimated, since its later transactions depend on the first, and a dry run
+  // that reverts reads as no estimate rather than an error.
   const gasEstimate = useQuery({
     queryKey: [
       "fluent-bridge-gas",
@@ -433,44 +590,65 @@ export function useBridgeDeposit({
       recipient,
       amountWei?.toString(),
       fee?.toString(),
+      isOrder,
+      orderQuote.quote?.payloads.map((payload) => payload.data).join(),
+      allowance?.toString(),
     ],
     queryFn: async () => {
-      const client = publicClient!;
-      const account = address!;
-      const gas =
-        deliveredToken.route === "native"
+      const missing = (name: string): never => {
+        throw new Error(`useBridgeDeposit gas estimate: ${name} is missing`);
+      };
+      const client = publicClient ?? missing("publicClient");
+      const account = address ?? missing("address");
+      const to = recipient ?? missing("recipient");
+      const amount = amountWei ?? missing("amountWei");
+      const value = fee ?? missing("fee");
+      const gas = isOrder
+        ? await estimateOrderDepositGas({
+            quote: orderQuote.quote ?? missing("orderQuote"),
+            account,
+            allowance,
+            estimateGas: (payload) =>
+              client.estimateGas({
+                account: payload.account,
+                to: payload.to,
+                data: payload.data,
+                value: payload.value,
+              }),
+          })
+        : deliveredToken.route === "native"
           ? await client.estimateContractGas({
               account,
               address: route.nativeGateway,
               abi: nativeGatewayAbi,
               functionName: "sendNativeTokens",
-              args: [recipient!],
-              value: amountWei! + fee!,
+              args: [to],
+              value: amount + value,
             })
           : deliveredToken.route === "canonical"
             ? await client.estimateContractGas({
                 account,
-                address: bridgeSpender!,
+                address: bridgeSpender ?? missing("bridgeSpender"),
                 abi: erc20GatewayAbi,
                 functionName: "sendTokens",
-                args: [deliveredToken.l1Address!, recipient!, amountWei!],
-                value: fee!,
+                args: [deliveredToken.l1Address ?? missing("l1Address"), to, amount],
+                value,
               })
             : await client.estimateContractGas({
                 account,
-                address: bridgeSpender!,
+                address: bridgeSpender ?? missing("bridgeSpender"),
                 abi: fastPathPortalAbi,
                 functionName: "sendToken",
                 args: [
-                  amountWei!,
-                  deliveredToken.l1Address!,
+                  amount,
+                  deliveredToken.l1Address ?? missing("l1Address"),
                   route.destination.id,
-                  padHex(deliveredToken.l2Address!, { size: 32 }),
-                  padHex(recipient!, { size: 32 }),
+                  padHex(deliveredToken.l2Address ?? missing("l2Address"), { size: 32 }),
+                  padHex(to, { size: 32 }),
                   padHex(account, { size: 32 }),
                   "0x",
                 ],
-                value: fee!,
+                value,
               });
       return gas * (await client.getGasPrice());
     },
@@ -480,49 +658,79 @@ export function useBridgeDeposit({
         recipient &&
         amountWei !== undefined &&
         fee !== undefined &&
-        !isSwap &&
-        !needsApproval,
+        (isOrder ? Boolean(orderQuote.quote) : !isSwap && !needsApproval),
     ),
     staleTime: 15_000,
     retry: false,
   });
+  const gasFeeShort =
+    isConnected &&
+    !wrongChain &&
+    ethBalance !== undefined &&
+    gasEstimate.data !== undefined &&
+    ethBalance.value < gasEstimate.data;
 
   const setMax = useCallback(() => {
     if (spendable === undefined || spendable === 0n) return;
     setAmount(formatUnits(spendable, token.decimals));
   }, [spendable, token.decimals]);
 
+  const readDestinationBalance = useCallback(
+    (account: Address) =>
+      deliveredToken.route === "native" || !deliveredToken.l2Address
+        ? destinationClient.getBalance({ address: account })
+        : destinationClient.readContract({
+            address: deliveredToken.l2Address,
+            abi: erc20Abi,
+            functionName: "balanceOf",
+            args: [account],
+          }),
+    [deliveredToken, destinationClient],
+  );
+
   const reset = useCallback(() => {
     relayBaseline.current = undefined;
+    depositRecipient.current = undefined;
     setState({ phase: "idle", slow: false });
     setAmount("");
   }, []);
 
-  const fail = useCallback((error: unknown, fallback: string) => {
-    if (isUserRejection(error)) {
-      // A rejected signature is a decision, not a failure worth shouting about:
-      // the form comes back as it was, amount kept, and a toast says what
-      // happened — the drawer is where it shows, and it goes on its own.
-      setState({ phase: "idle", slow: false });
-      toast.add({
-        type: "info",
-        title: "Transaction cancelled",
-        description: "Nothing was sent from your wallet.",
+  const fail = useCallback(
+    (error: unknown, fallback: string) => {
+      // Before the rejection: viem reports a stopped Safe wait as one, but here something was sent.
+      if (isSafeWaitStoppedError(error)) {
+        setState({ phase: "idle", slow: false });
+        toast.add({
+          type: "info",
+          title:
+            "Stopped tracking. Your Safe may still execute this transaction; check Safe{Wallet} before you send again.",
+        });
+        return;
+      }
+      if (isUserRejection(error)) {
+        // A rejected signature is a decision, not a failure: the form comes back with its
+        // amount kept, and a toast says nothing was sent.
+        setState({ phase: "idle", slow: false });
+        toast.add({
+          type: "info",
+          title: "Transaction cancelled",
+          description: "Nothing was sent from your wallet.",
+        });
+        return;
+      }
+      debugError("[FluentBridge] deposit failed", error);
+      setState({
+        phase: "error",
+        slow: false,
+        message: describeDepositError({ error, chainName: route.source.name, fallback }),
       });
-      return;
-    }
-    debugError("[FluentBridge] deposit failed", error);
-    setState({
-      phase: "error",
-      slow: false,
-      message: error instanceof Error ? error.message : fallback,
-    });
-  }, []);
+    },
+    [route.source.name],
+  );
 
-  // Step one of the Portal's two-step flow as its own signature. Not for the
-  // swap route, whose allowance belongs to the facility and whose sequence stays
-  // on one button. Deliberately off the phase machine: the form stays on screen
-  // with the stepper pulsing, rather than giving way to the status view.
+  // The Portal's first step as its own signature, off the phase machine so the form stays on
+  // screen with the stepper pulsing. Not for the swap route, whose allowance belongs to the
+  // facility and whose sequence stays on one button.
   const approve = useCallback(() => {
     if (!address || !publicClient || amountWei === undefined) return;
     if (isSwap || !isErc20 || !token.l1Address || !bridgeSpender) return;
@@ -570,6 +778,83 @@ export function useBridgeDeposit({
     if (!publicClient) return;
 
     relayBaseline.current = undefined;
+    depositRecipient.current = recipient;
+
+    if (isOrder) {
+      const quote = orderQuote.quote;
+      const tokenIn = token.l1Address;
+      if (!quote || !tokenIn) return;
+      // Out of `idle` before the first await, so a second press finds no form to press.
+      setState({
+        phase: "confirming",
+        slow: false,
+        viaOrder: true,
+        stepLabel: "Preparing the deposit",
+      });
+      void (async () => {
+        try {
+          const fault = findOrderDepositQuoteFault({
+            quote,
+            sourceChainId: route.source.id,
+            tokenIn,
+            amountIn: amountWei,
+            recipient,
+          });
+          if (fault) {
+            debugError(`[FluentBridge] refused an Order deposit quote: ${fault}`, quote);
+            throw new Error("The quote for this deposit could not be verified. Try again.");
+          }
+          // A solver can fill the order seconds after it is mined, sooner than the first poll
+          // would read the balance, so the reading arrival is measured against is taken here.
+          relayBaseline.current = await readDestinationBalance(recipient).catch(() => undefined);
+
+          const hash = await sendOrderDeposit({
+            quote,
+            account: address,
+            signer: {
+              readAllowance: (erc20, owner, spender) =>
+                publicClient.readContract({
+                  address: erc20,
+                  abi: erc20Abi,
+                  functionName: "allowance",
+                  args: [owner, spender],
+                }),
+              // Naming the account makes the wallet refuse if another one is connected by now.
+              sendTransaction: (payload) =>
+                sendTransactionAsync({
+                  account: address,
+                  chainId: route.source.id,
+                  to: payload.to,
+                  data: payload.data,
+                  value: payload.value,
+                }),
+              waitForReceipt: async (pending) =>
+                (await publicClient.waitForTransactionReceipt({ hash: pending })).status,
+            },
+            onStep: (step) =>
+              setState((s) => ({
+                ...s,
+                phase: step === "approval" ? "approving" : "confirming",
+                stepLabel:
+                  step === "approval"
+                    ? `Approve ${token.symbol} in your wallet`
+                    : "Confirm the deposit in your wallet",
+              })),
+          });
+
+          if (onSubmittedRef.current?.({ hash, sender: address, delivered: quote.amountOut })) {
+            relayBaseline.current = undefined;
+            setState({ phase: "idle", slow: false });
+            setAmount("");
+            return;
+          }
+          setState((s) => ({ ...s, phase: "submitted", hash, stepLabel: undefined }));
+        } catch (error) {
+          fail(error, "The deposit could not be sent");
+        }
+      })();
+      return;
+    }
 
     // Approve exactly the amount a spender is about to pull — a blanket max
     // approval is a habit this widget does not want to teach.
@@ -586,7 +871,11 @@ export function useBridgeDeposit({
         args: [address, spender],
       });
       if (current >= needed) return;
-      setState((s) => ({ ...s, phase: "approving", stepLabel: `Approve ${symbol} in your wallet` }));
+      setState((s) => ({
+        ...s,
+        phase: "approving",
+        stepLabel: `Approve ${symbol} in your wallet`,
+      }));
       const approveHash = await writeContractAsync({
         address: erc20,
         abi: erc20Abi,
@@ -631,17 +920,16 @@ export function useBridgeDeposit({
           debugLog("[FluentBridge] swapped", { in: amountWei, out: bridgeAmount, swapHash });
         }
 
-        if (bridgeToken.route !== "native") {
-          if (!bridgeToken.l1Address || !bridgeSpender) {
-            throw new Error(`${bridgeToken.symbol} is not configured on this network`);
-          }
-          await ensureAllowance(bridgeToken.l1Address, bridgeSpender, bridgeAmount, bridgeToken.symbol);
-        }
-
-        setState((s) => ({ ...s, phase: "confirming", stepLabel: "Confirm the deposit in your wallet" }));
+        const confirming = () =>
+          setState((s) => ({
+            ...s,
+            phase: "confirming",
+            stepLabel: "Confirm the deposit in your wallet",
+          }));
 
         let hash: Hash;
         if (bridgeToken.route === "native") {
+          confirming();
           hash = await writeContractAsync({
             address: route.nativeGateway,
             abi: nativeGatewayAbi,
@@ -650,34 +938,46 @@ export function useBridgeDeposit({
             value: bridgeAmount + fee,
             chainId: route.source.id,
           });
-        } else if (bridgeToken.route === "canonical") {
-          hash = await writeContractAsync({
-            address: bridgeSpender!,
-            abi: erc20GatewayAbi,
-            functionName: "sendTokens",
-            args: [bridgeToken.l1Address!, recipient, bridgeAmount],
-            value: fee,
-            chainId: route.source.id,
-          });
         } else {
-          // Fast path addresses everything as bytes32 so one portal can serve
-          // non-EVM destinations too; the refund address is the sender.
-          hash = await writeContractAsync({
-            address: bridgeSpender!,
-            abi: fastPathPortalAbi,
-            functionName: "sendToken",
-            args: [
-              bridgeAmount,
-              bridgeToken.l1Address!,
-              route.destination.id,
-              padHex(bridgeToken.l2Address!, { size: 32 }),
-              padHex(recipient, { size: 32 }),
-              padHex(address, { size: 32 }),
-              "0x",
-            ],
-            value: fee,
-            chainId: route.source.id,
-          });
+          const l1Address = bridgeToken.l1Address;
+          if (!l1Address || !bridgeSpender) {
+            throw new Error(`${bridgeToken.symbol} is not configured on this network`);
+          }
+          // The fast path also names the token on Fluent; checked before any approval is asked for.
+          const l2Address = bridgeToken.route === "canonical" ? undefined : bridgeToken.l2Address;
+          if (bridgeToken.route !== "canonical" && !l2Address) {
+            throw new Error(`${bridgeToken.symbol} has no Fluent token address on this network`);
+          }
+          await ensureAllowance(l1Address, bridgeSpender, bridgeAmount, bridgeToken.symbol);
+          confirming();
+          // Without an `l2Address` the token is on the canonical route, as checked above.
+          hash = !l2Address
+            ? await writeContractAsync({
+                address: bridgeSpender,
+                abi: erc20GatewayAbi,
+                functionName: "sendTokens",
+                args: [l1Address, recipient, bridgeAmount],
+                value: fee,
+                chainId: route.source.id,
+              })
+            : // Fast path addresses everything as bytes32 so one portal can serve
+              // non-EVM destinations too; the refund address is the sender.
+              await writeContractAsync({
+                address: bridgeSpender,
+                abi: fastPathPortalAbi,
+                functionName: "sendToken",
+                args: [
+                  bridgeAmount,
+                  l1Address,
+                  route.destination.id,
+                  padHex(l2Address, { size: 32 }),
+                  padHex(recipient, { size: 32 }),
+                  padHex(address, { size: 32 }),
+                  "0x",
+                ],
+                value: fee,
+                chainId: route.source.id,
+              });
         }
 
         if (onSubmittedRef.current?.({ hash, sender: address, delivered: bridgeAmount })) {
@@ -698,10 +998,14 @@ export function useBridgeDeposit({
     deliveredToken,
     fail,
     fee,
+    isOrder,
     isSwap,
+    orderQuote.quote,
     publicClient,
+    readDestinationBalance,
     recipient,
     route,
+    sendTransactionAsync,
     token,
     writeContractAsync,
   ]);
@@ -736,17 +1040,13 @@ export function useBridgeDeposit({
     setState((current) => ({ ...current, phase: "relaying" }));
   }, [receipt, receiptFailed, route.source.name, state.phase]);
 
-  // Two independent readings of the same question, because neither alone is
-  // enough: the indexer knows *which* transfer landed and whether the relay
-  // succeeded, but it can be behind or unreachable; the destination balance is
-  // always readable but cannot tell one deposit from another.
-  //
-  // Keeps running briefly after `settled` too: the balance poll can declare
-  // arrival before the indexer has the delivering transaction, and that hash is
-  // what the success screen links to.
+  // Settled by whichever reading comes first: the indexer names the transfer and the relay's
+  // outcome but may lag or be unreachable; the balance cannot tell one Deposit from another.
+  // Polling goes on after `settled` until the indexer has the hash the success screen links to.
   const awaitingReceivedHash = state.phase === "settled" && !state.receivedHash;
   useEffect(() => {
-    if ((state.phase !== "relaying" && !awaitingReceivedHash) || !recipient || !address) return;
+    const creditedTo = depositRecipient.current;
+    if ((state.phase !== "relaying" && !awaitingReceivedHash) || !creditedTo || !address) return;
 
     let active = true;
     let attemptsLeft = awaitingReceivedHash ? 24 : Number.POSITIVE_INFINITY; // ~2 min after landing
@@ -756,7 +1056,7 @@ export function useBridgeDeposit({
       if (!state.hash) return false;
       try {
         // Filtered by sender: the indexer answers for the wallet that signed the
-        // deposit, not for the Fluent ID it was credited to.
+        // deposit, not for the account it was credited to.
         const history = await getBridgeTransactions({
           baseUrl: route.indexerUrl,
           address,
@@ -794,19 +1094,56 @@ export function useBridgeDeposit({
       }
     };
 
-    const readDestinationBalance = () =>
-      deliveredToken.route === "native" || !deliveredToken.l2Address
-        ? destinationClient.getBalance({ address: recipient })
-        : destinationClient.readContract({
-            address: deliveredToken.l2Address,
-            abi: erc20Abi,
-            functionName: "balanceOf",
-            args: [recipient],
-          });
+    // An Order deposit's counterpart of the indexer: the order API knows whether a solver
+    // filled this order, and only its single-order read names the transaction that did.
+    const pollOrder = async () => {
+      const baseUrl = route.orderApiUrl;
+      const sentHash = state.hash?.toLowerCase();
+      if (!sentHash || !baseUrl) return false;
+      try {
+        const orders = await getOrderDeposits({
+          baseUrl,
+          sender: address,
+          originChainId: route.source.id,
+          signal: controller.signal,
+        });
+        const order = orders.find((candidate) => candidate.openTxHash === sentHash);
+        debugLog("[FluentBridge] order API orders", { sentHash, matched: order });
+        if (!order || !active) return false;
+        if (order.status === "cancelled") {
+          setState((current) => ({
+            ...current,
+            phase: "error",
+            message: "The order was cancelled before a solver filled it",
+          }));
+          return true;
+        }
+        if (order.status !== "filled") return false;
+        const filled = await getOrderDeposit({
+          baseUrl,
+          originChainId: route.source.id,
+          orderId: order.orderId,
+          signal: controller.signal,
+        }).catch(() => null);
+        const receivedHash = filled?.fillTxHash;
+        if (active && receivedHash) {
+          setState((current) =>
+            current.receivedHash === receivedHash ? current : { ...current, receivedHash },
+          );
+        }
+        return true;
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          debugError("[FluentBridge] order API read failed", error);
+        }
+        return false;
+      }
+    };
+    const pollDelivery = state.viaOrder ? pollOrder : pollIndexer;
 
     const pollBalance = async () => {
       try {
-        const balance = await readDestinationBalance();
+        const balance = await readDestinationBalance(creditedTo);
         if (relayBaseline.current === undefined) {
           relayBaseline.current = balance;
           return false;
@@ -824,10 +1161,10 @@ export function useBridgeDeposit({
           clearInterval(timer);
           return;
         }
-        await pollIndexer();
+        await pollDelivery();
         return;
       }
-      const [relayed, credited] = await Promise.all([pollIndexer(), pollBalance()]);
+      const [relayed, credited] = await Promise.all([pollDelivery(), pollBalance()]);
       if (active && (relayed || credited)) {
         setState((current) =>
           current.phase === "relaying" ? { ...current, phase: "settled" } : current,
@@ -845,12 +1182,13 @@ export function useBridgeDeposit({
   }, [
     address,
     awaitingReceivedHash,
-    deliveredToken,
-    destinationClient,
-    recipient,
+    readDestinationBalance,
     route.indexerUrl,
+    route.orderApiUrl,
+    route.source.id,
     state.hash,
     state.phase,
+    state.viaOrder,
   ]);
 
   useEffect(() => {
@@ -867,10 +1205,30 @@ export function useBridgeDeposit({
     deliveredToken,
     connected: isConnected,
     address,
+    recipient,
+    recipientIsWallet,
+    walletRecipientProblem,
     connect: () => openConnectModal?.(),
     connecting: signing,
     restoring: reconnecting && !restoreTimedOut,
     feeLoading,
+    routeLoading: routeChecking,
+    order: isOrder
+      ? {
+          quoteLoading: orderQuote.loading,
+          solverFee:
+            orderQuote.quote &&
+            token.decimals === deliveredToken.decimals &&
+            orderQuote.quote.amountIn >= orderQuote.quote.amountOut
+              ? orderQuote.quote.amountIn - orderQuote.quote.amountOut
+              : undefined,
+          solverFeeShare:
+            orderQuote.quote && token.decimals === deliveredToken.decimals
+              ? getOrderDepositFeeShare(orderQuote.quote)
+              : undefined,
+          fillSeconds: orderQuote.quote?.fillSeconds,
+        }
+      : undefined,
     wrongChain,
     switchToSource: () => {
       setSwitchError(undefined);
@@ -893,14 +1251,16 @@ export function useBridgeDeposit({
     fee,
     gasFee: gasEstimate.data,
     gasFeeLoading: gasEstimate.isLoading,
+    gasFeeShort,
+    ethBalance: ethBalance?.value,
     needsApproval,
     approve,
     approving,
-    // Mirrors what was typed even when it overshoots the balance: blanking the
-    // receive side while the user is being told the maximum reads as a glitch.
-    // A swap is at par and both sides are 6-decimal, so the typed amount is the
-    // honest estimate until the facility says otherwise.
-    receiveAmount: state.swappedAmount ?? validated.wei,
+    // Mirrors what was typed even past the balance: blanking the receive side beside the
+    // maximum reads as a glitch. A swap is at par and both sides have 6 decimals, so the typed
+    // amount is the estimate until the facility reports its own. An Order deposit delivers what
+    // its quote says, and nothing is known to arrive until there is one.
+    receiveAmount: state.swappedAmount ?? (isOrder ? orderQuote.quote?.amountOut : validated.wei),
     form: {
       amount,
       setAmount: (value: string) =>
@@ -912,14 +1272,16 @@ export function useBridgeDeposit({
         isConnected &&
         !wrongChain &&
         !busy &&
+        !routeChecking &&
         // The fee is added to `value`; submitting before it lands would send a
         // deposit short of what the bridge charges.
         !feeLoading &&
         fee !== undefined &&
         amountWei !== undefined &&
         !validationError &&
-        // For a swap the facility has to have said yes before anything is signed.
-        (!isSwap || canSwap === true),
+        // For a swap the facility has to have said yes before anything is signed, and an
+        // Order deposit has to have the quote whose transactions are signed.
+        (isOrder ? Boolean(orderQuote.quote) : !isSwap || canSwap === true),
     },
     state,
     submit,

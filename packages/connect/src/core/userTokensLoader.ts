@@ -3,15 +3,20 @@ import type { FluentTokenDefinition } from "@fluent.xyz/connect-sdk";
 import { debugWarn } from "./debugLogger";
 import type { FluentUserTokenAddResult, UserTokenStore } from "./userTokens";
 
+type UserTokenListReader = { chainId: number; load: () => Promise<void> };
+
+// The drawer and balance observer must follow writes to the same person's store.
+const storeReaders = new WeakMap<UserTokenStore, Set<UserTokenListReader>>();
+
 export type UserTokenListLoader = {
-  /** Re-read the list for this chain. Never rejects. */
+  /** Reads the list for this chain again. Never rejects. */
   load(): Promise<void>;
   add(token: FluentTokenDefinition): Promise<FluentUserTokenAddResult>;
   remove(token: Pick<FluentTokenDefinition, "chainId" | "address">): Promise<void>;
-  /** Ignore everything still in flight; the caller is gone. */
+  /** Ignores everything still in flight; the caller is gone. */
   dispose(): void;
   /**
-   * Take the loader back into service, dropping whatever `dispose` left in
+   * Takes the loader back into service, dropping whatever `dispose` left in
    * flight. React's StrictMode runs an effect as setup, cleanup, setup on the
    * same memoized loader, and a development-only replay must not leave the
    * mounted hook with a list it can never refresh.
@@ -20,14 +25,13 @@ export type UserTokenListLoader = {
 };
 
 /**
- * The asynchronous half of `useFluentUserTokens`, with no React in it.
+ * Creates the asynchronous half of `useFluentUserTokens`, with no React in it.
  *
- * A store's `list()` may reject — the backend one reaches the network. When it
+ * A store's `list()` may reject: the backend one reaches the network. When it
  * does, the last settled list stays on screen: a wallet menu that empties
  * itself because a request failed reads as "your tokens are gone". Stale
- * answers are dropped the way `useFluentTokenBalances` drops them, by
- * generation, so a slow read for the previous store or chain cannot overwrite
- * the current one.
+ * answers are dropped by generation: a slow read cannot overwrite a later one,
+ * and no callback runs after `dispose`.
  */
 export function createUserTokenListLoader(params: {
   store: UserTokenStore;
@@ -43,6 +47,12 @@ export function createUserTokenListLoader(params: {
 
   const load = async () => {
     if (disposed) return;
+    let readers = storeReaders.get(store);
+    if (!readers) {
+      readers = new Set();
+      storeReaders.set(store, readers);
+    }
+    readers.add(reader);
     generation += 1;
     const mine = generation;
     onBusy(true);
@@ -56,6 +66,14 @@ export function createUserTokenListLoader(params: {
     } finally {
       if (!disposed && mine === generation) onBusy(false);
     }
+  };
+
+  const reader: UserTokenListReader = { chainId, load };
+  const refreshReaders = async () => {
+    const peers = [...(storeReaders.get(store) ?? [])].filter(
+      (other) => other.chainId === chainId && other !== reader,
+    );
+    await Promise.all([load(), ...peers.map((other) => other.load())]);
   };
 
   return {
@@ -80,7 +98,7 @@ export function createUserTokenListLoader(params: {
       // list holds a token this loader has never seen, and an `invalid` or
       // `failed` answer from a backend store is a good moment to find out what
       // the service really has.
-      await load();
+      await refreshReaders();
       return result;
     },
 
@@ -91,12 +109,13 @@ export function createUserTokenListLoader(params: {
       } catch (err) {
         debugWarn("[fluent widget] could not remove the token", err);
       }
-      await load();
+      await refreshReaders();
     },
 
     dispose() {
       disposed = true;
       generation += 1;
+      storeReaders.get(store)?.delete(reader);
     },
 
     resume() {

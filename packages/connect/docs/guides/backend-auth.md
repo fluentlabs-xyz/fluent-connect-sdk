@@ -6,6 +6,10 @@ it. The Widget session the render context carries (`session`) is not a credentia
 put an address in a request. Only an Auth token proves who the person is. The terms used here are
 defined in [concepts.md](../concepts.md).
 
+With the experimental `sessionKeys` opt-in on, `getAuthToken()` returns the App account's Auth
+token, verified the same way; it rejects with `unsupported_host` in a browser that cannot keep
+the Session key ([session-keys-stage-2a.md](../session-keys-stage-2a.md)).
+
 ## Get an Auth token
 
 `getAuthToken()` is on the render context that `renderHome` and `renderPage` receive, and on the
@@ -112,6 +116,15 @@ outcome of that new Service session.
 
 An External wallet can sign the Sign-in challenge if it is an ordinary key-held account or a
 deployed smart-contract wallet; a smart account that is not deployed yet cannot sign it.
+
+Before signing a Sign-in challenge, the widget reads the External wallet's active chain and
+requests a switch to the challenge's Fluent chain when they differ. If the wallet does not know
+that chain, the widget requests adding it, then switching to it. The wallet may ask the person
+to approve these requests. Refusing or failing the switch rejects `getAuthToken()` without
+signing or exchanging the challenge. The widget checks the chain and authorized account again
+before signing; it does not rewrite the challenge to match the wallet's starting chain.
+Cached Auth tokens, accepted Service session renewals and Fluent ID credential exchanges do not
+run this chain check or request a network switch. `reconnectOnMount` does not need to be disabled.
 
 Disconnecting through the widget (its account drawer, or `disconnect()` from the render context)
 asks the service to end the Service session. When that request fails, the disconnect completes

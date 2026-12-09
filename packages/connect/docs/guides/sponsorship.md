@@ -8,6 +8,9 @@ the result and a checklist for an operation that was not sponsored. Building and
 Batch operation is in [transactions.md](transactions.md); the terms are defined in
 [concepts.md](../concepts.md).
 
+With the experimental `sessionKeys` opt-in on, the App account executes nothing yet, so no
+Sponsorship is asked for it ([session-keys-stage-2a.md](../session-keys-stage-2a.md)).
+
 ## Before you start
 
 - **A Fluent ID.** Sponsorship applies to a Fluent ID's operations only. An External wallet is
@@ -71,8 +74,10 @@ with a `FluentSponsorshipFallbackError`. Its `code` says why the sponsored submi
 
 - `unauthorized`: the service refused the App (HTTP 403) or the Auth token (HTTP 401, also
   after one fresh token).
-- `unreachable`: the request to the service failed with an HTTP status other than 401 and 403,
-  or with none.
+- `unreachable`: a request to the service or to the bundler failed with an HTTP status other
+  than 401 and 403, got no HTTP response, or timed out. The error's `message` then asks the
+  person to check the connection and try again. A request that timed out may still have been
+  accepted, so check the chain before sending again.
 - `no_token`: the service refused the Auth token, and obtaining a fresh one failed.
 - `denied`: any other failure, such as the service refusing this operation, or the operation
   itself failing, for example a call that reverts whoever pays.
@@ -163,7 +168,7 @@ function describeFallback(error: FluentSponsorshipFallbackError): string {
     case "unauthorized":
       return "Sponsorship refused this App or its Auth token, and your own ETH failed too.";
     case "unreachable":
-      return "Sponsorship did not answer, and paying with your own ETH failed too.";
+      return "Fluent could not be reached. Check your connection and try again.";
     case "no_token":
       return "No Auth token for Sponsorship, and paying with your own ETH failed too.";
     default:

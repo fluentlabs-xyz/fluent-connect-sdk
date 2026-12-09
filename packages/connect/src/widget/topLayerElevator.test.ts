@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTopLayerElevator } from "./topLayerElevator";
+import { mountWalletModal as mountWalletModalHost } from "./walletModalHost";
 
 /**
  * Settles once MutationObserver delivery is quiet. A batch is delivered on a microtask queued
@@ -81,8 +82,7 @@ function setUpDom() {
     return portalRoot;
   };
 
-  const start = () =>
-    createTopLayerElevator({ topLayerHost, acquire, toastLayer });
+  const start = () => createTopLayerElevator({ topLayerHost, acquire, toastLayer });
 
   return {
     appRoot,
@@ -109,7 +109,7 @@ describe("the top-layer elevator", () => {
     document.body.innerHTML = "";
   });
 
-  it("moves the Privy prompt into the top-layer host while a host modal dialog is open", async () => {
+  it("moves the Privy prompt to the top-layer host while an App's dialog is open", async () => {
     const dom = setUpDom();
     dom.hostDialog.setAttribute("open", "");
     const prompt = dom.mountPrompt();
@@ -128,7 +128,7 @@ describe("the top-layer elevator", () => {
     ).toBe(true);
   });
 
-  it("elevates a prompt that appears after the host dialog opened", async () => {
+  it("elevates a prompt that appears after the App's dialog opened", async () => {
     const dom = setUpDom();
     cleanup = dom.start();
 
@@ -179,7 +179,7 @@ describe("the top-layer elevator", () => {
     expect(dom.acquire).not.toHaveBeenCalled();
   });
 
-  it("puts the prompt back once the host dialog closes", async () => {
+  it("puts the prompt back once the App's dialog closes", async () => {
     const dom = setUpDom();
     dom.hostDialog.setAttribute("open", "");
     const prompt = dom.mountPrompt();
@@ -200,7 +200,7 @@ describe("the top-layer elevator", () => {
     expect(dom.appRoot.innerHTML).not.toContain("fluent-top-layer-elevated");
   });
 
-  it("keeps the owner's removal of an elevated node safe", async () => {
+  it("lets the owner remove an elevated node from the parent it rendered into", async () => {
     const dom = setUpDom();
     dom.hostDialog.setAttribute("open", "");
     const prompt = dom.mountPrompt();
@@ -247,8 +247,8 @@ describe("the top-layer elevator", () => {
     dispose();
 
     expect(prompt.parentElement).toBe(dom.appRoot);
-    expect(Object.prototype.hasOwnProperty.call(dom.appRoot, "removeChild")).toBe(false);
-    expect(Object.prototype.hasOwnProperty.call(dom.appRoot, "insertBefore")).toBe(false);
+    expect(Object.hasOwn(dom.appRoot, "removeChild")).toBe(false);
+    expect(Object.hasOwn(dom.appRoot, "insertBefore")).toBe(false);
   });
 
   it("sends the prompt home the moment its leave transition starts", async () => {
@@ -284,26 +284,8 @@ describe("the top-layer elevator", () => {
     expect(dom.acquire).not.toHaveBeenCalled();
   });
 
-  it("elevates the Reown modal only while it is open", async () => {
-    const dom = setUpDom();
-    dom.hostDialog.setAttribute("open", "");
-    const walletModal = dom.mountWalletModal();
-
-    cleanup = dom.start();
-    await flushObservers();
-    // Mounted but closed: Reown keeps the element around between uses.
-    expect(walletModal.parentElement).toBe(document.body);
-
-    walletModal.classList.add("open");
-    await flushObservers();
-    expect(walletModal.parentElement).toBe(dom.topLayerHost);
-
-    walletModal.classList.remove("open");
-    await flushObservers();
-    expect(walletModal.parentElement).toBe(document.body);
-  });
-
-  it("elevates the Privy prompt and the Reown modal together", async () => {
+  it("never moves the Reown modal, even while it is open under a modal dialog", async () => {
+    // A moved AppKit element drops its store subscriptions: no WalletConnect URI, no close.
     const dom = setUpDom();
     dom.hostDialog.setAttribute("open", "");
     const prompt = dom.mountPrompt();
@@ -313,17 +295,40 @@ describe("the top-layer elevator", () => {
     cleanup = dom.start();
     await flushObservers();
     expect(prompt.parentElement).toBe(dom.topLayerHost);
-    expect(walletModal.parentElement).toBe(dom.topLayerHost);
-
-    // Both return once the host dialog closes; neither keeps the other captive.
-    dom.hostDialog.removeAttribute("open");
-    await flushObservers();
-    expect(prompt.parentElement).toBe(dom.appRoot);
     expect(walletModal.parentElement).toBe(document.body);
-    expect(dom.topLayerHost.open).toBe(false);
+
+    walletModal.classList.remove("open");
+    walletModal.classList.add("open");
+    await flushObservers();
+    expect(walletModal.parentElement).toBe(document.body);
   });
 
-  it("re-shows the toast popover when a host modal dialog opens above it", async () => {
+  it("elevates the prompt while the Reown modal's dialog is open, and puts it back after", async () => {
+    // The dialog of `walletModalHost.ts` counts as a modal dialog to beat, like an App's.
+    const dom = setUpDom();
+    mountWalletModalHost();
+    const walletModal = document.querySelector("w3m-modal") as HTMLElement;
+    const walletDialog = walletModal.parentElement as HTMLDialogElement;
+    const prompt = dom.mountPrompt();
+
+    cleanup = dom.start();
+    await flushObservers();
+    expect(prompt.parentElement).toBe(dom.appRoot);
+
+    walletModal.classList.add("open");
+    await flushObservers();
+    expect(walletDialog.open).toBe(true);
+    expect(prompt.parentElement).toBe(dom.topLayerHost);
+    expect(walletModal.parentElement).toBe(walletDialog);
+
+    walletModal.classList.remove("open");
+    await flushObservers();
+    expect(walletDialog.open).toBe(false);
+    expect(prompt.parentElement).toBe(dom.appRoot);
+    expect(dom.releases[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-shows the toast popover when an App's modal dialog opens above it", async () => {
     const dom = setUpDom();
     cleanup = dom.start();
     await flushObservers();

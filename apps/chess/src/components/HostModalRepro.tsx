@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 /**
- * FLU-1469 repro: a modal the chess app itself owns, opened with
+ * Host-modal repro: a modal the chess app itself owns, opened with
  * `HTMLDialogElement.showModal()`. The browser puts it in the top layer and
  * makes the rest of the document inert.
  *
@@ -27,17 +27,17 @@ export function HostModalRepro({
   return (
     <div className="chess-setup-flow">
       <button type="button" onClick={() => ref.current?.showModal()}>
-        Open host modal (FLU-1469 repro)
+        Open host modal (top-layer repro)
       </button>
       <dialog ref={ref} className="chess-host-dialog" aria-label="Chess app modal">
         <p className="chess-host-dialog-eyebrow">The chess app&rsquo;s own modal</p>
         <h3>This dialog belongs to the host, not the widget</h3>
         <p>
-          It was opened with <code>showModal()</code>, so the browser holds it in the
-          top layer and makes the rest of the page inert. Every widget overlay must
-          still rise above it: run <em>Sign message</em> (signed in, Quick sign off),
-          confirm the review that opens on top — and the Privy signature prompt that
-          follows must appear above this dialog too, fully clickable.
+          It was opened with <code>showModal()</code>, so the browser holds it in the top layer and
+          makes the rest of the page inert. Every widget overlay must still rise above it: run{" "}
+          <em>Sign message</em> (signed in, Quick sign off), confirm the review that opens on top —
+          and the Privy signature prompt that follows must appear above this dialog too, fully
+          clickable.
         </p>
         <div className="chess-host-dialog-actions">
           <button type="button" onClick={onConnect}>

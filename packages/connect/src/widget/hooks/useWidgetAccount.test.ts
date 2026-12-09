@@ -1,4 +1,12 @@
-import { describe, expect, it } from "vitest";
+/**
+ * @vitest-environment jsdom
+ *
+ * The widget's account model: `deriveWidgetAccount`'s readiness rules, `presentWidgetAccount`'s
+ * hold through a rebuild, and when `useWidgetAccount` derives again. No fakes.
+ */
+import { cleanup, renderHook } from "@testing-library/react";
+import { StrictMode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { FluentConnectButtonSlot } from "../components/FluentConnectButtonSlot";
 import { formatAddress } from "../../utils/formatAddress";
@@ -7,6 +15,7 @@ import {
   captureConnectedPresentation,
   deriveWidgetAccount,
   presentWidgetAccount,
+  useWidgetAccount,
   type DeriveWidgetAccountInput,
   type PresentedWidgetAccount,
   type WidgetSmartAccountState,
@@ -40,7 +49,7 @@ describe("deriveWidgetAccount", () => {
     expect(r.widgetAccount.executionStatus).toBe("disconnected");
   });
 
-  it("marks a ready smart account as smart with AA capabilities", () => {
+  it("marks a ready smart account as smart, with atomic batches and Gas token fees", () => {
     const r = derive({
       smartAccount: {
         ...emptySmart,
@@ -78,7 +87,7 @@ describe("deriveWidgetAccount", () => {
   describe("status", () => {
     it("is restoring while the widget waits for Privy to settle", () => {
       const r = derive({ smartAccount: { ...emptySmart, privyReady: false } });
-      // The whole point: not yet distinguishable from a signed-in user.
+      // Not yet distinguishable from a signed-in user.
       expect(r.hasConnectedAccount).toBe(false);
       expect(r.status).toBe("restoring");
     });
@@ -97,8 +106,10 @@ describe("deriveWidgetAccount", () => {
       expect(r.status).toBe("disconnected");
     });
 
-    it("is restoring while an external wallet reconnects", () => {
-      const r = derive({ wallet: { connected: false, hasWalletClient: false, reconnecting: true } });
+    it("is restoring while an External wallet reconnects", () => {
+      const r = derive({
+        wallet: { connected: false, hasWalletClient: false, reconnecting: true },
+      });
       expect(r.status).toBe("restoring");
     });
 
@@ -110,10 +121,9 @@ describe("deriveWidgetAccount", () => {
       expect(r.status).toBe("connecting");
     });
 
-    // A wallet user's Privy session — the one `linkX()` makes through SIWE — has no smart
-    // account coming: Privy reports it authenticated, with nothing to wait for. Read as a
-    // sign-in in flight it pinned the status to "connecting" for as long as the session
-    // lived once the connector reported no wallet (FLU-1555, criterion 18).
+    // A wallet user's Privy session, the one `linkX()` makes through SIWE, has no smart account
+    // coming: read as a sign-in in flight, it would hold the status at "connecting" for as long
+    // as the session lives once the connector reports no wallet.
     it("is disconnected, not connecting, over a wallet user's Privy session with no wallet connected", () => {
       const r = derive({
         smartAccount: { ...emptySmart, privyReady: true, privyAuthenticated: true },
@@ -173,7 +183,7 @@ describe("deriveWidgetAccount", () => {
     });
   });
 
-  it("treats a connected external EOA as executable but without AA perks", () => {
+  it("treats a connected External wallet as executable, with no Fluent ID capabilities", () => {
     const r = derive({
       wallet: { connected: true, address: EOA, hasWalletClient: true },
     });
@@ -183,7 +193,7 @@ describe("deriveWidgetAccount", () => {
     expect(r.connectedAddress).toBe(EOA);
   });
 
-  it("an EOA connected without a wallet client is unavailable, not ready", () => {
+  it("reports an EOA connected without a wallet client as unavailable, not ready", () => {
     const r = derive({
       wallet: { connected: true, address: EOA, hasWalletClient: false },
     });
@@ -208,8 +218,9 @@ describe("deriveWidgetAccount", () => {
     },
   );
 
-  it("keeps EOA execution separate from the stored Fluent ID presentation", () => {
+  it("keeps EOA execution separate from a stored Fluent ID Privy has settled against", () => {
     const r = derive({
+      smartAccount: { ...emptySmart, privyReady: true },
       sessionSmartAccountAddress: SMART,
       wallet: { connected: true, address: EOA, hasWalletClient: true },
     });
@@ -219,12 +230,103 @@ describe("deriveWidgetAccount", () => {
       connected: true,
       executionReady: true,
     });
+    expect(r.fluentIdTakesPrecedence).toBe(false);
     expect(r.accountMenuAddress).toBe(SMART);
     expect(r.connectedAddress).toBe(SMART);
     expect(r.accountMenuIsExternalWallet).toBe(false);
   });
 
-  it("smart account takes precedence over a connected EOA", () => {
+  describe("a stored Fluent ID beside a connected External wallet", () => {
+    const wallet = { connected: true, address: EOA, hasWalletClient: true };
+
+    it("is restoring, with no EOA account, until Privy has answered for the stored session", () => {
+      const r = derive({ sessionSmartAccountAddress: SMART, wallet });
+      expect(r.status).toBe("restoring");
+      expect(r.hasConnectedAccount).toBe(false);
+      expect(r.fluentIdTakesPrecedence).toBe(true);
+      expect(r.widgetAccount).toMatchObject({
+        type: undefined,
+        address: SMART,
+        connected: false,
+        executionReady: false,
+        executionStatus: "disconnected",
+      });
+    });
+
+    it("is connecting, with no EOA account, while the smart account is prepared", () => {
+      const r = derive({
+        smartAccount: {
+          ...emptySmart,
+          privyReady: true,
+          privyAuthenticated: true,
+          embeddedWalletCount: 1,
+        },
+        sessionSmartAccountAddress: SMART,
+        wallet,
+      });
+      expect(r.status).toBe("connecting");
+      expect(r.fluentIdTakesPrecedence).toBe(true);
+      expect(r.widgetAccount).toMatchObject({
+        type: undefined,
+        address: SMART,
+        connected: false,
+        executionReady: false,
+      });
+    });
+
+    it("leaves the wallet out of the account when the smart account fails", () => {
+      const r = derive({
+        smartAccount: {
+          ...emptySmart,
+          privyReady: true,
+          privyAuthenticated: true,
+          embeddedWalletCount: 1,
+          error: new Error("chain RPC unreachable"),
+        },
+        sessionSmartAccountAddress: SMART,
+        wallet,
+      });
+      expect(r.status).toBe("disconnected");
+      expect(r.fluentIdTakesPrecedence).toBe(true);
+      expect(r.widgetAccount).toMatchObject({
+        type: undefined,
+        connected: false,
+        executionReady: false,
+        executionError: "chain RPC unreachable",
+      });
+    });
+
+    it("makes the wallet the account over its own Privy session", () => {
+      const r = derive({
+        smartAccount: { ...emptySmart, privyReady: true, privyAuthenticated: true },
+        sessionSmartAccountAddress: SMART,
+        wallet,
+        walletUserPrivySession: true,
+      });
+      expect(r.status).toBe("connected");
+      expect(r.fluentIdTakesPrecedence).toBe(false);
+      expect(r.widgetAccount).toMatchObject({ type: "eoa", address: EOA });
+    });
+  });
+
+  it("keeps the External wallet as the account while a first Fluent ID login is prepared", () => {
+    // No stored session yet: the person connected the wallet and is logging in to a Fluent ID,
+    // so the wallet stays their account, and the drawer open, until the Fluent ID is ready.
+    const r = derive({
+      smartAccount: {
+        ...emptySmart,
+        privyReady: true,
+        privyAuthenticated: true,
+        embeddedWalletCount: 1,
+      },
+      wallet: { connected: true, address: EOA, hasWalletClient: true },
+    });
+    expect(r.status).toBe("connected");
+    expect(r.fluentIdTakesPrecedence).toBe(false);
+    expect(r.widgetAccount).toMatchObject({ type: "eoa", address: EOA, executionReady: true });
+  });
+
+  it("puts a ready smart account ahead of a connected EOA", () => {
     const r = derive({
       smartAccount: {
         ...emptySmart,
@@ -237,6 +339,7 @@ describe("deriveWidgetAccount", () => {
       wallet: { connected: true, address: EOA, hasWalletClient: true },
     });
     expect(r.widgetAccount.type).toBe("smart");
+    expect(r.fluentIdTakesPrecedence).toBe(true);
     // The Fluent ID stays the account on show: an External wallet connected on
     // the bridge page funds a deposit, it does not change who the user is.
     expect(r.accountMenuAddress).toBe(SMART);
@@ -263,10 +366,9 @@ describe("deriveWidgetAccount", () => {
   });
 
   it("stays on the External wallet even while it cannot execute", () => {
-    // `hasWalletClient: false` is the window right after connecting. With no
-    // Fluent ID the header already shows that wallet, so the avatar must already
-    // have left the Fluent ID — keying this off execution readiness would put
-    // the X picture back.
+    // `hasWalletClient: false` is the window right after connecting, when the header already
+    // shows that wallet: keyed off execution readiness, the Account avatar would still be the
+    // Fluent ID's X picture.
     const r = derive({
       smartAccount: { ...emptySmart, privyReady: true },
       wallet: { connected: true, address: EOA, hasWalletClient: false },
@@ -334,7 +436,7 @@ describe("presentWidgetAccount", () => {
       ...SESSION,
     });
 
-    // This is what the person sees today, and what AC10 forbids: a disabled
+    // With no rebuild in flight the derived account passes through as it is: a disabled
     // "Connecting…" button and a drawer with nothing in it.
     expect(account.status).toBe("connecting");
     expect(account.hasConnectedAccount).toBe(false);
@@ -375,7 +477,7 @@ describe("presentWidgetAccount", () => {
     expect(account.widgetAccount.executionReady).toBe(false);
   });
 
-  it("keeps an external wallet's account through the rebuild it also causes", () => {
+  it("keeps an External wallet's account through the rebuild it also causes", () => {
     const connected = derive({
       wallet: { connected: true, address: EOA, hasWalletClient: true },
     });
@@ -441,5 +543,75 @@ describe("presentWidgetAccount", () => {
 
     expect(account.hasConnectedAccount).toBe(false);
     expect(account.status).toBe("connecting");
+  });
+});
+
+describe("useWidgetAccount", () => {
+  afterEach(cleanup);
+
+  const readySmart: WidgetSmartAccountState = {
+    smartAccountReady: true,
+    smartAccountAddress: SMART,
+    error: null,
+    privyReady: true,
+    privyAuthenticated: true,
+    embeddedWalletCount: 1,
+  };
+  const wallet = { connected: true, address: EOA, hasWalletClient: true, reconnecting: false };
+  const base: DeriveWidgetAccountInput = {
+    smartAccount: readySmart,
+    wallet,
+    sessionSmartAccountAddress: SMART,
+    walletUserPrivySession: false,
+  };
+
+  function renderAccount() {
+    return renderHook((input: DeriveWidgetAccountInput) => useWidgetAccount(input), {
+      initialProps: base,
+      wrapper: StrictMode,
+    });
+  }
+
+  it("keeps the derived account through new input objects with the same fields and an unrelated render", () => {
+    const { result, rerender } = renderAccount();
+    const first = result.current;
+    expect(first).toEqual(deriveWidgetAccount(base));
+
+    rerender(base);
+    expect(result.current).toBe(first);
+
+    rerender({ ...base, smartAccount: { ...readySmart }, wallet: { ...wallet } });
+    expect(result.current).toBe(first);
+  });
+
+  const changes: Array<[string, DeriveWidgetAccountInput]> = [
+    ["smartAccountReady", { ...base, smartAccount: { ...readySmart, smartAccountReady: false } }],
+    ["smartAccountAddress", { ...base, smartAccount: { ...readySmart, smartAccountAddress: EOA } }],
+    ["error", { ...base, smartAccount: { ...readySmart, error: new Error("kernel failed") } }],
+    ["privyReady", { ...base, smartAccount: { ...readySmart, privyReady: false } }],
+    ["privyAuthenticated", { ...base, smartAccount: { ...readySmart, privyAuthenticated: false } }],
+    ["embeddedWalletCount", { ...base, smartAccount: { ...readySmart, embeddedWalletCount: 0 } }],
+    ["the wallet's connected", { ...base, wallet: { ...wallet, connected: false } }],
+    [
+      "the wallet's address",
+      { ...base, wallet: { ...wallet, address: "0x3333333333333333333333333333333333333333" } },
+    ],
+    ["the wallet's hasWalletClient", { ...base, wallet: { ...wallet, hasWalletClient: false } }],
+    ["the wallet's reconnecting", { ...base, wallet: { ...wallet, reconnecting: true } }],
+    ["sessionSmartAccountAddress", { ...base, sessionSmartAccountAddress: EOA }],
+    ["walletUserPrivySession", { ...base, walletUserPrivySession: true }],
+  ];
+
+  it.each(changes)("derives again once when %s changes", (_field, changed) => {
+    const { result, rerender } = renderAccount();
+    const first = result.current;
+
+    rerender(changed);
+    const second = result.current;
+    expect(second).not.toBe(first);
+    expect(second).toEqual(deriveWidgetAccount(changed));
+
+    rerender({ ...changed });
+    expect(result.current).toBe(second);
   });
 });

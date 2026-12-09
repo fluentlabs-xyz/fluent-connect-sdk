@@ -14,8 +14,8 @@ import {
   explorerOpener,
   FluentNetworkRow,
   formatSwapRate,
+  MovementRow,
   riseIn,
-  SwapSideRow,
   type DetailMovement,
 } from "./FluentActivityDetail";
 import { Button } from "./ui/button";
@@ -73,13 +73,13 @@ function StepStatusCell({ status }: { status: StepStatus }) {
 }
 
 /**
- * A Two-step deposit as a Transfer page, from its signature on: opened in place of the Swap
+ * A Two-step deposit as a Transfer page, from its signature on: opened in place of the Bridge
  * page's status screen, and drawn from the state held above the drawer, since the history
  * lists neither leg until it is mined and indexed.
  *
  * Each leg has its own status row. What the swap receives is the quote it was sent at, so it
  * is marked as an estimate. Where the next move is the person's — a swap to confirm again, a
- * deposit that failed or is slow — the Swap page, which holds those actions, is one press away.
+ * deposit that failed or is slow — the Bridge page, which holds those actions, is one press away.
  */
 export function DepositSwapActivityDetail({
   depositSwap,
@@ -87,26 +87,25 @@ export function DepositSwapActivityDetail({
   network,
   priceOf,
   track,
-  onOpenSwapPage,
+  onOpenBridgePage,
 }: {
   depositSwap: FluentDepositSwap;
   account: string;
   network: FluentWidgetNetwork;
   priceOf: ActivityPriceLookup;
   track: FluentAnalyticsTrack;
-  /** Opens the Swap page, where a Two-step deposit's actions are. */
-  onOpenSwapPage: () => void;
+  /** Opens the Bridge page, where a Two-step deposit's actions are. */
+  onOpenBridgePage: () => void;
 }) {
   const { state, slow } = depositSwap;
   const route = getFluentBridgeRoute(network);
   if (state.phase === "idle" || !route) return null;
 
   const leg = "leg" in state ? state.leg : undefined;
-  const deposit = state.phase === "bridging" || state.phase === "bridge_failed"
-    ? state.deposit
-    : undefined;
-  const from = leg?.from ?? deposit!.from;
-  const to = leg?.to ?? deposit!.to;
+  const deposit =
+    state.phase === "bridging" || state.phase === "bridge_failed" ? state.deposit : undefined;
+  // Every phase past `idle` carries the swap leg or, before it, the deposit.
+  const { from, to } = "leg" in state ? state.leg : state.deposit;
   const sentHash = deposit?.sentHash ?? leg?.deposit?.sentHash;
   const startedAt = deposit?.startedAt ?? leg?.deposit?.startedAt;
 
@@ -114,7 +113,10 @@ export function DepositSwapActivityDetail({
     id: "paid",
     direction: "sent",
     symbol: from.symbol,
-    amount: formatUnits(leg ? leg.from.amount : deposit!.expected, from.decimals),
+    amount: formatUnits(
+      "leg" in state ? state.leg.from.amount : state.deposit.expected,
+      from.decimals,
+    ),
   };
   const received: DetailMovement | undefined =
     leg?.to.amount === undefined
@@ -130,7 +132,7 @@ export function DepositSwapActivityDetail({
     ? formatActivityUsd(received.amount, priceOf(received))
     : formatActivityUsd(paid.amount, priceOf(paid));
 
-  // What the Swap page would have said, kept for the states where it says more than the rows.
+  // What the Bridge page would have said, kept for the states where it says more than the rows.
   const { detail } = depositSwapCopy(state, slow, route);
   const note =
     (state.phase === "bridging" && slow) ||
@@ -156,9 +158,11 @@ export function DepositSwapActivityDetail({
       <ActivityDetailHeader
         symbol={to.symbol}
         heading={
-          received
-            ? `≈ ${formatFluentTransactionAmount(received)}`
-            : `${formatFluentTransactionAmount(paid).slice(1)} → ${to.symbol}`
+          <span title={`${(received ?? paid).amount} ${(received ?? paid).symbol}`}>
+            {received
+              ? `≈ ${formatFluentTransactionAmount(received)}`
+              : `${formatFluentTransactionAmount(paid).slice(1)} → ${to.symbol}`}
+          </span>
         }
         usd={usd ? `${received ? "≈ " : ""}${usd}` : undefined}
         subtitle={`Deposit ${from.symbol} → ${to.symbol}`}
@@ -167,7 +171,10 @@ export function DepositSwapActivityDetail({
       />
 
       <dl
-        className={cn("flex flex-col gap-5 text-sm bg-white/5 p-4 rounded-2xl", riseIn("delay-300"))}
+        className={cn(
+          "flex flex-col gap-5 text-sm bg-white/5 p-4 rounded-2xl",
+          riseIn("delay-300"),
+        )}
       >
         <DetailRow label="Deposit">
           <StepStatusCell status={depositStatus(state)} />
@@ -175,9 +182,9 @@ export function DepositSwapActivityDetail({
         <DetailRow label="Swap">
           <StepStatusCell status={swapStatus(state)} />
         </DetailRow>
-        <SwapSideRow label="Paid" movement={paid} priceOf={priceOf} />
+        <MovementRow label="Paid" movement={paid} priceOf={priceOf} />
         {received ? (
-          <SwapSideRow label="Received" movement={received} priceOf={priceOf} approximate />
+          <MovementRow label="Received" movement={received} priceOf={priceOf} approximate />
         ) : null}
         {rate ? <DetailRow label="Rate">≈ {rate}</DetailRow> : null}
         <DetailRow label="Account">
@@ -230,10 +237,10 @@ export function DepositSwapActivityDetail({
       ) : null}
 
       {actionable ? (
-        <Button className={cn("w-full", riseIn("delay-500"))} onClick={onOpenSwapPage}>
+        <Button className={cn("w-full", riseIn("delay-500"))} onClick={onOpenBridgePage}>
           {state.phase === "declined" || state.phase === "error"
             ? `Swap to ${to.symbol}`
-            : "Open the Swap page"}
+            : "Open the Bridge page"}
         </Button>
       ) : null}
     </div>

@@ -8,18 +8,21 @@
  * (`exchangePrivyAuthToken`, `exchangeWalletAuthToken`, `refreshAuthToken`, `revokeAuthToken`)
  * and `readAuthTokenExpiry` are replaced with mocks, and each case says what they answer.
  *
- * The cases under "getAuthToken() against the service's answers" (FLU-1622, criteria 4.4 and
- * 4.5) run those calls for real instead, with `requestAuthToken` behind the function
- * `useAuthToken` returns. They cover the codes a host reads when the service refuses an Auth
- * token, and a Fluent ID with no Direct-login credential in the page. Their fakes, and nothing
- * else:
- * - `fetch`, answering as fluent-connect-service does at `dda9976` (2026-10-22,
- *   `internal/auth/errors.go`): a JSON body with `code` and `message` and the status the service
- *   sends that code with, or an Auth token pair (`POST /auth/exchange/privy`);
+ * The cases under "getAuthToken() against the service's answers" run those calls for real
+ * instead, with `requestAuthToken` behind the function `useAuthToken` returns. They cover the
+ * codes a host reads when the service refuses an Auth token, and a Fluent ID with no
+ * Direct-login credential in the page. Their fakes, and nothing else:
+ * - `fetch`, answering as `fluent-connect-service` at `dda9976` (`internal/auth/errors.go`)
+ *   does: a JSON body with `code` and `message` and the status the service sends that code with,
+ *   or an Auth token pair (`POST /auth/exchange/privy`);
  * - Privy's two Direct-login credentials, the access and the identity token, as plain values,
- *   an absent one as `@privy-io/react-auth` 2.25.0 reports a credential it does not hold
+ *   an absent one as `@privy-io/react-auth@2.25.0` reports a credential it does not hold
  *   (`null`);
- * - the External wallet: a `viem` `WalletClient` whose `signTypedData` answers a signature.
+ * - the renewal of the identity token, answering as the widget's does over `refreshUser()` of
+ *   `@privy-io/react-auth@2.25.0`: the token Privy published, `null` when Privy answered with
+ *   none, or a rejection;
+ * - the External wallet: a `viem@2.52.0` `WalletClient` on Fluent testnet, authorizing this
+ *   App's account and answering `signTypedData` with a signature.
  */
 import { cleanup, renderHook } from "@testing-library/react";
 import type { WalletClient } from "viem";
@@ -104,8 +107,6 @@ function deferred<T>() {
     resolve = res;
     reject = rej;
   });
-  // Nothing in these tests leaves a rejection unobserved, but a promise handed to two awaiters
-  // would warn before both attach; this keeps the intent explicit.
   return { promise, resolve, reject };
 }
 
@@ -116,7 +117,7 @@ function emptyState(): AuthTokenState {
 const walletClient = { account: { address: WALLET } } as unknown as WalletClient;
 const getAccessToken = vi.fn(async () => "privy-access-token");
 
-/** A connected external wallet: the path that used to prompt every five minutes. */
+/** A connected External wallet: the path that must not prompt on every five-minute renewal. */
 function walletRequest(overrides: Partial<AuthTokenRequest> = {}): AuthTokenRequest {
   return {
     publicApiUrl: API,
@@ -127,13 +128,14 @@ function walletRequest(overrides: Partial<AuthTokenRequest> = {}): AuthTokenRequ
     walletClient,
     getAccessToken,
     identityToken: null,
+    renewIdentityToken: async () => null,
     origin: ORIGIN,
     storage: null,
     ...overrides,
   };
 }
 
-/** A Fluent ID: the other account type the Issue names. */
+/** A Fluent ID signed in by Direct login. */
 function privyRequest(overrides: Partial<AuthTokenRequest> = {}): AuthTokenRequest {
   return {
     publicApiUrl: API,
@@ -143,6 +145,7 @@ function privyRequest(overrides: Partial<AuthTokenRequest> = {}): AuthTokenReque
     privyUserId: PRIVY_USER,
     getAccessToken,
     identityToken: "privy-id-token",
+    renewIdentityToken: async () => null,
     origin: ORIGIN,
     storage: null,
     ...overrides,
@@ -201,13 +204,14 @@ describe("requestAuthToken: what each account type is asked for", () => {
       accountType: undefined,
       getAccessToken,
       identityToken: null,
+      renewIdentityToken: async () => null,
       origin: ORIGIN,
       storage: null,
       ...overrides,
     };
   }
 
-  it("gets an external wallet a token through the wallet exchange", async () => {
+  it("gets an External wallet a token through the wallet exchange", async () => {
     vi.mocked(exchangeWalletAuthToken).mockResolvedValue(pair("wallet-token", "wallet-refresh"));
 
     const token = await requestAuthToken(
@@ -249,7 +253,7 @@ describe("silent renewal", () => {
     };
   }
 
-  it("renews an external wallet's expired token with no exchange and no prompt", async () => {
+  it("renews an External wallet's expired token with no exchange and no prompt", async () => {
     const storage = memoryStorage();
     saveRefreshCredential(storage, storageKeyFor(), {
       refreshToken: "held-refresh",
@@ -264,7 +268,7 @@ describe("silent renewal", () => {
       publicApiUrl: API,
       refreshToken: "held-refresh",
     });
-    // The whole point of the Issue: the wallet is not asked to sign again.
+    // The wallet is not asked to sign again.
     expect(exchangeWalletAuthToken).not.toHaveBeenCalled();
     expect(loadRefreshCredential(storage, storageKeyFor())).toEqual({
       refreshToken: "rotated-refresh",
@@ -456,9 +460,9 @@ describe("a refresh the service refuses", () => {
       new FluentAuthError("origin_not_allowed", "no", 403),
     );
 
-    await expect(
-      requestAuthToken(walletRequest({ storage }), emptyState()),
-    ).rejects.toBeInstanceOf(FluentAuthError);
+    await expect(requestAuthToken(walletRequest({ storage }), emptyState())).rejects.toBeInstanceOf(
+      FluentAuthError,
+    );
     expect(exchangeWalletAuthToken).toHaveBeenCalledTimes(1);
   });
 
@@ -579,9 +583,9 @@ describe("a refresh the service refuses", () => {
       new FluentAuthError("origin_not_allowed", "no", 403),
     );
 
-    await expect(
-      requestAuthToken(walletRequest({ storage }), emptyState()),
-    ).rejects.toBeInstanceOf(FluentAuthError);
+    await expect(requestAuthToken(walletRequest({ storage }), emptyState())).rejects.toBeInstanceOf(
+      FluentAuthError,
+    );
 
     expect(exchangeWalletAuthToken).toHaveBeenCalledTimes(1);
     expect(refreshAuthToken).toHaveBeenCalledTimes(1);
@@ -718,8 +722,10 @@ describe("one renewal for the whole page", () => {
     // Only this subject's own credential is ever presented; a token minted for one audience is
     // never renewed under another.
     expect(refreshAuthToken).toHaveBeenCalledWith({ publicApiUrl: API, refreshToken: "mine" });
-    expect(loadRefreshCredential(storage, storageKeyFor({ subject: `wallet:${OTHER_WALLET}` }))
-      ?.refreshToken).toBe("theirs");
+    expect(
+      loadRefreshCredential(storage, storageKeyFor({ subject: `wallet:${OTHER_WALLET}` }))
+        ?.refreshToken,
+    ).toBe("theirs");
     expect(loadRefreshCredential(storage, storageKeyFor({ appId: APP_B }))?.refreshToken).toBe(
       "other-app",
     );
@@ -754,7 +760,9 @@ describe("requestAuthToken with a forced access token", () => {
   });
 
   it("drops the cached token and exchanges again when asked for a fresh one", async () => {
-    vi.mocked(exchangePrivyAuthToken).mockResolvedValue(pair("fresh-fluent-token", "fresh-refresh"));
+    vi.mocked(exchangePrivyAuthToken).mockResolvedValue(
+      pair("fresh-fluent-token", "fresh-refresh"),
+    );
     const state = stateWithCachedToken();
 
     const token = await requestAuthToken(privyRequest(), state, { fresh: true });
@@ -809,9 +817,9 @@ describe("requestAuthToken with a forced access token", () => {
     const state: AuthTokenState = { cache: { ...otherApp }, inFlight: null };
 
     // Only the rejected bearer's own entry is dropped: `fresh` is keyed, not a cache wipe.
-    await expect(
-      requestAuthToken(privyRequest(), state, { fresh: true }),
-    ).rejects.toBeInstanceOf(FluentAuthError);
+    await expect(requestAuthToken(privyRequest(), state, { fresh: true })).rejects.toBeInstanceOf(
+      FluentAuthError,
+    );
     expect(state.cache).toEqual(otherApp);
   });
 
@@ -975,8 +983,9 @@ describe("endAuthSession", () => {
   });
 
   it("does nothing for a state that can hold no session", async () => {
-    await expect(ending({ accountType: undefined, walletAddress: undefined })).resolves
-      .toBeUndefined();
+    await expect(
+      ending({ accountType: undefined, walletAddress: undefined }),
+    ).resolves.toBeUndefined();
     await expect(ending({ accountType: "smart", privyUserId: undefined })).resolves.toBeUndefined();
     expect(revokeAuthToken).not.toHaveBeenCalled();
   });
@@ -1338,12 +1347,17 @@ describe("getAuthToken() against the service's answers", () => {
   }
 
   const signingWalletClient = {
+    getChainId: async () => 20994,
+    getAddresses: async () => [WALLET],
     signTypedData: vi.fn(async () => "0xsig"),
   } as unknown as WalletClient;
 
   /** `fetch` answering every request with one service refusal. */
   function serviceRefuses(status: number, body: unknown) {
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(status, body)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(status, body)),
+    );
   }
 
   /**
@@ -1362,6 +1376,7 @@ describe("getAuthToken() against the service's answers", () => {
         privyUserId: PRIVY_USER,
         getAccessToken: async () => "access-credential",
         identityToken: "identity-credential",
+        renewIdentityToken: async () => null,
         storage: null,
         ...missing,
       }),
@@ -1379,6 +1394,7 @@ describe("getAuthToken() against the service's answers", () => {
         accountType: "eoa",
         getAccessToken: async () => null,
         identityToken: null,
+        renewIdentityToken: async () => null,
         walletAddress: WALLET,
         walletClient: signingWalletClient,
         storage: null,
@@ -1396,21 +1412,24 @@ describe("getAuthToken() against the service's answers", () => {
     return error as FluentAuthError;
   }
 
-  describe("criterion 4.4: a service code from the Direct-login exchange", () => {
+  describe("a service code from the Direct-login exchange", () => {
     it.each([
       ["invalid_privy_token", 401, "invalid_login_credential"],
       ["no_embedded_wallet", 400, "no_signer"],
-    ])("%s reaches the host as FluentAuthError %s", async (serviceCode, status, sdkCode) => {
-      serviceRefuses(status, { code: serviceCode, message: "no" });
+    ])(
+      "%s with status %s reaches the host as its FluentAuthError code",
+      async (serviceCode, status, sdkCode) => {
+        serviceRefuses(status, { code: serviceCode, message: "no" });
 
-      const error = await rejection(fluentIdGetAuthToken()());
+        const error = await rejection(fluentIdGetAuthToken()());
 
-      expect(error.code).toBe(sdkCode);
-      expect(error.status).toBe(status);
-    });
+        expect(error.code).toBe(sdkCode);
+        expect(error.status).toBe(status);
+      },
+    );
   });
 
-  describe("criterion 4.4: a service code from the External wallet exchange", () => {
+  describe("a service code from the External wallet exchange", () => {
     it("nonce_unknown reaches the host as challenge_unknown, with no retry", async () => {
       const fetch = vi
         .fn()
@@ -1427,23 +1446,23 @@ describe("getAuthToken() against the service's answers", () => {
     it.each([
       ["nonce_used", "challenge_used"],
       ["nonce_expired", "challenge_expired"],
-    ])("%s is retried once with a fresh challenge, then reaches the host as %s", async (
-      serviceCode,
-      sdkCode,
-    ) => {
-      const fetch = vi
-        .fn()
-        .mockResolvedValueOnce(jsonResponse(200, challenge("0xn1")))
-        .mockResolvedValueOnce(jsonResponse(400, { code: serviceCode, message: "no" }))
-        .mockResolvedValueOnce(jsonResponse(200, challenge("0xn2")))
-        .mockResolvedValueOnce(jsonResponse(400, { code: serviceCode, message: "no" }));
-      vi.stubGlobal("fetch", fetch);
+    ])(
+      "%s is retried once with a fresh challenge, then reaches the host as %s",
+      async (serviceCode, sdkCode) => {
+        const fetch = vi
+          .fn()
+          .mockResolvedValueOnce(jsonResponse(200, challenge("0xn1")))
+          .mockResolvedValueOnce(jsonResponse(400, { code: serviceCode, message: "no" }))
+          .mockResolvedValueOnce(jsonResponse(200, challenge("0xn2")))
+          .mockResolvedValueOnce(jsonResponse(400, { code: serviceCode, message: "no" }));
+        vi.stubGlobal("fetch", fetch);
 
-      const error = await rejection(externalWalletGetAuthToken()());
+        const error = await rejection(externalWalletGetAuthToken()());
 
-      expect(error.code).toBe(sdkCode);
-      expect(fetch).toHaveBeenCalledTimes(4);
-    });
+        expect(error.code).toBe(sdkCode);
+        expect(fetch).toHaveBeenCalledTimes(4);
+      },
+    );
   });
 
   describe("a service code the SDK does not name", () => {
@@ -1452,18 +1471,18 @@ describe("getAuthToken() against the service's answers", () => {
       ["privy_wallet_mismatch", 403],
       // An `Object.prototype` key: a plain object lookup would hand the host a function.
       ["constructor", 400],
-    ])("%s reaches the host as service_refused, the service's code in the message", async (
-      serviceCode,
-      status,
-    ) => {
-      serviceRefuses(status, { code: serviceCode, message: "no" });
+    ])(
+      "%s reaches the host as service_refused, the service's code in the message",
+      async (serviceCode, status) => {
+        serviceRefuses(status, { code: serviceCode, message: "no" });
 
-      const error = await rejection(fluentIdGetAuthToken()());
+        const error = await rejection(fluentIdGetAuthToken()());
 
-      expect(error.code).toBe("service_refused");
-      expect(error.status).toBe(status);
-      expect(error.message).toContain(serviceCode);
-    });
+        expect(error.code).toBe("service_refused");
+        expect(error.status).toBe(status);
+        expect(error.message).toContain(serviceCode);
+      },
+    );
 
     it.each([
       // Valid JSON whose conversion to text throws: `String()` finds no `toString` to call.
@@ -1489,7 +1508,7 @@ describe("getAuthToken() against the service's answers", () => {
     });
   });
 
-  describe("criterion 4.5: a missing Direct-login credential", () => {
+  describe("a missing Direct-login credential", () => {
     // No case here expects a request. `fetch` answers an Auth token pair all the same, so a
     // wrongly made request would succeed and be seen only by this recording.
     let fetch: ReturnType<typeof vi.fn>;
@@ -1508,6 +1527,256 @@ describe("getAuthToken() against the service's answers", () => {
       expect(error).toBeInstanceOf(FluentAuthError);
       expect((error as FluentAuthError).code).toBe("login_credential_missing");
       expect(fetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a Fluent ID whose identity token has expired", () => {
+    const FLUENT_ID_STORAGE_KEY = storageKeyFor({ subject: `privy:${PRIVY_USER}` });
+    /** A whole second, so a token's `exp` is an exact number of seconds from the clock. */
+    const NOW = Math.floor(Date.now() / 1000) * 1000;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** An identity token as Privy signs one: a JWT whose `exp` is `seconds` from now. */
+    function identityTokenExpiringIn(seconds: number, name = "held") {
+      const claims = { sub: PRIVY_USER, exp: NOW / 1000 + seconds, jti: name };
+      return `eyJhbGciOiJFUzI1NiJ9.${btoa(JSON.stringify(claims))}.signature`;
+    }
+
+    const EXPIRED = identityTokenExpiringIn(-60);
+    const RENEWED = identityTokenExpiringIn(3600, "renewed");
+
+    /**
+     * The service: every refresh credential is spent (`401 refresh_token_reused`), and every
+     * exchange opens a Service session of its own.
+     */
+    function service() {
+      const seen = {
+        exchanges: [] as Array<{ accessToken: string; identityToken: string }>,
+        refreshes: 0,
+        revokes: [] as string[],
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = String(input);
+          const body = JSON.parse(String(init?.body));
+          if (path.endsWith("/auth/refresh")) {
+            seen.refreshes += 1;
+            return jsonResponse(401, { code: "refresh_token_reused", message: "reused" });
+          }
+          if (path.endsWith("/auth/revoke")) {
+            seen.revokes.push(body.refreshToken);
+            return jsonResponse(200, {});
+          }
+          seen.exchanges.push(body);
+          const count = seen.exchanges.length;
+          return jsonResponse(200, {
+            token: `fluent.token.${count}`,
+            refreshToken: `refresh-${count}`,
+            refreshExpiresAt: FAMILY_EXPIRY,
+          });
+        }),
+      );
+      return seen;
+    }
+
+    /** One widget instance's `useAuthToken`, for a Fluent ID holding `EXPIRED` by default. */
+    function widgetInstance(
+      overrides: Partial<Parameters<typeof useAuthToken>[0]> & {
+        renewIdentityToken: () => Promise<string | null>;
+      },
+    ) {
+      const { result } = renderHook(() =>
+        useAuthToken({
+          publicApiUrl: API,
+          appId: APP_A,
+          renewalOffsetSeconds: 30,
+          accountType: "smart",
+          privyUserId: PRIVY_USER,
+          getAccessToken: async () => "access-credential",
+          identityToken: EXPIRED,
+          storage: null,
+          ...overrides,
+        }),
+      );
+      return result.current;
+    }
+
+    it("resolves with the Auth token when the service answers the stored refresh credential with refresh_token_reused", async () => {
+      const seen = service();
+      const storage = memoryStorage();
+      saveRefreshCredential(storage, FLUENT_ID_STORAGE_KEY, {
+        refreshToken: "spent-by-another-tab",
+        refreshExpiresAt: FAMILY_EXPIRY,
+      });
+      const renewIdentityToken = vi.fn(async () => RENEWED);
+
+      const token = await widgetInstance({ renewIdentityToken, storage }).getAuthToken();
+
+      expect(token).toBe("fluent.token.1");
+      expect(seen.refreshes).toBe(1);
+      expect(seen.exchanges).toEqual([
+        { appId: APP_A, accessToken: "access-credential", identityToken: RENEWED },
+      ]);
+    });
+
+    it("resolves with the Auth token from an exchange carrying the renewed identity token when no refresh credential is stored", async () => {
+      const seen = service();
+      const renewIdentityToken = vi.fn(async () => RENEWED);
+
+      const token = await widgetInstance({ renewIdentityToken }).getAuthToken();
+
+      expect(token).toBe("fluent.token.1");
+      expect(renewIdentityToken).toHaveBeenCalledTimes(1);
+      expect(seen.refreshes).toBe(0);
+      expect(seen.exchanges.map((exchange) => exchange.identityToken)).toEqual([RENEWED]);
+    });
+
+    it("resolves with the Auth token when Privy renews the access token during the call", async () => {
+      const seen = service();
+      const renewIdentityToken = vi.fn(async () => RENEWED);
+
+      const token = await widgetInstance({
+        renewIdentityToken,
+        getAccessToken: async () => "access-credential-renewed-by-privy",
+      }).getAuthToken();
+
+      expect(token).toBe("fluent.token.1");
+      expect(seen.exchanges).toEqual([
+        { appId: APP_A, accessToken: "access-credential-renewed-by-privy", identityToken: RENEWED },
+      ]);
+    });
+
+    it.each([30, 0, -3600])(
+      "renews an identity token whose exp is %i seconds ahead",
+      async (seconds) => {
+        const seen = service();
+        const renewIdentityToken = vi.fn(async () => RENEWED);
+
+        await widgetInstance({
+          renewIdentityToken,
+          identityToken: identityTokenExpiringIn(seconds),
+        }).getAuthToken();
+
+        expect(renewIdentityToken).toHaveBeenCalledTimes(1);
+        expect(seen.exchanges.map((exchange) => exchange.identityToken)).toEqual([RENEWED]);
+      },
+    );
+
+    it.each([31, 3600])(
+      "sends the held identity token and renews nothing when its exp is %i seconds ahead",
+      async (seconds) => {
+        const seen = service();
+        const held = identityTokenExpiringIn(seconds);
+        const renewIdentityToken = vi.fn(async () => RENEWED);
+
+        const token = await widgetInstance({
+          renewIdentityToken,
+          identityToken: held,
+        }).getAuthToken();
+
+        expect(token).toBe("fluent.token.1");
+        expect(renewIdentityToken).not.toHaveBeenCalled();
+        expect(seen.exchanges.map((exchange) => exchange.identityToken)).toEqual([held]);
+      },
+    );
+
+    it("sends an identity token whose exp cannot be read as it is, and renews nothing", async () => {
+      const seen = service();
+      const renewIdentityToken = vi.fn(async () => RENEWED);
+
+      await widgetInstance({ renewIdentityToken, identityToken: "not-a-jwt" }).getAuthToken();
+
+      expect(renewIdentityToken).not.toHaveBeenCalled();
+      expect(seen.exchanges.map((exchange) => exchange.identityToken)).toEqual(["not-a-jwt"]);
+    });
+
+    it("makes one renewal and one exchange for two widget instances asking at once, and hands both the same Auth token", async () => {
+      const seen = service();
+      const renewIdentityToken = vi.fn(async () => RENEWED);
+      const first = widgetInstance({ renewIdentityToken });
+      const second = widgetInstance({ renewIdentityToken });
+
+      const tokens = await Promise.all([first.getAuthToken(), second.getAuthToken()]);
+
+      expect(tokens).toEqual(["fluent.token.1", "fluent.token.1"]);
+      expect(renewIdentityToken).toHaveBeenCalledTimes(1);
+      expect(seen.exchanges).toHaveLength(1);
+    });
+
+    it.each([
+      ["Privy's renewal request fails", new Error("Privy is unreachable")],
+      [
+        "the renewed identity token never reaches the page",
+        new FluentAuthError("link_failed", "Privy did not publish a fresh identity token."),
+      ],
+    ])("rejects with request_failed and exchanges nothing when %s", async (_, failure) => {
+      const seen = service();
+      const renewIdentityToken = vi.fn(async () => {
+        throw failure;
+      });
+
+      const error = await rejection(widgetInstance({ renewIdentityToken }).getAuthToken());
+
+      expect(error.code).toBe("request_failed");
+      expect(seen.exchanges).toHaveLength(0);
+    });
+
+    it("rejects with login_credential_missing and exchanges nothing when Privy answers the renewal with no identity token", async () => {
+      const seen = service();
+      const renewIdentityToken = vi.fn(async () => null);
+
+      const error = await rejection(widgetInstance({ renewIdentityToken }).getAuthToken());
+
+      expect(error.code).toBe("login_credential_missing");
+      expect(seen.exchanges).toHaveLength(0);
+    });
+
+    it("renews again on the call after a failed renewal", async () => {
+      const seen = service();
+      const renewIdentityToken = vi
+        .fn<() => Promise<string | null>>()
+        .mockRejectedValueOnce(new Error("Privy is unreachable"))
+        .mockResolvedValueOnce(RENEWED);
+      const { getAuthToken } = widgetInstance({ renewIdentityToken });
+
+      await rejection(getAuthToken());
+      const token = await getAuthToken();
+
+      expect(token).toBe("fluent.token.1");
+      expect(renewIdentityToken).toHaveBeenCalledTimes(2);
+      expect(seen.exchanges.map((exchange) => exchange.identityToken)).toEqual([RENEWED]);
+    });
+
+    it("revokes the Service session an exchange opens after a disconnect that landed during the renewal, before the disconnect resolves", async () => {
+      const seen = service();
+      const renewal = deferred<string | null>();
+      const order: string[] = [];
+      const answered = vi.mocked(globalThis.fetch).getMockImplementation();
+      vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+        const response = await (answered as typeof globalThis.fetch)(input, init);
+        if (String(input).endsWith("/auth/revoke")) order.push("revoke answered");
+        return response;
+      });
+      const instance = widgetInstance({ renewIdentityToken: () => renewal.promise });
+
+      const token = instance.getAuthToken();
+      const disconnected = instance.endAuthSession().then(() => order.push("disconnect resolved"));
+      renewal.resolve(RENEWED);
+      await token;
+      await disconnected;
+
+      expect(seen.exchanges).toHaveLength(1);
+      expect(seen.revokes).toEqual(["refresh-1"]);
+      expect(order).toEqual(["revoke answered", "disconnect resolved"]);
     });
   });
 });

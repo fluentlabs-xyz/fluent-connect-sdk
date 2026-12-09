@@ -5,7 +5,7 @@ import type { FluentBridgeRoute } from "./route";
 /** A Two-step deposit the bridge leg has handed over: every phase but `idle`. */
 export type DepositSwapInFlight = Exclude<FluentDepositSwapState, { phase: "idle" }>;
 
-/** What the Two-step deposit's screen says, as heading and line beneath it. */
+/** Returns what the Two-step deposit's screen says: its heading and the line beneath it. */
 export function depositSwapCopy(
   state: DepositSwapInFlight,
   slow: boolean,
@@ -16,8 +16,8 @@ export function depositSwapCopy(
       return {
         heading: "Funds on the way",
         detail: slow
-          ? "Your deposit went through, but the funds are taking longer than usual to arrive. " +
-            "The swap is offered as soon as they land."
+          ? "Your deposit is on its way, but it's taking longer than usual. " +
+            "You can swap as soon as it arrives."
           : `Your ${state.deposit.from.symbol} is on its way to ${route.destination.name} — ` +
             "this usually takes a few minutes.",
       };
@@ -62,8 +62,7 @@ export function depositSwapCopy(
     case "error":
       return {
         heading: "The swap did not go through",
-        detail:
-          `Your ${state.leg.from.symbol} is on Fluent — only the swap failed. ` + state.message,
+        detail: `Your ${state.leg.from.symbol} is on Fluent — only the swap failed. ${state.message}`,
       };
     case "unconfirmed":
       return { heading: "The swap's outcome is not known yet", detail: state.message };

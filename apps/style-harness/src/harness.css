@@ -6,6 +6,15 @@
  * shadcn/ui names deliberately: the collision is the test.
  */
 
+/*
+ * A host that resizes the root, as many design systems do. The widget's scope
+ * cannot reach this rule, so the widget states its lengths in px: a rem in its
+ * stylesheet would shrink by an eighth here while the px lengths around it hold.
+ */
+html {
+  font-size: 14px;
+}
+
 :root {
   --background: #ffffff;
   --foreground: #16161a;
@@ -75,6 +84,27 @@ body {
 
 .dark .dark-probe::after {
   content: " — LEAK: a .dark ancestor is present";
+}
+
+/*
+ * The element rules nearly every host has, from a hand-written reset or a design
+ * system: form controls take their parent's type and colour, and focus gets a
+ * loud ring. They are unlayered, as a host's rules are, so they outrank anything
+ * the widget keeps in a cascade layer. Expected: the widget's buttons keep their
+ * own colours — dark text on the white primary button — and no red ring shows
+ * on the sign-in dialog's logo when it opens.
+ */
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid #c0242e;
+  outline-offset: 2px;
 }
 
 button.plain {

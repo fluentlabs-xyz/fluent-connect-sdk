@@ -1,6 +1,6 @@
 # Errors
 
-Every error the widget hands an App on purpose is an instance of one of five classes, each with
+Every error the widget hands an App on purpose is an instance of one of six classes, each with
 a string `code`. This page lists every code of each class, the call that throws it today, what it
 means and what to do. The [API reference](api.md#auth-and-errors) holds the declarations.
 
@@ -22,7 +22,7 @@ export function describeError(error: unknown): string {
   if (error instanceof FluentSponsorshipFallbackError) {
     switch (error.code) {
       case "unreachable":
-        return "The sponsorship service did not answer, and paying your own gas failed too.";
+        return "Fluent could not be reached. Check your connection and try again.";
       default:
         return "The operation could not be sent.";
     }
@@ -64,8 +64,8 @@ option to fix. See [configuration.md](configuration.md).
 
 | `code` | Thrown by | What it means | What to do |
 |---|---|---|---|
-| `missing_option` | `<FluentWidget>` | A required option is absent: `config` itself `undefined` or `null`, `appId` or `privyClientId` absent or empty, or `network` `undefined` or `null` (an empty `network` is `invalid_option`). | Pass the option; `network` has no default. |
-| `invalid_option` | `<FluentWidget>` | An option holds a value the widget cannot use: an `appId` or `privyClientId` of the wrong shape, a `network` other than `"testnet"` and `"mainnet"`, a `customOAuthRedirectUrl` that is not an absolute HTTPS URL, a `gasPayment.defaultToken` that names no Gas token of the Network, an `enabledAuthMethods` or `quickSign.whitelistAddresses` that is not a list, a `quickSign.whitelistAddresses` entry that is not an address, an `avatar.defaultLogoUrl` that is not a string. | Fix the value the message names. |
+| `missing_option` | `<FluentWidget>` | A required option is absent: `config` itself `undefined` or `null`, `appId` or `privyClientId` absent or empty (`privyClientId` is not read with the experimental `sessionKeys` on), `redirectUri` or `walletLoginUrl` absent with `sessionKeys` on, or `network` `undefined` or `null` (an empty `network` is `invalid_option`). | Pass the option; `network` has no default. |
+| `invalid_option` | `<FluentWidget>` | An option holds a value the widget cannot use: an `appId` or `privyClientId` of the wrong shape, a `network` other than `"testnet"` and `"mainnet"`, a `customOAuthRedirectUrl` that is not an absolute HTTPS URL, a `gasPayment.defaultToken` that names no Gas token of the Network, an `enabledAuthMethods` or `quickSign.whitelistAddresses` that is not a list, a `quickSign.whitelistAddresses` entry that is not an address, an `avatar.defaultLogoUrl` that is not a string, a `sessionKeys` that is not a boolean or is `true` on a `network` other than `"testnet"`, a `redirectUri` or `walletLoginUrl` that is not an `https:` URL without credentials and fragment, or an `http:` one on a host other than `localhost`, `127.0.0.1` and `[::1]`, or a `redirectUri` with a query. | Fix the value the message names. |
 | `removed_option` | `<FluentWidget>` | An option an earlier release removed is still passed: `clientId`, `partnerId`, or an `authMode` other than `"direct"` (`"direct"` only logs a warning). | Remove the option. |
 | `invalid_fee_source` | `<FluentWidget>` | The experimental `execution.feeSource` is neither `"chain"` nor `"bundler"`. | Fix it, or leave `execution` out. |
 | `invalid_receipt_source` | `<FluentWidget>` | The experimental `execution.receiptSource` is neither `"chain"` nor `"bundler"`. | Fix it, or leave `execution` out. |
@@ -82,11 +82,11 @@ credential arrives as it was thrown.
 
 | `code` | Thrown by | What it means | What to do |
 |---|---|---|---|
-| `not_connected` | `getAuthToken()`, `signMessage()`, `signTypedData()` | No Widget account is connected, or an External wallet is connected but its client is not ready yet (for `getAuthToken()`, only when the call has to sign the Sign-in challenge). | Wait for `widget.account.executionReady` to be `true`, then call again. |
+| `not_connected` | `getAuthToken()`, `signMessage()`, `signTypedData()` | No Widget account is connected, an External wallet's client is not ready, or the account is no longer authorized when its Sign-in challenge is about to be signed. | Wait for `widget.account.executionReady` to be `true`; reconnect if the External wallet's account changed. |
 | `root_signer_required` | `signMessage()`, `signTypedData()` | Neither of a Fluent ID's signing paths signs with its root Signer. A guard: no configuration of the widget reaches it today. | Report it to Fluent. |
-| `login_credential_missing` | `getAuthToken()` | A Fluent ID's Direct login left no credential in the page. | Ask the person to connect again. |
+| `login_credential_missing` | `getAuthToken()` | A Fluent ID's Direct login left no credential in the page, or the renewal of an expired one brought none. | Ask the person to connect again. |
 | `origin_mismatch` | `getAuthToken()` | The Sign-in challenge names an origin other than the page's, so the External wallet was not asked to sign. | Report it to Fluent with the page's origin. |
-| `request_failed` | `getAuthToken()` | The request did not reach the service, its answer carried no code or no token, or the External wallet refused to sign the Sign-in challenge. | Retry once the network is back; when the person refused to sign, retrying prompts the wallet again. |
+| `request_failed` | `getAuthToken()` | The request did not reach the service, its answer carried no code or no token, the Sign-in challenge names an unknown chain, the External wallet could not switch to its chain or sign it, or the renewal of a Fluent ID's expired Direct-login credential failed or brought no new credential to the page within 10 seconds. | Retry once the network is back; approve the chain switch or switch by hand before retrying. Report a challenge for an unknown chain to Fluent. |
 | `service_refused` | `getAuthToken()` | The service refused with a code this package does not name; the message carries that code. | Log the message and report it. |
 | `unknown_app` | `getAuthToken()` | The service does not know the App's `appId`. | Check `appId`. |
 | `app_not_auth_enabled` | `getAuthToken()` | Auth tokens are not enabled for the App. | Ask Fluent to enable them. |
@@ -102,16 +102,20 @@ credential arrives as it was thrown.
 | `address_already_linked` | `getAuthToken()` | The External wallet is already bound to another person. | Tell the person to use the account it is bound to. |
 | `invalid_login_credential` | `getAuthToken()` | The service did not accept a Fluent ID's Direct-login credential. | Ask the person to connect again. |
 | `no_signer` | `getAuthToken()` | The service finds no Signer for the Fluent ID. | Ask the person to connect again; report it if it persists. |
-| `invalid_refresh_token` | none | Not delivered: when the service refuses the stored refresh credential, `getAuthToken()` forgets it and opens a new Service session within the same call, which can prompt an External wallet. | Nothing. |
-| `refresh_token_reused` | none | Not delivered, for the same reason as `invalid_refresh_token`. | Nothing. |
+| `invalid_refresh_token` | `getAuthToken()` | Delivered only for the App account of the experimental session key opt-in: the service refused its refresh credential, and the session in this browser has ended. Elsewhere it is not delivered: when the service refuses the stored refresh credential, `getAuthToken()` forgets it and opens a new Service session within the same call, which can prompt an External wallet. | With the opt-in, ask the person to log in again. |
+| `refresh_token_reused` | `getAuthToken()` | As `invalid_refresh_token`: delivered only for the App account of the session key opt-in, whose session has ended. | With the opt-in, ask the person to log in again. |
 | `rate_limited` | `getAuthToken()` | Too many requests. | Retry later. |
 | `internal` | `getAuthToken()` | The service failed. | Retry later. |
 | `not_authenticated` | `linkX()`, `useLinkX()` | No Fluent ID or External wallet is connected, or the External wallet's client is not ready yet. | Connect first, or wait and call again. |
 | `user_rejected` | `linkX()`, `useLinkX()` | The person said no at X, closed the flow, or declined a signature the link needed. | Nothing; offer the button again. |
 | `linked_to_another_user` | `linkX()`, `useLinkX()` | That X account is already linked to another person. | Tell the person. |
 | `link_failed` | `linkX()`, `useLinkX()` | Anything else under the link, including a refusal from the Auth token it mints (its message is kept) and a link record left in the tab for another account, which is discarded. | Call again. |
+| `consent_required` | `execute()`, `signMessage()`, `signTypedData()` | The App account of the experimental session key opt-in cannot execute or sign yet: its session key has no grant. Thrown before any Review, estimate or request. | Nothing to retry today; see [session-keys-stage-2a.md](session-keys-stage-2a.md#the-incomplete-execution-gate). |
+| `unsupported_host` | `getAuthToken()`, `execute()`, `signMessage()`, `signTypedData()` | The session key opt-in is on and the browser cannot keep the session key durably: a private tab, or IndexedDB refused or failing. With the opt-in, `getAuthToken()` also rejects with it when a renewal is needed and the browser has no Web Locks or `localStorage` refuses to record the renewal, before anything is sent, or refuses to keep the renewed credentials, after which the session in this browser has ended. With the opt-in, `disconnect()` also rejects with it, after its remote steps, when the browser's storage kept the session: `localStorage` would neither remove nor overwrite the credentials, which another tab or a reload can still read, or would not record the session's end, or IndexedDB did not commit the Session keys' deletion; and without Web Locks, when the known grant's deletion needed a renewal. | Ask the person to use a regular browser window; after a `disconnect()` that rejects with it, to clear the App origin's site data and log in again; see [session-keys-stage-2a.md](session-keys-stage-2a.md#private-tabs-and-refused-storage) and [its logout failures](session-keys-stage-2a.md#renewal-and-logout-failures). |
 
-`getAuthToken()` throws the codes of its rows today, and `linkX()` throws its five. A code a later
+`getAuthToken()` throws the codes of its rows today, and `linkX()` throws its five.
+`consent_required` and `unsupported_host` are raised by this package itself, not by the service,
+and only with the experimental session key opt-in on. A code a later
 release adds arrives in the `default` branch. Keep a fallback outside the `instanceof` check too:
 not every rejection is a `FluentAuthError`.
 
@@ -176,7 +180,7 @@ credential or an `x-api-key` header value.
 |---|---|---|---|
 | `denied` | `execute()` | Any failure of the sponsored submission the other codes do not name: the sponsorship service refused the operation, or the operation itself failed, for example a call that reverts. | Check the fallback's error in `fallbackError`: the account may lack the ETH to pay itself. |
 | `unauthorized` | `execute()` | The sponsorship service refused the App (HTTP 403) or its Auth token (HTTP 401, also after one fresh token). | Ask Fluent whether Sponsorship is enabled for the App. |
-| `unreachable` | `execute()` | The request to the sponsorship service failed with an HTTP status other than 401 and 403, or with none. | Retry later. |
+| `unreachable` | `execute()` | A request of the sponsored submission, to the sponsorship service or to the bundler, failed with an HTTP status other than 401 and 403, got no HTTP response, or timed out. `message` is "Fluent could not be reached. Check your connection and try again." and names neither submission's failure; the own-gas one stays in `fallbackError`. | Ask the person to check the connection and send again. A request that timed out may still have been accepted, so check the chain for the operation's effect before sending again. |
 | `no_token` | `execute()` | The service refused the Auth token, and minting a fresh one failed. | Retry; check that `getAuthToken()` works for this person. |
 | `not_requested` | none | Never this error's code: it is the reason for an operation that did not ask for Sponsorship, which has no sponsored submission to fail. | Nothing. |
 
@@ -192,7 +196,7 @@ carried in its fields or its `message`. Of each raw error only the name, the tex
 |---|---|---|---|---|
 | After a failed forced token refresh (`no_token`) | `cause` | `HttpRequestError` with `status` 401, the paymaster's refusal of the first Auth token. The refusal of the fresh token's exchange is not part of the error. | The sponsorship paymaster, through viem's HTTP transport | Yes: `url` is the paymaster URL with the App's `appId`; `body`, repeated in `message`, is the `zd_sponsorUserOperation` request with the user operation: the smart account's address as `sender`, its call data and its signature. `details` is the paymaster's error text, whatever it holds. The Auth token is not carried: viem keeps the response's headers, not the request's. |
 | After a failed forced token refresh (`no_token`) | `fallbackError` | `UserOperationExecutionError`, then the bundler error viem maps the refusal to (for example `InsufficientPrefundError`), then `InvalidParamsRpcError`, then `RpcRequestError`, then the JSON-RPC error object `{ code, message }`. | The ZeroDev bundler, through viem's HTTP transport; viem wraps it | Yes: `UserOperationExecutionError`'s `message` lists the user operation (`sender`, call data, signature, paymaster fields); `RpcRequestError`'s `url` is the bundler URL with the ZeroDev project id, and its `message` repeats the URL and the `eth_sendUserOperation` request body. The bundler's text is in `details`. |
-| After a failed sponsored submission (`denied`, `unauthorized`, `unreachable`) | `cause` | For `unauthorized` and `unreachable`: `HttpRequestError` with `status` 401 (the fresh Auth token refused too), 403 or another status, or without a status when the request did not reach the paymaster, with the same fields as above. For `denied`, when the paymaster refuses the operation: an `RpcError` such as `InvalidParamsRpcError`, then `RpcRequestError`, then `{ code, message }`. For `denied`, when the operation itself fails, such as a call that reverts during gas estimation, or when the bundler refuses the sponsored submission: a `UserOperationExecutionError` chain as for `fallbackError`. | The sponsorship paymaster, through viem's HTTP transport; the ZeroDev bundler for the estimation | Yes: the paymaster URL with the App's `appId`, and the request body with the smart account's address, call data and signature, in `url`, `body` and `message`; the paymaster's or bundler's text in `details`. |
+| After a failed sponsored submission (`denied`, `unauthorized`, `unreachable`) | `cause` | For `unauthorized` and `unreachable`: `HttpRequestError` with `status` 401 (the fresh Auth token refused too), 403 or another status, or without a status when the request did not reach the paymaster, with the same fields as above; for `unreachable` also a `TimeoutError`, which has no `status`, alone when the paymaster's request timed out and under a `UserOperationExecutionError` when the bundler's did. For `denied`, when the paymaster refuses the operation: an `RpcError` such as `InvalidParamsRpcError`, then `RpcRequestError`, then `{ code, message }`. For `denied`, when the operation itself fails, such as a call that reverts during gas estimation, or when the bundler refuses the sponsored submission: a `UserOperationExecutionError` chain as for `fallbackError`. | The sponsorship paymaster, through viem's HTTP transport; the ZeroDev bundler for the estimation | Yes: the paymaster URL with the App's `appId`, and the request body with the smart account's address, call data and signature, in `url`, `body` and `message`; the paymaster's or bundler's text in `details`. |
 | After a failed sponsored submission (`denied`, `unauthorized`, `unreachable`) | `fallbackError` | The same `UserOperationExecutionError` chain as on the first path. | The ZeroDev bundler, through viem's HTTP transport; viem wraps it | Yes, as on the first path. |
 | Either path | `fallbackError` | When the Signer refuses to sign the own-gas submission, Privy's provider error, unwrapped: viem signs outside the part of the submission it wraps. Its `name` is `Error`, its `message` `The user rejected the request.`, with `type` `provider_error`, `code` 4001 and `details`, an entry of Privy's error table. The summary is `{ name: "Error", message: "The user rejected the request." }`. | Privy, the Signer | No: a fixed sentence, a code and a table entry. |
 
@@ -201,6 +205,26 @@ either can still reach one inside a vendor's text, which is why `message` is red
 sponsored submission signs too, once the paymaster has answered, so a Signer's refusal there
 reaches `cause` the same way, with the code `denied`; that case was read from viem's code, not
 measured.
+
+## `FluentGasPaymentError`
+
+A Fluent ID's Batch operation paid in a Gas token could not be prepared. Before the operation is
+signed, the widget reads the address of the paymaster that charges Gas tokens, because the
+approval it may add to the operation names that paymaster as the spender, and it asks the
+paymaster to charge the fee in the token. It throws before any signature is requested and before
+anything is sent. The widget does not read the account's balance of the Gas token first: an
+operation may acquire the fee itself, such as a swap into the Gas token, and only the paymaster's
+simulation of the operation decides whether the fee can be charged. `cause` holds the error of the
+failed request when there was one,
+and `message` names the Gas token for `insufficient_gas_token` and `paymaster_rejected`. An
+External wallet pays its own gas and an operation paid in ETH has no Gas token, so neither throws
+it.
+
+| `code` | Thrown by | What it means | What to do |
+|---|---|---|---|
+| `paymaster_unavailable` | `execute()` | The request for the paymaster's address on the operation's Network failed, or its answer held no address, so the widget has no spender to approve the Gas token to. | Try again later, or pay in ETH (`gasPayment: { symbol: "ETH" }`). |
+| `insufficient_gas_token` | `execute()` | The paymaster's simulation of the operation could not charge the fee in the Gas token. | Ask the person to pay the fee in ETH (`gasPayment: { symbol: "ETH" }`) or to add more of the Gas token, then send the operation again. The widget's own flows say "Not enough {symbol} to pay the network fee. Pay the fee in ETH or add {symbol}." |
+| `paymaster_rejected` | `execute()` | The paymaster refused to charge the fee in the Gas token for another reason; `cause` holds its answer. | Pay in ETH (`gasPayment: { symbol: "ETH" }`) or try again later; report `cause` if it persists. |
 
 ## `FluentUserOperationGasError`
 

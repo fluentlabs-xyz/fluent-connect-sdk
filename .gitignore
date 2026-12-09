@@ -68,3 +68,5 @@ graphify-out/
 
 docs/agents
 AGENTS.md
+# The Recovery tool page, written by packages/connect/scripts/build-recovery-tool.mjs.
+packages/connect/src/recovery/tool.generated.ts

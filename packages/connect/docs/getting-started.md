@@ -56,6 +56,10 @@ Import the widget's stylesheet once, in your App's entry module:
 import "@fluent.xyz/connect/styles.css";
 ```
 
+Every rule in it is scoped to the widget's own root, and every length in it is stated in px. An
+App that sets its own root font size — `html { font-size: 14px }` and the like — resizes its own
+type and leaves the widget's layout at the size it was designed at.
+
 ## Network
 
 `config.network` names the Network the widget runs on: `"testnet"` or `"mainnet"`. It is
@@ -84,6 +88,24 @@ export const config: FluentWidgetConfig = {
 
 Keep `config` stable: a module constant, as here, or a memo. The widget resolves `config` again
 on every render that passes a new object, and such a render can throw too.
+
+After Direct login authenticates a Fluent ID, the widget prepares its Signer even when the
+return from X or Google did not restore the connect dialog. Creation does not wait for the
+connected-wallet list to become ready: the authenticated user's linked Signer records identify
+an existing Signer. The Widget account becomes ready after that Signer loads and its smart
+account initializes. A Signer creation failure opens the
+dialog with the provider's error and a **Try again** action; retrying preparation does not start
+another X or Google redirect. A restored External wallet's authentication is not prepared as a
+Fluent ID.
+
+A Direct login that has not produced a Fluent ID in 30 seconds ends in the connect dialog with an
+error instead of waiting further. When the smart account is not built in that time, the dialog
+shows "Fluent did not answer in time. Check your connection and try again."; when the Signer or
+the identity token is still missing 30 seconds after authentication, it shows "Your Fluent
+account did not load. Reload the page and sign in again.", and the sign-in still completes if
+they arrive later. A failed Direct login stays failed until the person presses **Try again**,
+which starts the preparation again. The same 30 seconds bound every build of the smart account,
+so an `execute()` or a signature that has to build it rejects with the first message.
 
 ## Mount the widget
 
@@ -121,6 +143,21 @@ export function Root() {
 }
 ```
 
+## Server-side rendering
+
+`<FluentWidget>` renders on a server. The render context it hands your content there is the
+`restoring` status with no session and no wallet — a server cannot know what this browser has
+stored — and the real state arrives after hydration, which is why
+[Reading the account](#reading-the-account) says to branch on `status`. A route that renders
+the widget server-side returns markup rather than an error, with no client-only island and no
+`ssr.noExternal`. The package's own suite renders it with `renderToString` in plain Node
+(`test/serverRender.node.test.ts`).
+
+For the Next.js App Router, both entries carry `"use client"`, so a Server Component may import
+the package. Function props cannot cross a React Server Components boundary, though — and
+`renderPage`, `renderHome`, `renderConnectButton`, `onSessionChange` and `onBalancesChange` are function props — so
+mount the widget from a Client Component of your own and compose your pages below it.
+
 ## The connect button
 
 `connectButton` decides where the widget's own button goes:
@@ -135,8 +172,9 @@ account drawer once one is.
 To draw your own button in that place, pass `renderConnectButton`. It receives a
 `FluentWidgetConnectButtonRenderContext`: `connected`, `pending` (true while a Fluent ID's
 account is being prepared), `addressLabel` (once connected, the shortened
-address, or `"Connected"`), `userAvatarUrl`, `userXDisplayName` and `userGoogleName` (the same
-values as the render context's, see [Account name](#account-name)), `onClick` (what the default
+address, or `"Connected"`), `userAvatarUrl`, `userXDisplayName`, `userXHandle` and
+`userGoogleName` (the same values as the render context's, see [Account name](#account-name)),
+`onClick` (what the default
 button does on click),
 `openConnect`, `openAccount`, and `DefaultButton`, which renders the widget's own button. When
 `renderConnectButton` returns `null` or `undefined`, the widget falls back to the button
@@ -173,7 +211,10 @@ export function Root() {
 With `connectButton={false}`, open the screens from your own content with the render context's
 `openConnect` (the connect dialog) and `openAccount` (the account drawer). `openConnect` ignores
 a click event passed to it, so it can be handed straight to `onClick`. The example after the
-next section shows both.
+next section shows both. The drawer's Bridge page, where a Deposit or a Withdrawal is made, can
+also be drawn in your own element instead of the drawer: the experimental `renderBridge(onClose)`
+returns it
+([experimental.md](experimental.md#renderbridge)).
 
 ## Reading the account
 
@@ -190,14 +231,15 @@ The render context, and `useFluentWidget()`, tell your App who is connected:
   connected now.
 - **`widget.account`**, a `FluentWidgetAccount`: `address` (the Fluent ID's address, or the
   External wallet's; `undefined` while there is none), `type` (`"smart"` for a Fluent ID whose
-  account is ready, `"eoa"` for a connected External wallet, `undefined` otherwise),
+  account is ready, `"eoa"` for an External wallet that is the Widget account, `undefined`
+  otherwise),
   `executionReady` (whether the account can send now), `executionStatus` (`"ready"`, or why it
   cannot send: `"disconnected"`, which is also what a Fluent ID still being prepared, or whose
-  account failed, reads; `"unavailable"` or `"error"` only for a connected External wallet whose
-  client is not ready), and `capabilities` (`atomicBatch` and `erc20Gas`, both `true` only for a
-  Fluent ID). While no External wallet is connected, `address` falls back to the address of the
-  stored Widget session, so it can be set while `status` is not `"connected"`: branch on
-  `status` before you use it.
+  account failed, reads; `"unavailable"` or `"error"` only for an External wallet that is the
+  Widget account and whose client is not ready), and `capabilities` (`atomicBatch` and
+  `erc20Gas`, both `true` only for a Fluent ID). While the External wallet is not the Widget
+  account, `address` falls back to the address of the stored Widget session, so it can be set
+  while `status` is not `"connected"`: branch on `status` before you use it.
 - **`session`**, a `FluentWidgetSession` or `null`: the Widget session, which holds the Fluent ID's
   `account` (`address` and `type`) and `issuedAt`. It is `null` until a Fluent ID connects, and
   an External wallet never sets it: read an External wallet from `widget.account`. A session
@@ -273,16 +315,50 @@ export function Root() {
 }
 ```
 
+### A Fluent ID beside an External wallet
+
+A person with a Fluent ID can have an External wallet connected too: the Bridge page connects the
+wallet that funds a Deposit and is paid a Withdrawal, and the widget reconnects it on a later page load as
+`reconnectOnMount` sets ([configuration.md](configuration.md#external-wallets)). That wallet is
+not the Widget account. The Fluent ID takes precedence over it:
+
+- Once the Fluent ID's account is ready, `widget.account` is the Fluent ID's, with `type`
+  `"smart"`.
+- On a page load where the stored Widget session names a Fluent ID, the wallet does not stand in
+  while that Fluent ID is restored. `status` moves through `"restoring"` and `"connecting"` to
+  `"connected"` as it does with no wallet connected, `widget.account.type` stays `undefined`
+  until the account is ready, and `getAuthToken()` rejects with `not_connected` instead of asking
+  the wallet to sign. The same holds while the Fluent ID's account fails to prepare. It ends when
+  the widget finds the login behind that session signed out: the wallet is then the Widget
+  account.
+- In both cases the render context's experimental `wallet` reports `connected: false`, with no
+  `address`, `chainId` or `walletClient`.
+
+A person who connects an External wallet first and then logs in to a Fluent ID, with no Widget
+session stored yet, keeps the wallet as the Widget account until the Fluent ID's account is
+ready.
+
+So read the account from `widget.account`, and send and sign through `widget`
+(`createBatchOp`, `signMessage`, `signTypedData`), which act for the Widget account. A page that
+sends through `wallet.walletClient` itself does so only while `widget.account.type` is `"eoa"`.
+
 ### Account name
 
 The render context, `useFluentWidget()` and the context `renderConnectButton` receives carry the
 names the person is known by: `userXDisplayName`, the display name of their linked X account (the
 name X shows above the handle, not the handle), and `userGoogleName`, the name on the Google
 account linked to their Direct login. Each is `undefined` when no such account is linked or it
-reports no name, and while an External wallet is connected without a Fluent ID.
+reports no name, while an External wallet is connected without a Fluent ID, and while `session`
+is still another person's than the one signing in, so a value read beside a `session` belongs
+to that session's person.
 `avatar.forceDefault` hides the Account avatar's picture only and leaves both names in place.
 Neither is a fallback for the other: a person with Google linked and no X account has no X
 display name, so pick your own order.
+
+`userXHandle` is the handle of the same linked X account, without the leading `@`, and is
+`undefined` under the same conditions as `userXDisplayName`. A person can change both their X
+display name and their handle, so neither identifies them for good; the Fluent ID's address,
+`session.account.address`, does.
 
 ```tsx
 import { useFluentWidget } from "@fluent.xyz/connect";
@@ -291,6 +367,24 @@ export function Greeting() {
   const { userXDisplayName, userGoogleName } = useFluentWidget();
   const name = userXDisplayName ?? userGoogleName;
   return <span>{name ? `Hi, ${name}` : "Hi"}</span>;
+}
+```
+
+To attach the handle to your analytics profile of the person:
+
+```tsx
+import { useFluentWidget } from "@fluent.xyz/connect";
+import { useEffect } from "react";
+
+declare const analytics: { identify(id: string, traits: Record<string, string>): void };
+
+export function IdentifyPerson() {
+  const { session, userXHandle } = useFluentWidget();
+  const address = session?.account.address;
+  useEffect(() => {
+    if (address && userXHandle) analytics.identify(address, { xHandle: userXHandle });
+  }, [address, userXHandle]);
+  return null;
 }
 ```
 
@@ -317,6 +411,28 @@ export function Root() {
 When the widget refuses its `config`, the error's message names the option and how to fix it,
 and its `code` is listed in [errors.md](errors.md#fluentwidgetconfigerror).
 
+## Network access
+
+The widget reaches the hosts below from the page, each for the feature in the first column. A
+`Content-Security-Policy` that restricts `connect-src` has to allow the ones for your Network;
+a host it blocks costs that feature and nothing else, without a configuration error: USD prices
+stay empty, history does not load, Sponsorship is refused.
+
+| For | `testnet` | `mainnet` |
+| --- | --- | --- |
+| Fluent Connect service: Auth tokens, User settings, Link X, Sponsorship, analytics | `api.fluent-connect.dev.gblend.xyz`, `sponsorship.fluent-connect.dev.gblend.xyz` | `api.fluent.xyz` |
+| Fluent RPC: balances, fees, receipts | `rpc.testnet.fluent.xyz` | `rpc.fluent.xyz` |
+| Bundler and paymaster (ZeroDev) | `rpc.zerodev.app` | `rpc.zerodev.app` |
+| USD prices: Coinbase and CoinGecko first, DefiLlama for what they leave unanswered | `api.coinbase.com`, `api.coingecko.com`, `coins.llama.fi` | the same three |
+| Transaction history (the explorer's API) | `testnet.fluentscan.xyz` | `fluentscan.xyz` |
+| Bridge: the Ethereum RPC, the bridge indexer, the Hyperlane explorer and, on mainnet, the Order deposit service | `ethereum-sepolia-rpc.publicnode.com`, `api.gblend.xyz`, `api.hyperlane.xyz` | `ethereum-rpc.publicnode.com`, `eth.llamarpc.com`, `eth.drpc.org`, `api.fluent.xyz`, `api.hyperlane.xyz`, `portal.fluent.xyz` |
+| Pre-funding a new Fluent ID (faucet) | `eco-faucet-api.fluent.xyz` | not used |
+
+The SDKs the widget embeds reach their own hosts, and their documentation is the list to
+follow for those: Privy for Direct login (`auth.privy.io`), Reown AppKit for External wallets
+(`relay.walletconnect.org` and `rpc.walletconnect.org` among others), and the Swapper deposit
+page, which is an iframe from `deposit.swapper.finance` and so needs `frame-src` as well.
+
 ## Checklist
 
 - `appId` and `privyClientId` from Fluent, and every page origin allow-listed for Direct login.
@@ -330,6 +446,7 @@ and its `code` is listed in [errors.md](errors.md#fluentwidgetconfigerror).
 - `useFluentWidget()` called only inside the content `renderPage` or `renderHome` returns.
 - UI branched on `status`, with a `default` branch.
 - `debugLogging` off in production.
+- Under a `Content-Security-Policy`, the hosts in [Network access](#network-access) allowed.
 
 Next: send a Batch operation ([guides/transactions.md](guides/transactions.md)), request a
 signature ([guides/signing.md](guides/signing.md)), or verify the person on your backend

@@ -7,13 +7,8 @@ import type { FluentAnalyticsTrack } from "../core/analytics";
 import type { FluentWidgetNetwork } from "../core/network";
 import { copyHexToClipboard, formatAddress } from "../utils";
 import { ActivityTokenTile, CHAIN_BADGE } from "./ActivityTokenTile";
-import { formatRowAmount, STATUS_LABELS } from "./BridgeHistory";
-import {
-  rowSentUrl,
-  rowTargetUrl,
-  rowTitle,
-  type BridgeActivitySelection,
-} from "./historyRows";
+import { formatRowAmount, formatRowExactAmount, STATUS_LABELS } from "./BridgeHistory";
+import { rowSentUrl, rowTargetUrl, rowTitle, type BridgeActivitySelection } from "./historyRows";
 import { getFluentBridgeRoute } from "./route";
 
 const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
@@ -23,7 +18,30 @@ const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
 
 export const activityDateTimeFormat = dateTimeFormat;
 
-export function DetailRow({ label, children }: { label: string; children: ReactNode }) {
+export function DetailRow({
+  label,
+  children,
+  wrapLabel = false,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  /**
+   * For a label that is free text of any length, as a call's label in the Review is: the label
+   * wraps onto as many lines as it needs and the value keeps its width. Without it the label
+   * keeps its one line and the value gives way.
+   */
+  wrapLabel?: boolean;
+}) {
+  if (wrapLabel) {
+    return (
+      <div className="flex items-baseline justify-between gap-3">
+        <dt className="min-w-0 break-words text-muted-foreground">{label}</dt>
+        <dd className="flex shrink-0 items-center justify-end gap-1.5 text-right font-medium">
+          {children}
+        </dd>
+      </div>
+    );
+  }
   return (
     <div className="flex items-center justify-between gap-3">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
@@ -127,11 +145,12 @@ export function BridgeActivityDetail({
 
   return (
     <div className="flex w-full flex-col gap-2.5">
-
       <div className="flex flex-col items-center gap-3 py-3">
         <ActivityTokenTile tokenSymbol={row.tokenSymbol} badge={row.direction} />
         <div className="flex flex-col items-center gap-0">
-          <span className="min-w-0 truncate text-2xl font-medium">{amount ?? rowTitle(row)}</span>
+          <span className="min-w-0 truncate text-2xl font-medium" title={formatRowExactAmount(row)}>
+            {amount ?? rowTitle(row)}
+          </span>
           {amount && usd ? (
             <span
               className={`text-sm tabular-nums text-muted-foreground ${
@@ -141,18 +160,18 @@ export function BridgeActivityDetail({
               {usd}
             </span>
           ) : null}
-          <span className="text-sm text-muted-foreground">{dateTimeFormat.format(new Date(row.sentAt))}</span>
+          <span className="text-sm text-muted-foreground">
+            {dateTimeFormat.format(new Date(row.sentAt))}
+          </span>
         </div>
-      </div> 
+      </div>
 
       <dl className="flex flex-col gap-5 text-sm bg-white/5 p-4 rounded-2xl">
         <DetailRow label="Status">
           <span className={status.className}>{status.label}</span>
         </DetailRow>
         <DetailRow label="Account">
-          <span title={account}>
-            {formatAddress(account)}
-          </span>
+          <span title={account}>{formatAddress(account)}</span>
         </DetailRow>
         <DetailRow label="Network">
           <span
@@ -181,8 +200,7 @@ export function BridgeActivityDetail({
             />
           </DetailRow>
         ) : null}
-        </dl>
-
+      </dl>
     </div>
   );
 }

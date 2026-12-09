@@ -1,19 +1,16 @@
 /**
  * What a send hands back once its operation is included, through the smart account, the widget
- * API and an External wallet.
+ * API and an External wallet. `sendCalls` and `sendCallsViaExternalWallet` are called directly;
+ * `useWidgetExecution`'s send lives inside that hook, so it is read out of its source and run
+ * with its free variables supplied.
  *
- * `sendCalls` and `sendCallsViaExternalWallet` are imported and called directly. Fakes, and
- * nothing else:
- * - the kernel's bundler clients (own gas, sponsored, and the ERC-20 gas client
- *   `createKernelAccountClient` would build), each answering `sendUserOperation` and
- *   `waitForUserOperationReceipt`;
- * - `fetch`, where the ZeroDev ERC-20 paymaster answers `zd_pm_accounts` with its address, the one
- *   request the approval call of a token-paid send makes;
- * - the Fluent token source of a sponsored send;
- * - the External wallet's client and the widget chain's public client.
- *
- * `useWidgetExecution`'s send is still read out of its source and run with its free variables
- * supplied, because it lives inside that hook.
+ * Fakes:
+ * - the kernel's bundler clients for own gas, Sponsorship and a Gas token, as
+ *   `@zerodev/sdk@5.5.10` `createKernelAccountClient` builds them;
+ * - `fetch`, where the ZeroDev ERC-20 paymaster answers `zd_pm_accounts`;
+ * - the token source of a sponsored send;
+ * - the External wallet's client and the widget chain's public client, `viem@2.52.0`; the public
+ *   client reads a Gas token allowance of 0, so a Gas token send approves the paymaster.
  */
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -67,7 +64,7 @@ function widgetExecutionCallback() {
     widgetExecutionSource.indexOf("function useWidgetExecution("),
   );
   const end = widgetExecutionSource.indexOf("\n    const ", begin + 1);
-  return widgetExecutionSource.slice(begin, end) + "\nsendCalls;";
+  return `${widgetExecutionSource.slice(begin, end)}\nsendCalls;`;
 }
 
 /** The ERC-20 paymaster's account, the address its `zd_pm_accounts` answers with. */
@@ -130,6 +127,8 @@ function setup(mode: string) {
     // through once the receipt is already in hand.
     publicClient: {
       getBlock: vi.fn(async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) })),
+      // The Gas token's allowance to the paymaster, read before a token-paid send.
+      readContract: vi.fn(async () => 0n),
     },
   };
   // Safe: only the members a send that waits on the bundler reads.
@@ -141,9 +140,8 @@ function setup(mode: string) {
     error: null,
     network: "testnet",
     /**
-     * These two files drive the bundler's own fee quote and receipt poll — what the widget did
-     * before FLU-1591, and what every assertion below is written against. The chain's sources
-     * have their own tests in `core/userOperationFees.test.ts`,
+     * Fees and receipts come from the bundler, which every assertion below is written against.
+     * The chain sources have their own tests in `core/userOperationFees.test.ts`,
      * `core/userOperationReceipt.test.ts` and `zerodevSession.send.test.ts`.
      */
     readExecution: () => ({
@@ -211,14 +209,20 @@ describe("Connect receipt delivery", () => {
       await send(calls, {
         confirmation: "silent",
         userOperationGas: { callGasLimit: 500_000n },
-        ...(mode === "token" ? {
-          gasPayment: { symbol: "BLEND", includeApproval: true, approveAmount: 1n },
-        } : {}),
+        ...(mode === "token"
+          ? {
+              gasPayment: { symbol: "BLEND", includeApproval: true, approveAmount: 1n },
+            }
+          : {}),
       });
-      const clients = mode === "fallback" ? [sponsored, own]
-        : [mode === "sponsored" ? sponsored : mode === "token" ? token : own];
+      const clients =
+        mode === "fallback"
+          ? [sponsored, own]
+          : [mode === "sponsored" ? sponsored : mode === "token" ? token : own];
       for (const client of clients) {
-        expect(client.sendUserOperation).toHaveBeenCalledWith(expect.objectContaining({ callGasLimit: 500_000n }));
+        expect(client.sendUserOperation).toHaveBeenCalledWith(
+          expect.objectContaining({ callGasLimit: 500_000n }),
+        );
         const submitted = client.sendUserOperation.mock.calls[0]![0];
         expect(submitted.calls).toHaveLength(mode === "token" ? 2 : 1);
         // The approval the paymaster needs, ahead of the batch: the Gas token's `approve` of the
@@ -239,7 +243,9 @@ describe("Connect receipt delivery", () => {
   );
   it("rejects invalid gas before submission or sponsorship authentication", async () => {
     const { send, own, sponsored, getAuthToken } = setup("sponsored");
-    await expect(send(calls, { userOperationGas: { callGasLimit: 0n } })).rejects.toThrow("callGasLimit");
+    await expect(send(calls, { userOperationGas: { callGasLimit: 0n } })).rejects.toThrow(
+      "callGasLimit",
+    );
     expect(getAuthToken).not.toHaveBeenCalled();
     expect(own.sendUserOperation).not.toHaveBeenCalled();
     expect(sponsored.sendUserOperation).not.toHaveBeenCalled();
@@ -265,11 +271,8 @@ describe("Connect receipt delivery", () => {
         confirmation: "silent",
         ...(mode === "token" ? { gasPayment: { symbol: "BLEND" } } : {}),
       });
-      const settlement =
-        mode === "sponsored" ? sponsored : mode === "token" ? token : own;
-      expect(
-        settlement.waitForUserOperationReceipt,
-      ).toHaveBeenCalledExactlyOnceWith({
+      const settlement = mode === "sponsored" ? sponsored : mode === "token" ? token : own;
+      expect(settlement.waitForUserOperationReceipt).toHaveBeenCalledExactlyOnceWith({
         hash: userOpHash,
         pollingInterval: 200,
         timeout: 120000,
@@ -277,9 +280,8 @@ describe("Connect receipt delivery", () => {
       expect(result.receipt).toBe(receipt);
       expect(result.userOpHash).toBe(userOpHash);
       expect(result.hash).toBe(hash);
-      // `debugLogging` is off here — the tests below that turn it on restore it — and the
-      // caller still receives the stages: that is the whole behaviour FLU-1522 adds. A fallback
-      // submitted twice and says so.
+      // `debugLogging` is off here, and the caller still receives the stages; a fallback submits
+      // twice and counts both attempts.
       expect(result.timing?.totalMs).toBeGreaterThanOrEqual(0);
       expect(result.timing?.prepareMs).toBeGreaterThanOrEqual(0);
       expect(result.timing?.retryMs).toBeGreaterThanOrEqual(0);
@@ -291,14 +293,11 @@ describe("Connect receipt delivery", () => {
   it("rejects a failed UserOperation even when its outer transaction succeeded", async () => {
     const { send, operation } = setup("own");
     operation.success = false;
-    await expect(send(calls, { confirmation: "silent" })).rejects.toThrow(
-      "execution failed",
-    );
+    await expect(send(calls, { confirmation: "silent" })).rejects.toThrow("execution failed");
   });
   /**
-   * A UserOperation that reverted still spent its seconds somewhere, and that is exactly the
-   * breakdown worth having — so the timeline is closed before the revert check, not after. The
-   * send still throws: the stages are recorded for the operator, not returned to the caller.
+   * A reverted user operation still spent its time, so the timeline is closed before the revert
+   * check. The send throws, and the stages reach the debug log, not the caller.
    */
   it("still measures a send whose UserOperation reverted", async () => {
     const { send, operation, kernel } = setup("own");
@@ -316,10 +315,9 @@ describe("Connect receipt delivery", () => {
     expect(typeof timing?.detectMs).toBe("number");
   });
   /**
-   * The moment requirement 7 exists for. The operation has settled, the gas is spent, and the
-   * only broken thing is the clock the timeline is drawn on — including the readings the
-   * diagnostics in the wait's `finally` take once the receipt is already in hand. The send hands
-   * back that receipt; the timeline is what the failure costs, and all it costs.
+   * The operation has settled and only the clock the timeline is drawn on fails, including the
+   * readings the wait's `finally` takes with the receipt in hand. The send returns the receipt
+   * and drops only the timeline.
    */
   it("returns the settled receipt when the clock fails the instant it arrives", async () => {
     const { send, own, operation, kernel } = setup("own");
@@ -333,7 +331,7 @@ describe("Connect receipt delivery", () => {
       unreadable = true;
       return operation;
     });
-    let result;
+    let result: Awaited<ReturnType<typeof send>>;
     try {
       result = await send(calls, { confirmation: "silent" });
     } finally {
@@ -349,24 +347,15 @@ describe("Connect receipt delivery", () => {
     expect(kernel.publicClient.getBlock).not.toHaveBeenCalled();
   });
   /**
-   * The other half of requirement 7, and the one a non-throwing `debugLog` hid for three review
-   * rounds: the clock is fine and the *writer* is broken. `debugLogging` on is the configuration
-   * where this bites, because only then is a stage line actually written, and the console it is
-   * written to is the host's to patch.
-   *
-   * The `submitted` line is why this matters more than a lost log line. It is written after the
-   * bundler accepted the operation and before the receipt is waited for, so an unguarded throw
-   * there rejects a send that has already been made and takes `userOpHash` — the only name the
-   * caller has for it — down with it. The same holds for the two lines in a `finally`, which run
-   * with the receipt in hand.
+   * The clock works and the log writer throws: with `debugLogging` on, each stage line reaches the
+   * host's console, which the host may patch. The `submitted` line is written after the bundler
+   * accepted the operation, so a throw there would reject a send already made and lose
+   * `userOpHash`, the caller's only name for it; the same holds for the two lines in a `finally`.
    */
   it("returns the settled receipt when every timing diagnostic throws", async () => {
-    // The configuration this hazard needs: `debugLogging` on, so the stage lines are really
-    // written, and a host console that throws when they are. It is scoped to the timeline's own
-    // labels; the base's `[fluent zerodev] …` operational logs are not timing instrumentation and
-    // are deliberately left as they are, outside this test's subject. The send and
-    // `sendUserOperationWithTiming` both write through the widget's one debug logger, so this one
-    // console is what every timing line of the send reaches.
+    // A host console that throws on the timing labels only: the `[fluent zerodev] …` operational
+    // logs are not timing lines. The send and `sendUserOperationWithTiming` both write through
+    // the widget's one debug logger, so this console receives every timing line.
     const writeError = new Error("host console is patched");
     const timingLabel = (label: unknown) =>
       typeof label === "string" &&
@@ -435,12 +424,7 @@ describe("Connect receipt delivery", () => {
   });
   it("returns the last EOA receipt and stops a sequential batch on a revert", async () => {
     // Safe: the External wallet send reaches nothing on these but the members the fakes answer.
-    const send = (
-      sent: typeof calls,
-      wallet: unknown,
-      chain: unknown,
-      publicClient: unknown,
-    ) =>
+    const send = (sent: typeof calls, wallet: unknown, chain: unknown, publicClient: unknown) =>
       sendCallsViaExternalWallet(
         sent,
         wallet as Parameters<typeof sendCallsViaExternalWallet>[1],
@@ -455,9 +439,7 @@ describe("Connect receipt delivery", () => {
     const publicClient = {
       waitForTransactionReceipt: vi.fn().mockResolvedValue(receipt),
     };
-    expect(
-      (await send(calls, wallet, { id: 20994 }, publicClient)).receipt,
-    ).toBe(receipt);
+    expect((await send(calls, wallet, { id: 20994 }, publicClient)).receipt).toBe(receipt);
     expect(publicClient.waitForTransactionReceipt).toHaveBeenCalledWith({
       hash,
       pollingInterval: 200,
@@ -468,9 +450,9 @@ describe("Connect receipt delivery", () => {
       ...receipt,
       status: "reverted",
     });
-    await expect(
-      send([...calls, ...calls], wallet, { id: 20994 }, publicClient),
-    ).rejects.toThrow("reverted");
+    await expect(send([...calls, ...calls], wallet, { id: 20994 }, publicClient)).rejects.toThrow(
+      "reverted",
+    );
     expect(wallet.walletClient.sendTransaction).toHaveBeenCalledTimes(1);
   });
 });

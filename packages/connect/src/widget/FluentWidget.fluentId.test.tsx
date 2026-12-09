@@ -1,9 +1,8 @@
 /**
  * @vitest-environment jsdom
  *
- * The widget, end to end, for a person who signs in to a Fluent ID: what the host receives
- * (FLU-1622, criteria 2.2, 2.17, 3.2, 3.3, 3.4, 3.6 and 3.7), and what a restored stored session
- * the host's projection rejects leaves behind.
+ * The widget, end to end, for a person who signs in to a Fluent ID: what the host receives, and
+ * what a restored stored session the host's projection rejects leaves behind.
  *
  * Privy reports a signed-in user with an identity token and one Signer, which is the state in
  * which the widget completes Direct login by itself on mount: it derives the smart account
@@ -131,7 +130,10 @@ async function iframeAccounts(): Promise<unknown> {
   return reply?.result;
 }
 
-function widgetElement(props: Partial<FluentWidgetProps> = {}, config: FluentWidgetConfig = CONFIG) {
+function widgetElement(
+  props: Partial<FluentWidgetProps> = {},
+  config: FluentWidgetConfig = CONFIG,
+) {
   return (
     <FluentWidget
       config={config}
@@ -191,10 +193,9 @@ function widgetObject(): Record<string, unknown> & FluentWidgetRenderContext["wi
 
 /** Waits for the sign-in the widget completes on mount, and returns what the callback got. */
 async function signedInSession(): Promise<unknown> {
-  await waitFor(
-    () => expect(host.sessionChanges.some((session) => session !== null)).toBe(true),
-    { timeout: 15_000 },
-  );
+  await waitFor(() => expect(host.sessionChanges.some((session) => session !== null)).toBe(true), {
+    timeout: 15_000,
+  });
   await waitFor(() => expect(host.renderContext?.session).toBeTruthy());
   await waitFor(() => expect(host.hook?.session).toBeTruthy());
   return host.sessionChanges.filter((session) => session !== null).at(-1);
@@ -228,23 +229,23 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe("criteria 3.2 and 3.3: the host's three views of the session", () => {
+describe("the host's three views of the session", () => {
   it("after a sign-in, are one allowlisted projection naming the Fluent ID's account", async () => {
     renderWidget();
     const delivered = await signedInSession();
     const views = [delivered, host.renderContext?.session, host.hook?.session];
 
-    // 3.2: each view holds exactly the allowlisted keys, recursively.
+    // Each view holds exactly the allowlisted keys, recursively.
     for (const view of views) expect(keyPaths(view).sort()).toEqual(ALLOWLIST);
     expect(typeof (delivered as { issuedAt?: unknown }).issuedAt).toBe("number");
-    // 3.2: one projection, equal across the views, holding nothing only the stored session has.
+    // One projection, equal across the views, holding nothing only the stored session has.
     expect(host.renderContext?.session).toEqual(delivered);
     expect(host.hook?.session).toEqual(delivered);
     for (const view of views) {
       const text = JSON.stringify(view);
       expect(STORED_ONLY.filter((value) => text.includes(value))).toEqual([]);
     }
-    // 3.3: the account is the signed-in Fluent ID's address, a smart account.
+    // The account is the signed-in Fluent ID's address, a smart account.
     const { account } = delivered as { account?: { address?: unknown; type?: unknown } };
     expect(account?.address).toBe(SMART_ACCOUNT);
     expect(account?.type).toBe("smart");
@@ -294,10 +295,12 @@ const PLANTED = { idToken: "mock.e30.signature", user: { id: PRIVY_USER } };
  * showed a connected Fluent ID without its session.
  */
 function expectNothingRestoredReachedTheHost(iframeReplies: unknown[]) {
-  expect(host.states.filter(({ address }) => address !== undefined && address !== SMART_ACCOUNT))
-    .toEqual([]);
-  expect(host.states.filter(({ status, session }) => status === "connected" && !session))
-    .toEqual([]);
+  expect(
+    host.states.filter(({ address }) => address !== undefined && address !== SMART_ACCOUNT),
+  ).toEqual([]);
+  expect(host.states.filter(({ status, session }) => status === "connected" && !session)).toEqual(
+    [],
+  );
   for (const value of [host.states, host.sessionChanges, iframeReplies]) {
     const text = JSON.stringify(value);
     expect(STORED_ONLY.filter((field) => text.includes(field))).toEqual([]);
@@ -312,47 +315,47 @@ describe("a restored stored session the host's projection rejects", () => {
   it.each([
     ["an address that is an object and a valid issuedAt", PLANTED, 1_760_000_000],
     ["a valid address and an issuedAt that is an object", SMART_ACCOUNT, PLANTED],
-  ])("with %s, reads as none, reaches the host in no form, and Direct login runs again", async (
-    _shape,
-    smartAccountAddress,
-    issuedAt,
-  ) => {
-    window.localStorage.setItem(
-      FLUENT_WIDGET_SESSION_STORAGE_KEY,
-      JSON.stringify({
-        app: { mode: "registered", origin: "http://localhost", appName: "test" },
-        appId: CONFIG.appId,
-        idToken: "mock.e30.signature",
-        user: { id: PRIVY_USER },
-        wallet: { signerAddress: SIGNER, smartAccountAddress },
-        issuedAt,
-      }),
-    );
-    renderWidget({ debugLogging: true });
-    await waitFor(() => expect(host.hook).not.toBeNull());
-    const replies = [await iframeAccounts()];
+  ])(
+    "with %s, reads as none, reaches the host in no form, and Direct login runs again",
+    async (_shape, smartAccountAddress, issuedAt) => {
+      window.localStorage.setItem(
+        FLUENT_WIDGET_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          app: { mode: "registered", origin: "http://localhost", appName: "test" },
+          appId: CONFIG.appId,
+          idToken: "mock.e30.signature",
+          user: { id: PRIVY_USER },
+          wallet: { signerAddress: SIGNER, smartAccountAddress },
+          issuedAt,
+        }),
+      );
+      renderWidget({ debugLogging: true });
+      await waitFor(() => expect(host.hook).not.toBeNull());
+      const replies = [await iframeAccounts()];
 
-    // The first render restored no session, and neither then nor after Direct login below does
-    // any of the host's views carry a field of the restored session.
-    expect(host.states[0]?.session).toBeNull();
-    expectNothingRestoredReachedTheHost(replies);
+      // The first render restored no session, and neither then nor after Direct login below does
+      // any of the host's views carry a field of the restored session.
+      expect(host.states[0]?.session).toBeNull();
+      expectNothingRestoredReachedTheHost(replies);
 
-    // Direct login runs again, as for a person with no stored session, and issues a new one.
-    const delivered = await signedInSession();
-    expect(keyPaths(delivered).sort()).toEqual(ALLOWLIST);
-    const stored = JSON.parse(
-      window.localStorage.getItem(FLUENT_WIDGET_SESSION_STORAGE_KEY) ?? "null",
-    ) as { issuedAt?: unknown; wallet?: { smartAccountAddress?: unknown } } | null;
-    expect(typeof stored?.issuedAt).toBe("number");
-    expect(stored?.wallet?.smartAccountAddress).toBe(SMART_ACCOUNT);
-    replies.push(await iframeAccounts());
-    expect(replies.at(-1)).toEqual([SMART_ACCOUNT]);
-    expectNothingRestoredReachedTheHost(replies);
-  }, 30_000);
+      // Direct login runs again, as for a person with no stored session, and issues a new one.
+      const delivered = await signedInSession();
+      expect(keyPaths(delivered).sort()).toEqual(ALLOWLIST);
+      const stored = JSON.parse(
+        window.localStorage.getItem(FLUENT_WIDGET_SESSION_STORAGE_KEY) ?? "null",
+      ) as { issuedAt?: unknown; wallet?: { smartAccountAddress?: unknown } } | null;
+      expect(typeof stored?.issuedAt).toBe("number");
+      expect(stored?.wallet?.smartAccountAddress).toBe(SMART_ACCOUNT);
+      replies.push(await iframeAccounts());
+      expect(replies.at(-1)).toEqual([SMART_ACCOUNT]);
+      expectNothingRestoredReachedTheHost(replies);
+    },
+    30_000,
+  );
 });
 
-describe("criterion 3.4: the widget's stored session", () => {
-  it("keeps today's fields", async () => {
+describe("the widget's stored session", () => {
+  it("holds the app, user, identity token, both addresses, issuedAt and metadata", async () => {
     renderWidget();
     await signedInSession();
 
@@ -378,7 +381,7 @@ describe("criterion 3.4: the widget's stored session", () => {
   }, 30_000);
 });
 
-describe("FLU-1638: one stored session", () => {
+describe("one stored session", () => {
   it("leaves no fluent:connect:session:v1 copy in localStorage after sign-in", async () => {
     renderWidget();
     await signedInSession();
@@ -400,7 +403,7 @@ describe("FLU-1638: one stored session", () => {
   }, 30_000);
 });
 
-describe("criterion 3.6: a config.scopes a JavaScript host still passes", () => {
+describe("a config.scopes a JavaScript host passes", () => {
   it("is ignored: the widget signs in, and no session it builds carries it", async () => {
     const legacy = { ...CONFIG, scopes: ["legacy-host-scope"] } as unknown as FluentWidgetConfig;
     renderWidget({}, legacy);
@@ -432,7 +435,7 @@ function consoleText(): string {
     .join("\n");
 }
 
-describe("criterion 3.7: the debug panel", () => {
+describe("the debug panel", () => {
   it("shows the projected session, not the stored one", async () => {
     renderWidget({ debugLogging: true });
     await signedInSession();
@@ -458,8 +461,8 @@ describe("criterion 3.7: the debug panel", () => {
   }, 30_000);
 });
 
-describe("criterion 2.2: the widget object", () => {
-  it("carries no permission-session members, on any render", async () => {
+describe("the widget object", () => {
+  it("has no createPermissionSession or policies member on any render", async () => {
     renderWidget();
     await signedInSession();
 
@@ -475,7 +478,7 @@ describe("criterion 2.2: the widget object", () => {
 
 const CALLS = [{ to: "0x83Fed707A8dDDC2535aE591CF19fB6C91D542D8E" as const, data: "0x" as const }];
 
-describe("criterion 2.17: Quick sign on, through the widget", () => {
+describe("Quick sign on, through the widget", () => {
   it("reports Silent mode, and signs a message with no Review, through the Signer", async () => {
     renderWidget();
     await signedInSession();
@@ -489,7 +492,7 @@ describe("criterion 2.17: Quick sign on, through the widget", () => {
     expect(screen.queryAllByRole("dialog")).toHaveLength(0);
   }, 30_000);
 
-  it("sends a batch operation silently, with no Review", async () => {
+  it("sends a Batch operation in Silent mode, with no Review", async () => {
     renderWidget();
     await signedInSession();
     await waitFor(() => expect(widgetObject().signingMode).toBe("silent"));
@@ -502,7 +505,7 @@ describe("criterion 2.17: Quick sign on, through the widget", () => {
   }, 30_000);
 });
 
-describe("criterion 2.17: Quick sign off, through the widget", () => {
+describe("Quick sign off, through the widget", () => {
   it("reports Prompt mode, and signs a message only after the Review, through Privy", async () => {
     boundary.quickSign = false;
     renderWidget();
@@ -521,13 +524,16 @@ describe("criterion 2.17: Quick sign off, through the widget", () => {
     expect(boundary.providerRequests).not.toContain("personal_sign");
   }, 30_000);
 
-  it("shows the Review before a batch operation is sent", async () => {
+  it("shows the Review before a Batch operation is sent", async () => {
     boundary.quickSign = false;
     renderWidget();
     await signedInSession();
     await waitFor(() => expect(widgetObject().signingMode).toBe("prompt"));
 
-    void widgetObject().createBatchOp({ calls: CALLS }).execute().catch(() => undefined);
+    void widgetObject()
+      .createBatchOp({ calls: CALLS })
+      .execute()
+      .catch(() => undefined);
     await waitFor(() =>
       expect(document.querySelector('[aria-label="Confirm Fluent transaction"]')).not.toBeNull(),
     );

@@ -2,8 +2,10 @@ import { fluentTokenIdentity, type FluentDisplayToken } from "@fluent.xyz/connec
 import { formatUnits } from "viem";
 
 import {
+  FLUENT_AMOUNT_FRACTION_DIGITS,
   FLUENT_AMOUNT_LOCALE,
   FLUENT_DECIMAL_SEPARATOR,
+  fluentAmountFractionDigits,
   formatFluentLocaleAmount,
 } from "../utils";
 
@@ -53,9 +55,10 @@ export type FluentTransactionOperationEntry = FluentTransactionEntryBase & {
   /** The transaction that carried this operation on-chain. */
   transactionHash: `0x${string}`;
   /**
-   * The balance changes this operation caused, in the order the endpoints
-   * reported them (token transfers first, then internal calls). Empty for an
-   * operation that moved nothing, such as an approval.
+   * The balance changes this operation caused: the chain's own currency first,
+   * then token transfers in the order the endpoint reported them, dust last
+   * (see `orderOperationMovements`). Empty for an operation that moved
+   * nothing, such as an approval.
    */
   movements: readonly FluentTransactionMovementEntry[];
 };
@@ -130,8 +133,8 @@ export function describeFluentTransaction(
 }
 
 /**
- * A swap's two sides: what the account received and what it paid for it, each in the order
- * `movements` lists them. Unset unless value went both ways, which is what
+ * Returns a swap's two sides: what the account received and what it paid for it, each in the
+ * order `movements` lists them. `undefined` unless value went both ways, which is what
  * `describeFluentTransaction` calls a swap.
  */
 export function splitFluentSwap<T extends { direction: FluentTransactionDirection }>(
@@ -157,15 +160,11 @@ export const FLUENT_TRANSACTION_STATUS_LABELS: Record<FluentTransactionStatus, s
 export const FLUENT_TRANSACTION_HISTORY_PAGE_SIZE = 25;
 
 /**
- * FluentScan runs Blockscout, whose v2 API is served from the explorer origin.
- * These are the three tabs the screen mirrors: `?tab=token_transfers`,
- * `?tab=internal_txns` and `?tab=user_ops`.
+ * Returns the URL of a Blockscout v2 API path on the explorer origin, where FluentScan serves it.
+ * The paths read mirror the explorer's `?tab=token_transfers`, `?tab=internal_txns` and
+ * `?tab=user_ops`.
  */
-function blockscoutApiUrl(
-  explorerBaseUrl: string,
-  path: string,
-  params?: BlockscoutPageParams,
-) {
+function blockscoutApiUrl(explorerBaseUrl: string, path: string, params?: BlockscoutPageParams) {
   const url = new URL(`${explorerBaseUrl.replace(/\/+$/, "")}/api/v2${path}`);
   for (const [key, value] of Object.entries(params ?? {})) {
     url.searchParams.set(key, String(value));
@@ -222,10 +221,9 @@ type BlockscoutInternalTransaction = {
  * account that predates it. Same addresses on every chain, by design.
  */
 const ENTRY_POINT_ADDRESSES = new Set(
-  [
-    "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
-    "0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789",
-  ].map((address) => address.toLowerCase()),
+  ["0x0000000071727De22E5E9d8BAf0edAc6f37da032", "0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789"].map(
+    (address) => address.toLowerCase(),
+  ),
 );
 
 type BlockscoutUserOperation = {
@@ -243,10 +241,7 @@ type FetchedPage<T> = { items: T[]; nextPageParams: BlockscoutPageParams | null 
 /** A source that is already exhausted, so its slot resolves without a request. */
 const EXHAUSTED_PAGE = { items: [], nextPageParams: null };
 
-async function fetchBlockscoutPage<T>(
-  url: string,
-  signal?: AbortSignal,
-): Promise<FetchedPage<T>> {
+async function fetchBlockscoutPage<T>(url: string, signal?: AbortSignal): Promise<FetchedPage<T>> {
   const response = await fetch(url, { headers: { Accept: "application/json" }, signal });
   if (!response.ok) {
     throw new Error(`FluentScan request failed: ${response.status}`);
@@ -260,9 +255,9 @@ function sameAddress(left: string | null | undefined, right: string) {
 }
 
 /**
- * Which way the money went, from this account's point of view. A transfer whose
- * sender is the account is "sent" even when it is also the recipient, so a
- * self-transfer reads as one row rather than contradicting itself.
+ * Returns which way the money went from this account's point of view, and the other side, or
+ * `null` when neither side is the account. A transfer whose sender is the account is "sent" even
+ * when it is also the recipient, so a self-transfer reads as one row.
  */
 function resolveMovement(params: {
   from: BlockscoutAddressRef;
@@ -301,10 +296,8 @@ function mapTokenTransfer(
   const symbol = transfer.token?.symbol;
   if (!hash || !value || !symbol || timestamp === null) return null;
 
-  // NFT transfers come back with a `token_id` and no `decimals`; this screen is
-  // about amounts, so they are not rows it can draw. Tested for presence before
-  // conversion: `Number(undefined ?? "")` is 0, which is a legitimate decimals
-  // value and would let every NFT through as a whole-number amount.
+  // An NFT transfer has a `token_id` and no `decimals`, so no amount to draw. Tested before
+  // conversion: `Number(undefined ?? "")` is 0, a valid decimals value that would let it through.
   const rawDecimals = transfer.total?.decimals;
   if (rawDecimals === null || rawDecimals === undefined) return null;
   const decimals = Number(rawDecimals);
@@ -352,21 +345,20 @@ function mapInternalTransaction(
   }
   if (value === 0n) return null;
 
-  // A delegatecall runs the callee's code with the caller's balance; the value
-  // the explorer attaches to it is the caller's own `msg.value`, already counted
-  // on the call that delivered it. The Kernel proxy delegates every receive to
-  // its implementation, so without this an incoming payment would print a
-  // phantom "Sent" of the same amount to the Kernel contract.
+  // A delegatecall's value is the caller's own `msg.value`, already counted on the call that
+  // delivered it. The Kernel proxy delegates every receive, so an incoming payment would also
+  // print a "Sent" of the same amount to the Kernel contract.
   if (internal.type === "delegatecall") return null;
 
   const movement = resolveMovement({ from: internal.from, to: internal.to, account });
   if (!movement?.counterparty) return null;
 
-  // The gas prefund the account hands the EntryPoint before an operation runs
-  // is its fee, not something it sent — listing it would turn every self-paid
-  // send into two "sent" lines, the second a few wei to an address the person
-  // never chose.
-  if (movement.direction === "sent" && ENTRY_POINT_ADDRESSES.has(movement.counterparty.toLowerCase())) {
+  // The gas prefund the account hands the EntryPoint is its fee, not a send: listed, it would
+  // add a "sent" line of a few wei to an address the person never chose.
+  if (
+    movement.direction === "sent" &&
+    ENTRY_POINT_ADDRESSES.has(movement.counterparty.toLowerCase())
+  ) {
     return null;
   }
 
@@ -409,17 +401,14 @@ export type FluentTransactionHistoryPage = {
 };
 
 /**
- * One page of this account's token transfers, internal transactions and user
+ * Fetches one page of this account's token transfers, internal transactions and user
  * operations.
  *
- * Deliberately returns the two kinds apart and ungrouped. An operation's
- * movements can land on a later page than the operation itself, so grouping has
- * to run over everything fetched so far rather than page by page — see
- * `groupFluentTransactionHistory`, which the caller applies to the accumulation.
- *
- * Every source still in play is fetched together and none is allowed to fail
- * quietly: a history silently missing part of what happened is worse than one
- * that says it could not load.
+ * Movements and operations come back apart and ungrouped: an operation's movements can land on a
+ * later page than the operation, so the caller groups everything fetched so far with
+ * `groupFluentTransactionHistory`. The sources still in play are fetched together, and a failure
+ * of any one rejects the page: a history silently missing part of what happened is worse than
+ * one that says it could not load.
  */
 export async function fetchFluentTransactionHistoryPage(params: {
   address: string;
@@ -471,8 +460,7 @@ export async function fetchFluentTransactionHistoryPage(params: {
     internals: internals.nextPageParams,
     operations: operations.nextPageParams,
   };
-  const exhausted =
-    !nextCursor.transfers && !nextCursor.internals && !nextCursor.operations;
+  const exhausted = !nextCursor.transfers && !nextCursor.internals && !nextCursor.operations;
 
   return {
     movements: [
@@ -495,7 +483,7 @@ export async function fetchFluentTransactionHistoryPage(params: {
   };
 }
 
-/** The first page, grouped and sorted — the whole history when it fits in one. */
+/** Fetches the first page, grouped and sorted: the whole history when it fits in one. */
 export async function fetchFluentTransactionHistory(
   params: Parameters<typeof fetchFluentTransactionHistoryPage>[0],
 ): Promise<FluentTransactionHistoryEntry[]> {
@@ -504,13 +492,12 @@ export async function fetchFluentTransactionHistory(
 }
 
 /**
- * One row per action.
+ * Groups the history into one row per action: the movements of an operation's transaction
+ * become that operation's.
  *
- * A smart account does everything through a user operation, so the movements an
- * operation caused belong to it rather than beside it: listing both would print
- * a single swap as four rows sharing one timestamp, with a bare "Operation"
- * among them adding nothing. Movements no operation claims — an incoming
- * transfer, anything an external wallet did — stay rows of their own.
+ * A Fluent ID does everything through a user operation, and listing its movements beside it
+ * would print one swap as several rows sharing a timestamp. Movements no operation claims, such
+ * as an incoming transfer, stay rows of their own.
  */
 export function groupFluentTransactionHistory(params: {
   operations: readonly UngroupedOperation[];
@@ -526,9 +513,7 @@ export function groupFluentTransactionHistory(params: {
     else movementsByTransaction.set(key, [movement]);
   }
 
-  const claimed = new Set(
-    operations.map((operation) => operation.transactionHash.toLowerCase()),
-  );
+  const claimed = new Set(operations.map((operation) => operation.transactionHash.toLowerCase()));
 
   return [
     ...operations.map((operation) => ({
@@ -542,24 +527,33 @@ export function groupFluentTransactionHistory(params: {
 }
 
 /**
- * Dust last. An operation's movements share one line that truncates, and a swap
- * routed through a rebasing token leads with a sub-display-threshold amount —
- * so in API order the one part of the row guaranteed to survive truncation is
- * the one part that says nothing. Stable otherwise, keeping the reported order.
+ * Orders an operation's movements: the chain's own currency first, dust last, stable otherwise.
+ *
+ * The first movement gives a row its tile and amount. A Gas token fee is the last token
+ * transfer, charged in the paymaster's postOp, but the chain's own currency moves in internal
+ * calls, which Blockscout lists after every token transfer, so an ETH send paid in USDnr would
+ * otherwise lead with its fee. Dust goes last because the row's one line truncates, and a swap
+ * routed through a rebasing token would otherwise lead with an amount too small to print.
  */
 function orderOperationMovements(movements: readonly FluentTransactionMovementEntry[]) {
   return [...movements].sort(
     (left, right) =>
+      Number(isNativeMovement(right)) - Number(isNativeMovement(left)) ||
       Number(isFluentDustAmount(left.amount)) - Number(isFluentDustAmount(right.amount)),
   );
+}
+
+/** Reports whether the movement is in the chain's own currency, by its Token identity. */
+function isNativeMovement(movement: Pick<FluentTransactionMovementEntry, "tokenIdentity">) {
+  return movement.tokenIdentity.endsWith(":native");
 }
 
 /**
  * Narrows the history to the tokens this person lists.
  *
- * Matched on Token identity, never on symbol — a hand-added token calling
- * itself USDnr must not pull the real one's transfers into view, or drop out of
- * its own. An operation keeps only its matching movements and disappears once
+ * Matched on Token identity, never on symbol: a User token calling itself
+ * USDnr must not pull the real one's transfers into view, or drop out of its
+ * own. An operation keeps only its matching movements and disappears once
  * none are left, because at that point it is entirely about tokens this person
  * does not track. An operation that moved nothing at all survives: an approval
  * is account activity, not activity in some token.
@@ -582,9 +576,9 @@ export function filterFluentTransactionHistory(
 }
 
 /**
- * Newest first, with `id` breaking ties: the endpoints are merged and one block
- * timestamp covers every movement in it, so without a tiebreak the order of
- * equal-timestamped rows would depend on fetch order.
+ * Sorts the history newest first, with `id` breaking ties: the endpoints are merged and one block
+ * timestamp covers every movement in it, so without a tiebreak the order of equal-timestamped
+ * rows would depend on fetch order.
  */
 export function sortFluentTransactionHistory(
   entries: readonly FluentTransactionHistoryEntry[],
@@ -594,32 +588,37 @@ export function sortFluentTransactionHistory(
   );
 }
 
-const AMOUNT_FRACTION_DIGITS = 6;
-const SMALLEST_SHOWN_AMOUNT = 10 ** -AMOUNT_FRACTION_DIGITS;
-
 /**
- * True when an amount really moved but is too small to print at the precision
- * a row uses. Not the same as zero, and not the same as small.
+ * Reports whether an amount really moved but is too small to print at `fractionDigits`, the
+ * precision a row uses: above zero and below one unit of the last printed digit.
  */
-export function isFluentDustAmount(amount: string): boolean {
+export function isFluentDustAmount(
+  amount: string,
+  fractionDigits = FLUENT_AMOUNT_FRACTION_DIGITS,
+): boolean {
   const numeric = Number(amount);
-  return Number.isFinite(numeric) && numeric > 0 && numeric < SMALLEST_SHOWN_AMOUNT;
+  return Number.isFinite(numeric) && numeric > 0 && numeric < 10 ** -fractionDigits;
 }
 
-/** `+250 USDnr` / `−0.045 ETH`, with the same typographic minus the portfolio pnl uses. */
+/**
+ * Formats a movement's signed amount, as `+250 USDnr` or `−0.045 ETH`, with the typographic minus
+ * the portfolio's pnl uses. A dollar-pegged token prints in cents and any other in up to six
+ * places; callers put the exact amount on hover.
+ */
 export function formatFluentTransactionAmount(
   entry: Pick<FluentTransactionMovementEntry, "amount" | "direction" | "symbol">,
 ): string {
   const sign = entry.direction === "sent" ? "−" : "+";
+  const digits = fluentAmountFractionDigits(entry.symbol);
 
-  // Dust is still a movement. Rounding it to six places would print a real
-  // transfer as `+0 BLEND`, which reads as "nothing happened" — and on a token
-  // with 18 decimals that is a whole class of rows.
-  if (isFluentDustAmount(entry.amount)) {
-    return `${sign}<0${FLUENT_DECIMAL_SEPARATOR}000001 ${entry.symbol}`;
+  // Dust is still a movement. Rounding it away would print a real transfer as
+  // `+0 BLEND`, which reads as "nothing happened" — and on a token with 18
+  // decimals that is a whole class of rows.
+  if (isFluentDustAmount(entry.amount, digits)) {
+    return `${sign}<0${FLUENT_DECIMAL_SEPARATOR}${"1".padStart(digits, "0")} ${entry.symbol}`;
   }
 
-  return `${sign}${formatFluentLocaleAmount(entry.amount, AMOUNT_FRACTION_DIGITS)} ${entry.symbol}`;
+  return `${sign}${formatFluentLocaleAmount(entry.amount, digits)} ${entry.symbol}`;
 }
 
 const MINUTE_MS = 60 * 1000;
@@ -627,9 +626,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
 /**
- * How long ago a transaction happened, in the shortest form that still says it:
- * minutes for the last hour, then hours, then days, and a date once "N days ago"
- * stops being something anyone counts.
+ * Formats how long ago a transaction happened: "Just now" under a minute, then minutes, hours
+ * and days, and a date from seven days on.
  */
 export function formatFluentTransactionAge(timestamp: number, now: number): string {
   const elapsed = now - timestamp;

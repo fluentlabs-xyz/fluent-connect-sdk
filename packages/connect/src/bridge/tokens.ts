@@ -5,8 +5,7 @@ import type { FluentWidgetNetwork } from "../core/network";
 export type BridgeTokenSymbol = "ETH" | "BLEND" | "USDnr" | "USDC";
 
 /**
- * How a token crosses. Addresses and routing mirror the Portal
- * (`frontend-monorepo/app/mainnet-landing/src/bridge`):
+ * How a token crosses the bridge. Addresses and routing mirror the Portal's:
  *
  * - `native`     — ETH through `nativeGateway.sendNativeTokens`.
  * - `canonical`  — an ERC-20 the L1 gateway pegs onto Fluent:
@@ -19,6 +18,14 @@ export type BridgeTokenSymbol = "ETH" | "BLEND" | "USDnr" | "USDC";
  *                  `swapTo` on Ethereum first, at par, through the M^0 swap
  *                  facility, and *that* token is then bridged by its own route.
  *                  USDC → USDnr is the one case; it is what arrives on Fluent.
+ *                  Where the route has an order API that quotes the pair, the
+ *                  token crosses as an Order deposit instead: one order on
+ *                  Ethereum, and a solver pays `swapTo` on Fluent.
+ *
+ * A Withdrawal takes the first three routes the other way, calling Fluent's own gateway or the
+ * portal; `./withdrawal.ts` builds its calls. The facility converts into `swapTo` only, so a
+ * `swap` token has no way back but an order: where the order API quotes the pair, `swapTo` leaves
+ * Fluent as an Order withdrawal and the solver pays the `swap` token on Ethereum.
  */
 export type BridgeTokenRoute = "native" | "canonical" | "fast-path" | "swap";
 
@@ -76,9 +83,28 @@ const TOKENS_BY_NETWORK: Record<FluentWidgetNetwork, readonly BridgeToken[]> = {
   // USDnr the widget shows are L2-only mocks with nothing to bridge them from.
   testnet: [
     ETH,
-    { symbol: "BLEND", name: "Fluent", decimals: 18, route: "canonical", unavailableReason: MAINNET_ONLY },
-    { symbol: "USDnr", name: "USDnr", decimals: 18, route: "fast-path", unavailableReason: MAINNET_ONLY },
-    { symbol: "USDC", name: "USD Coin", decimals: 6, route: "swap", swapTo: "USDnr", unavailableReason: MAINNET_ONLY },
+    {
+      symbol: "BLEND",
+      name: "Fluent",
+      decimals: 18,
+      route: "canonical",
+      unavailableReason: MAINNET_ONLY,
+    },
+    {
+      symbol: "USDnr",
+      name: "USDnr",
+      decimals: 18,
+      route: "fast-path",
+      unavailableReason: MAINNET_ONLY,
+    },
+    {
+      symbol: "USDC",
+      name: "USD Coin",
+      decimals: 6,
+      route: "swap",
+      swapTo: "USDnr",
+      unavailableReason: MAINNET_ONLY,
+    },
   ],
 };
 
@@ -86,13 +112,64 @@ export function getBridgeTokens(network: FluentWidgetNetwork): readonly BridgeTo
   return TOKENS_BY_NETWORK[network];
 }
 
-export function getBridgeToken(network: FluentWidgetNetwork, symbol: BridgeTokenSymbol): BridgeToken {
+/**
+ * Returns the tokens a Withdrawal can carry on `network`: every bridge token but the `swap`
+ * ones, which are held on Ethereum only. One the network cannot bridge stays listed, with its
+ * `unavailableReason`.
+ */
+export function getWithdrawalTokens(network: FluentWidgetNetwork): readonly BridgeToken[] {
+  return TOKENS_BY_NETWORK[network].filter((token) => token.route !== "swap");
+}
+
+/**
+ * Returns the token an Order withdrawal of `token` is paid out in on Ethereum: the `swap` token
+ * that arrives on Fluent as `token`. `undefined` for a token no order carries, and on a network
+ * that does not bridge the pair.
+ */
+export function getOrderWithdrawalToken(
+  network: FluentWidgetNetwork,
+  token: BridgeToken,
+): BridgeToken | undefined {
+  if (!isBridgeTokenAvailable(token)) return undefined;
+  return TOKENS_BY_NETWORK[network].find(
+    (candidate) =>
+      candidate.route === "swap" &&
+      candidate.swapTo === token.symbol &&
+      isBridgeTokenAvailable(candidate),
+  );
+}
+
+/**
+ * Returns the token the Withdrawal form opens with: USDnr where an Order withdrawal pays it out
+ * as USDC, the way back for the Deposit most deposits are, and ETH on a network without it.
+ */
+export function getDefaultWithdrawalToken(network: FluentWidgetNetwork): BridgeToken {
+  const usdnr = getBridgeToken(network, "USDnr");
+  return getOrderWithdrawalToken(network, usdnr) ? usdnr : getBridgeToken(network, "ETH");
+}
+
+/**
+ * Returns the token the Bridge page opens with: USDC where it can be bridged, so the page starts
+ * on the Order deposit to USDnr that most deposits are, and ETH on a network without it.
+ */
+export function getDefaultBridgeToken(network: FluentWidgetNetwork): BridgeToken {
+  const usdc = getBridgeToken(network, "USDC");
+  return isBridgeTokenAvailable(usdc) ? usdc : getBridgeToken(network, "ETH");
+}
+
+export function getBridgeToken(
+  network: FluentWidgetNetwork,
+  symbol: BridgeTokenSymbol,
+): BridgeToken {
   const token = TOKENS_BY_NETWORK[network].find((t) => t.symbol === symbol);
   if (!token) throw new Error(`Unknown bridge token ${symbol}`);
   return token;
 }
 
-/** The token that actually lands on Fluent — the swap target for a `swap` route, the token itself otherwise. */
+/**
+ * Returns the Delivered token of `token`: its `swapTo` on a `swap` route, the token itself
+ * otherwise.
+ */
 export function getDeliveredToken(network: FluentWidgetNetwork, token: BridgeToken): BridgeToken {
   return token.route === "swap" && token.swapTo ? getBridgeToken(network, token.swapTo) : token;
 }

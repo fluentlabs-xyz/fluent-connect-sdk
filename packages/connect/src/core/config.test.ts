@@ -17,18 +17,23 @@ const APP_ID = "app_8908941315934a06b738c6804ce26132";
 const PRIVY_CLIENT_ID = "client-WY6TBjkNm49yhyWAPjW4cj7z8NyqpvFvdiDrgxAtC7ht1";
 
 describe("resolveFluentWidgetConfig", () => {
-  it.each([undefined, "", "   "])("keeps the current-page OAuth redirect when unset (%s)", (customOAuthRedirectUrl) => {
-    const resolved = resolveFluentWidgetConfig({
-      appId: APP_ID,
-      privyClientId: PRIVY_CLIENT_ID,
-      network: "testnet",
-      customOAuthRedirectUrl,
-    });
-    expect(resolved.customOAuthRedirectUrl).toBeUndefined();
-    expect(createFluentConnectPrivyConfig({
-      customOAuthRedirectUrl: resolved.customOAuthRedirectUrl,
-    })).not.toHaveProperty("customOAuthRedirectUrl");
-  });
+  it.each([undefined, "", "   "])(
+    "keeps the current-page OAuth redirect when unset (%s)",
+    (customOAuthRedirectUrl) => {
+      const resolved = resolveFluentWidgetConfig({
+        appId: APP_ID,
+        privyClientId: PRIVY_CLIENT_ID,
+        network: "testnet",
+        customOAuthRedirectUrl,
+      });
+      expect(resolved.customOAuthRedirectUrl).toBeUndefined();
+      expect(
+        createFluentConnectPrivyConfig({
+          customOAuthRedirectUrl: resolved.customOAuthRedirectUrl,
+        }),
+      ).not.toHaveProperty("customOAuthRedirectUrl");
+    },
+  );
 
   it("passes an exact HTTPS callback to Privy without changing its spelling", () => {
     const callback = "https://example.com/auth/ios/%63allback/";
@@ -61,12 +66,14 @@ describe("resolveFluentWidgetConfig", () => {
     "https://example.com/auth/callback#result",
     "https://example.com/auth/callback#",
   ])("rejects an unsupported OAuth callback (%s)", (customOAuthRedirectUrl) => {
-    expect(() => resolveFluentWidgetConfig({
-      appId: APP_ID,
-      privyClientId: PRIVY_CLIENT_ID,
-      network: "testnet",
-      customOAuthRedirectUrl,
-    })).toThrow(/customOAuthRedirectUrl must be an absolute HTTPS URL/);
+    expect(() =>
+      resolveFluentWidgetConfig({
+        appId: APP_ID,
+        privyClientId: PRIVY_CLIENT_ID,
+        network: "testnet",
+        customOAuthRedirectUrl,
+      }),
+    ).toThrow(/customOAuthRedirectUrl must be an absolute HTTPS URL/);
   });
 
   it("defaults to ETH and allows an explicit gas and reconnect policy", () => {
@@ -83,8 +90,9 @@ describe("resolveFluentWidgetConfig", () => {
     expect(configured.gasPayment.defaultToken).toBe("USDnr");
     expect(configured.gasPayment.sponsorship).toBe("never");
     expect(configured.reconnectOnMount).toBe(true);
-    expect(() => resolveFluentWidgetConfig({ ...base, gasPayment: { defaultToken: "UNKNOWN" } }))
-      .toThrow(FluentWidgetConfigError);
+    expect(() =>
+      resolveFluentWidgetConfig({ ...base, gasPayment: { defaultToken: "UNKNOWN" } }),
+    ).toThrow(FluentWidgetConfigError);
   });
   it("requires a non-empty appId from the host app", () => {
     expect(() =>
@@ -118,7 +126,7 @@ describe("resolveFluentWidgetConfig", () => {
     ).toThrow(/privyClientId is required/);
   });
 
-  it("rejects the removed clientId option with a migration hint", () => {
+  it("rejects a clientId option with a migration hint", () => {
     expect(() =>
       resolveFluentWidgetConfig({
         clientId: "client-abc",
@@ -127,7 +135,7 @@ describe("resolveFluentWidgetConfig", () => {
     ).toThrow(/clientId was removed in 0\.2\.0/);
   });
 
-  describe("the removed authMode key", () => {
+  describe("the authMode key", () => {
     // The migration notice is warned once per page load, so each case takes a module of its
     // own: a flag left set by the case before it would hide the very thing being asserted.
     let resolve: typeof resolveFluentWidgetConfig;
@@ -141,13 +149,13 @@ describe("resolveFluentWidgetConfig", () => {
       vi.restoreAllMocks();
     });
 
-    it("fails the typecheck when a config literal still passes it", () => {
+    it("fails the typecheck when a config literal passes it", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       resolve({
         appId: APP_ID,
         privyClientId: PRIVY_CLIENT_ID,
         network: "testnet",
-        // @ts-expect-error authMode was removed from FluentWidgetConfig in 0.5.0.
+        // @ts-expect-error authMode is not a member of FluentWidgetConfig.
         authMode: "direct",
       });
       expect(warn).toHaveBeenCalledTimes(1);
@@ -232,7 +240,7 @@ describe("resolveFluentWidgetConfig", () => {
     });
   });
 
-  it("rejects the renamed partnerId option by name, before complaining that appId is missing", () => {
+  it("rejects a partnerId option by name, before complaining that appId is missing", () => {
     expect(() =>
       resolveFluentWidgetConfig({
         partnerId: "partner_8908941315934a06b738c6804ce26132",
@@ -254,7 +262,7 @@ describe("resolveFluentWidgetConfig", () => {
     ).toThrow(/Privy app client, not an app id/);
   });
 
-  it("rejects an old partner_… id — the service no longer knows it", () => {
+  it("rejects a partner_… id, which the service does not know", () => {
     expect(() =>
       resolveFluentWidgetConfig({
         appId: "partner_8908941315934a06b738c6804ce26132",
@@ -262,7 +270,9 @@ describe("resolveFluentWidgetConfig", () => {
         network: "testnet",
         appName: "Demo",
       }),
-    ).toThrow(/"partner_8908941315934a06b738c6804ce26132" is not an app id.*app_<32 hex>.*Fluent Dashboard/);
+    ).toThrow(
+      /"partner_8908941315934a06b738c6804ce26132" is not an app id.*app_<32 hex>.*Fluent Dashboard/,
+    );
   });
 
   it.each([
@@ -304,7 +314,7 @@ describe("resolveFluentWidgetConfig", () => {
     ).toThrow(/Swap the two/);
   });
 
-  it("resolves both ids", () => {
+  it("resolves the appId, privyClientId and network it is given", () => {
     const resolved = resolveFluentWidgetConfig({
       appId: APP_ID,
       privyClientId: PRIVY_CLIENT_ID,
@@ -327,7 +337,7 @@ describe("resolveFluentWidgetConfig", () => {
     expect(resolved.privyClientId).toBe(PRIVY_CLIENT_ID);
   });
 
-  it("defaults the auth token cache margin to 30 seconds and accepts an override", () => {
+  it("defaults the Auth token cache margin to 30 seconds and accepts an override", () => {
     const base = {
       appId: APP_ID,
       privyClientId: PRIVY_CLIENT_ID,
@@ -344,8 +354,12 @@ describe("resolveFluentWidgetConfig", () => {
   it("preserves the default silent restore policy and both explicit overrides", () => {
     const base = { appId: APP_ID, privyClientId: PRIVY_CLIENT_ID, network: "testnet" as const };
     expect(resolveFluentWidgetConfig(base).reconnectOnMount).toBeUndefined();
-    expect(resolveFluentWidgetConfig({ ...base, reconnectOnMount: false }).reconnectOnMount).toBe(false);
-    expect(resolveFluentWidgetConfig({ ...base, reconnectOnMount: true }).reconnectOnMount).toBe(true);
+    expect(resolveFluentWidgetConfig({ ...base, reconnectOnMount: false }).reconnectOnMount).toBe(
+      false,
+    );
+    expect(resolveFluentWidgetConfig({ ...base, reconnectOnMount: true }).reconnectOnMount).toBe(
+      true,
+    );
   });
 
   it("keeps the reputation tab on unless the host opts out", () => {
@@ -356,18 +370,18 @@ describe("resolveFluentWidgetConfig", () => {
       appName: "Demo",
     };
     expect(resolveFluentWidgetConfig(base).reputationEnabled).toBe(true);
-    expect(
-      resolveFluentWidgetConfig({ ...base, reputationEnabled: false }).reputationEnabled,
-    ).toBe(false);
+    expect(resolveFluentWidgetConfig({ ...base, reputationEnabled: false }).reputationEnabled).toBe(
+      false,
+    );
   });
 
-  it("offers every auth method unless the host picks a set", () => {
+  it("offers Google and email unless the host picks a set, and a passkey only when named", () => {
     const base = {
       appId: APP_ID,
       privyClientId: PRIVY_CLIENT_ID,
       network: "testnet" as const,
     };
-    expect(resolveFluentWidgetConfig(base).authMethods).toEqual(["google", "email", "passkey"]);
+    expect(resolveFluentWidgetConfig(base).authMethods).toEqual(["google", "email"]);
     // The host's order is the dialog's order, and a repeat buys no second button.
     expect(
       resolveFluentWidgetConfig({ ...base, enabledAuthMethods: ["passkey", "google", "passkey"] })
@@ -476,8 +490,7 @@ describe("resolveFluentWidgetConfig execution", () => {
 
   it.each(["chain", "bundler"] as const)("keeps the host's receiptSource %s", (receiptSource) => {
     expect(
-      resolveFluentWidgetConfig({ ...base, execution: { receiptSource } }).execution
-        .receiptSource,
+      resolveFluentWidgetConfig({ ...base, execution: { receiptSource } }).execution.receiptSource,
     ).toBe(receiptSource);
   });
 
@@ -555,14 +568,13 @@ describe("resolveFluentWidgetConfig execution", () => {
   });
 
   it("gives a host a code to branch on rather than a message to match", () => {
-    const codes = ([
-      [{ feeSource: "zerodev" as "bundler" }, "invalid_fee_source"],
-      [{ receiptSource: "logs" as "chain" }, "invalid_receipt_source"],
+    const codes = (
       [
-        { chainCheckBeforeSign: 1 as unknown as boolean },
-        "invalid_chain_check_before_sign",
-      ],
-    ] as const).map(([execution, expected]) => {
+        [{ feeSource: "zerodev" as "bundler" }, "invalid_fee_source"],
+        [{ receiptSource: "logs" as "chain" }, "invalid_receipt_source"],
+        [{ chainCheckBeforeSign: 1 as unknown as boolean }, "invalid_chain_check_before_sign"],
+      ] as const
+    ).map(([execution, expected]) => {
       try {
         resolveFluentWidgetConfig({ ...base, execution });
         return "no error";
@@ -586,7 +598,7 @@ describe("createFluentConnectPrivyConfig", () => {
     // Privy builds a WalletConnect Core on every mount and never tears it down.
     // Reown builds one per page; one owner is what keeps the count from growing.
     expect(config.externalWallets?.walletConnect?.enabled).toBe(false);
-    // And nothing in Privy's own modal promises a route that is now closed.
+    // Nor does Privy's own modal list WalletConnect, which Privy does not serve here.
     expect(config.appearance?.walletList).not.toContain("wallet_connect");
   });
 
@@ -594,10 +606,12 @@ describe("createFluentConnectPrivyConfig", () => {
     // Privy reads this once per mount. `showWalletUIs` in particular is a
     // constant: Quick sign reaches signing through each call's `uiOptions`
     // instead, which is what lets the provider stay up across a toggle.
-    expect(createFluentConnectPrivyConfig({ network: "testnet" }).embeddedWallets?.showWalletUIs)
-      .toBe(false);
-    expect(createFluentConnectPrivyConfig({ network: "mainnet" }).embeddedWallets?.showWalletUIs)
-      .toBe(false);
+    expect(
+      createFluentConnectPrivyConfig({ network: "testnet" }).embeddedWallets?.showWalletUIs,
+    ).toBe(false);
+    expect(
+      createFluentConnectPrivyConfig({ network: "mainnet" }).embeddedWallets?.showWalletUIs,
+    ).toBe(false);
   });
 });
 
@@ -612,6 +626,7 @@ describe("the endpoints a network derives", () => {
     expect(mainnet.publicApiUrl).toBe("https://api.fluent.xyz/connect/v1");
     expect(mainnet.sponsorshipUrl).toBe("https://api.fluent.xyz/connect/v1");
     expect(mainnet.analyticsHost).toBe("https://api.fluent.xyz/connect/v1/ingest");
+    expect(mainnet.orderDepositUrl).toBe("https://portal.fluent.xyz/api/m0");
   });
 
   it("leaves testnet on the dev service", () => {
@@ -624,15 +639,60 @@ describe("the endpoints a network derives", () => {
     expect(testnet.publicApiUrl).toBe("https://api.fluent-connect.dev.gblend.xyz/api/v1");
     expect(testnet.sponsorshipUrl).toBe("https://sponsorship.fluent-connect.dev.gblend.xyz");
     expect(testnet.analyticsHost).toBe("https://api.fluent-connect.dev.gblend.xyz/ingest");
+    // Sepolia has no USDC origin, so testnet has nothing an Order deposit could carry.
+    expect(testnet.orderDepositUrl).toBe("");
   });
 
-  it("still lets a host point sponsorship at its own bench", () => {
-    expect(resolveFluentWidgetConfig({
-      appId: APP_ID,
-      privyClientId: PRIVY_CLIENT_ID,
-      network: "mainnet",
-      sponsorshipUrl: "https://sponsorship.bench.example",
-    }).sponsorshipUrl).toBe("https://sponsorship.bench.example");
+  it("lets a host point sponsorship at its own bench", () => {
+    expect(
+      resolveFluentWidgetConfig({
+        appId: APP_ID,
+        privyClientId: PRIVY_CLIENT_ID,
+        network: "mainnet",
+        sponsorshipUrl: "https://sponsorship.bench.example",
+      }).sponsorshipUrl,
+    ).toBe("https://sponsorship.bench.example");
+  });
+
+  it("lets a host point Order deposits at its own bench, without the trailing slash", () => {
+    expect(
+      resolveFluentWidgetConfig({
+        appId: APP_ID,
+        privyClientId: PRIVY_CLIENT_ID,
+        network: "mainnet",
+        orderDepositUrl: " http://localhost:8787/m0/ ",
+      }).orderDepositUrl,
+    ).toBe("http://localhost:8787/m0");
+  });
+
+  it("turns Order deposits off when a host passes an empty orderDepositUrl", () => {
+    expect(
+      resolveFluentWidgetConfig({
+        appId: APP_ID,
+        privyClientId: PRIVY_CLIENT_ID,
+        network: "mainnet",
+        orderDepositUrl: "",
+      }).orderDepositUrl,
+    ).toBe("");
+  });
+
+  it.each([
+    ["a relative path", "/api/m0"],
+    ["a scheme no request can use", "ftp://orders.example/m0"],
+    ["a URL with a query", "https://orders.example/m0?key=1"],
+    ["a number", 42],
+  ])("refuses %s as orderDepositUrl, naming the option", (_, orderDepositUrl) => {
+    const resolve = () =>
+      resolveFluentWidgetConfig({
+        appId: APP_ID,
+        privyClientId: PRIVY_CLIENT_ID,
+        network: "mainnet",
+        // A JavaScript host is not held to the type, which is what the number stands for.
+        orderDepositUrl: orderDepositUrl as string,
+      });
+
+    expect(resolve).toThrow(FluentWidgetConfigError);
+    expect(resolve).toThrow(/^FluentWidgetConfig\.orderDepositUrl /);
   });
 });
 
@@ -698,13 +758,17 @@ describe("the requests a mainnet widget sends", () => {
       publicApiUrl: MAINNET.publicApiUrl,
       appId: APP_ID,
       address: ADDRESS,
-      // Only `signTypedData` is reached on the path under test, between the two requests.
-      walletClient: { signTypedData: vi.fn(async () => "0xsig") } as unknown as WalletClient,
+      // The wallet boundary is on mainnet and authorizes this App's account.
+      walletClient: {
+        getChainId: async () => 25363,
+        getAddresses: async () => [ADDRESS],
+        signTypedData: vi.fn(async () => "0xsig"),
+      } as unknown as WalletClient,
       origin: ORIGIN,
     });
 
     expect(fetch.mock.calls[0]?.[0]).toBe("https://api.fluent.xyz/connect/v1/auth/challenge");
-    expect((fetch.mock.calls[0]?.[1] as RequestInit).method).toBe("POST");
+    expect((fetch.mock.calls[0]![1] as RequestInit).method).toBe("POST");
   });
 
   it("names its App in the production paymaster path", () => {
@@ -727,4 +791,71 @@ describe("the requests a mainnet widget sends", () => {
       "https://api.fluent.xyz/connect/v1/profile/families/?privy_id=did%3Aprivy%3Aabc123",
     );
   });
+});
+
+describe("the session key opt-in URLs", () => {
+  const optIn = (urls: { redirectUri?: string; walletLoginUrl?: string }) =>
+    resolveFluentWidgetConfig({
+      appId: APP_ID,
+      network: "testnet",
+      sessionKeys: true,
+      redirectUri: "https://app.example/",
+      walletLoginUrl: "https://wallet.example/login",
+      ...urls,
+    }).sessionKeys;
+
+  it.each(["redirectUri", "walletLoginUrl"] as const)(
+    "keeps an HTTPS %s exactly as written",
+    (option) => {
+      const url =
+        option === "redirectUri"
+          ? "https://App.example/Back/%63b"
+          : "https://wallet.example/login?x=1";
+      expect(optIn({ [option]: `  ${url}  ` })?.[option]).toBe(url);
+    },
+  );
+
+  it.each([
+    ["redirectUri", "http://localhost:5173/"],
+    ["redirectUri", "http://127.0.0.1:4173/callback"],
+    ["redirectUri", "http://[::1]:3000/"],
+    ["walletLoginUrl", "http://localhost:8080/login"],
+    ["walletLoginUrl", "http://127.0.0.1/login"],
+    ["walletLoginUrl", "http://[::1]/login"],
+  ] as const)("accepts a plain-http %s on a loopback host (%s)", (option, url) => {
+    expect(optIn({ [option]: url })?.[option]).toBe(url);
+  });
+
+  it.each([
+    ["redirectUri", "http://app.example/"],
+    ["redirectUri", "http://localhost.evil.example/"],
+    ["redirectUri", "http://evil.localhost/"],
+    ["redirectUri", "http://192.168.1.10/"],
+    ["walletLoginUrl", "http://wallet.example/login"],
+    ["walletLoginUrl", "http://localhost.evil.example/login"],
+    ["walletLoginUrl", "http://10.0.0.1/login"],
+  ] as const)("rejects a plain-http %s off the loopback (%s)", (option, url) => {
+    expect(() => optIn({ [option]: url })).toThrow(
+      expect.objectContaining({
+        name: "FluentWidgetConfigError",
+        code: "invalid_option",
+        message: expect.stringContaining(option),
+      }),
+    );
+  });
+
+  it.each([
+    ["redirectUri", "http://localhost:5173/?next=1"],
+    ["redirectUri", "http://localhost:5173/#done"],
+    ["redirectUri", "http://user:pass@localhost:5173/"],
+    ["walletLoginUrl", "http://localhost:8080/login#x"],
+    ["walletLoginUrl", "http://user@127.0.0.1/login"],
+  ] as const)(
+    "still rejects a loopback %s with a query, fragment or credentials (%s)",
+    (option, url) => {
+      expect(() => optIn({ [option]: url })).toThrow(
+        expect.objectContaining({ name: "FluentWidgetConfigError", code: "invalid_option" }),
+      );
+    },
+  );
 });

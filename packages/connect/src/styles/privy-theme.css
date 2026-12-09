@@ -2,8 +2,8 @@
  * Docs: https://docs.privy.io/basics/get-started/dashboard/configuring-appearance#css-overrides
  * Privy reads these from `body` — keep them on both :root and body for portal dialogs.
  *
- * Palette mirrors the widget dark theme: near-black surfaces, white type,
- * white accent (no cyan/blue), and the purple glow used on InlineConnectModal.
+ * Palette mirrors the widget dark theme: black surfaces, white type and a
+ * white accent (no cyan/blue).
  */
 :root,
 body {
@@ -122,7 +122,8 @@ button.login-method-button {
 }
 
 /*
- * Twitter / X primary CTA. OAuth provider rows use a full-size 32px logo.
+ * The X button, the primary CTA, picked by its 32px logo: Privy gives one to an
+ * OAuth provider's row.
  */
 #privy-dialog button.login-method-button:has(> div:first-child svg[style*="32px"]),
 #privy-modal-content button.login-method-button:has(> div:first-child svg[style*="32px"]) {
@@ -156,7 +157,9 @@ button.login-method-button {
 
 /* Keep icon + label as the centered group; float Recent out of flow. */
 #privy-dialog button.login-method-button:has(> div:first-child svg[style*="32px"]) [class*="Chip"],
-#privy-modal-content button.login-method-button:has(> div:first-child svg[style*="32px"]) [class*="Chip"] {
+#privy-modal-content
+  button.login-method-button:has(> div:first-child svg[style*="32px"])
+  [class*="Chip"] {
   position: absolute !important;
   right: 12px !important;
   top: 50% !important;
@@ -172,7 +175,8 @@ button.login-method-button {
 #privy-modal-content button.login-method-button:has(> div:first-child svg[style*="32px"]):hover,
 #privy-modal-content button.login-method-button:has(> div:first-child svg[style*="32px"]):active,
 #privy-modal-content button.login-method-button:has(> div:first-child svg[style*="32px"]):focus,
-#privy-modal-content button.login-method-button:has(> div:first-child svg[style*="32px"]):focus-visible {
+#privy-modal-content
+  button.login-method-button:has(> div:first-child svg[style*="32px"]):focus-visible {
   background-color: #e8e8e8 !important;
   color: #000000 !important;
   border: none !important;
@@ -181,12 +185,15 @@ button.login-method-button {
 }
 
 /*
- * Logo square: black at 10% on the white CTA.
- * Privy’s X glyph sits inset in a 32px viewBox — scale it up so the mark
- * fills the square with no padding around it.
+ * Logo square, 16px. Privy’s X glyph sits inset in a 32px viewBox — scale it up
+ * so the mark fills the square with no padding around it.
  */
-#privy-dialog button.login-method-button:has(> div:first-child svg[style*="32px"]) > div:first-child,
-#privy-modal-content button.login-method-button:has(> div:first-child svg[style*="32px"]) > div:first-child {
+#privy-dialog
+  button.login-method-button:has(> div:first-child svg[style*="32px"])
+  > div:first-child,
+#privy-modal-content
+  button.login-method-button:has(> div:first-child svg[style*="32px"])
+  > div:first-child {
   width: 16px !important;
   height: 16px !important;
   border-radius: 0px !important;
@@ -207,7 +214,7 @@ button.login-method-button {
   transform-origin: center !important;
 }
 
-/* Drop Privy's built-in black plate; our square provides the fill. */
+/* Drop Privy's built-in black plate, so the black mark sits on the white CTA. */
 #privy-dialog button.login-method-button:has(> div:first-child svg[style*="32px"]) svg rect,
 #privy-modal-content button.login-method-button:has(> div:first-child svg[style*="32px"]) svg rect {
   display: none !important;
@@ -283,7 +290,6 @@ button.login-method-button {
 /* "Recent" badge on a previously used login method. */
 #privy-dialog button.login-method-button [class*="Chip"],
 #privy-modal-content button.login-method-button [class*="Chip"] {
-  background-color: transparent !important;
   background: transparent !important;
   opacity: 0.5 !important;
   font-weight: 400 !important;

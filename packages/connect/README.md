@@ -88,6 +88,9 @@ release may add a value. Every code is listed in [docs/errors.md](docs/errors.md
 
 ## Documentation
 
+Use [`onBalancesChange`](docs/guides/balances.md) to refresh an App's purchase eligibility when
+the Widget account's Display token balances change, including while the account drawer is closed.
+
 - [docs/getting-started.md](docs/getting-started.md): what to ask Fluent for, install, Network,
   mounting the widget, the connect button, reading the account.
 - [docs/concepts.md](docs/concepts.md): Fluent ID, External wallet, Widget account, Widget
@@ -106,7 +109,11 @@ release may add a value. Every code is listed in [docs/errors.md](docs/errors.md
 - [docs/errors.md](docs/errors.md): every error class and `code`, and how to branch on them.
 - [docs/experimental.md](docs/experimental.md): what may change or be removed in a minor
   release.
+- [docs/session-keys-stage-2a.md](docs/session-keys-stage-2a.md): the wallet login with a
+  session key, an experimental opt-in on testnet.
 - [docs/api.md](docs/api.md): the reference of every export.
+- [docs/internal.md](docs/internal.md): the Internal entry, `@fluent.xyz/connect/internal`, the
+  helpers the widget is built from, promised nothing.
 
 Upgrading from 0.5: [docs/upgrading-0.5.md](docs/upgrading-0.5.md)
 

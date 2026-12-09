@@ -1,6 +1,6 @@
 import { fluentTokenIdentity, type FluentTokenDefinition } from "@fluent.xyz/connect-sdk";
-import { Check, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { AlertTriangle, Check, X } from "lucide-react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { formatUnits } from "viem";
 import type { Address, Hash } from "viem";
 
@@ -20,60 +20,94 @@ import { getFluentTokenDefaults, type FluentWidgetNetwork } from "../core/networ
 import { useFluentTokenUsdPrices } from "../hooks/useFluentTokenUsdPrices";
 import { FLUENT_SWAP_SLIPPAGE_BPS } from "../swap/contracts";
 import { applyFluentSwapSlippage } from "../swap/slippage";
-import {
-  findFluentSwapToken,
-  getFluentSwapInputAmount,
-  getFluentSwapTokens,
-  type FluentSwapToken,
-} from "../swap/tokens";
+import { findFluentSwapToken, getFluentSwapInputAmount, getFluentSwapTokens } from "../swap/tokens";
 import { useFluentSwapQuote } from "../swap/useFluentSwapQuote";
 import { explorerTransaction, formatAddress } from "../utils";
-import type {
-  FluentDepositSwap,
-  FluentDepositSwapState,
-} from "../widget/hooks/useFluentDepositSwap";
+import type { FluentDepositSwap } from "../widget/hooks/useFluentDepositSwap";
 import {
   BridgeTokenPicker,
   TokenChainIcon,
   TokenPickerTrigger,
   type BridgeTokenOption,
+  type BridgeTokenSide,
 } from "./BridgeTokenPicker";
 import { depositSwapCopy, type DepositSwapInFlight } from "./depositSwapCopy";
+import type { SentBridgeDeposit } from "./historyRows";
+import { getOrderDepositFeeNotice, type OrderDepositFeeNotice } from "./orderDeposit";
 import type { FluentBridgeRoute } from "./route";
 import {
   getBridgeToken,
   getBridgeTokens,
+  getDefaultBridgeToken,
   isBridgeTokenAvailable,
   type BridgeTokenSymbol,
 } from "./tokens";
 import { useBridgeDeposit } from "./useBridgeDeposit";
 
-/** A fee in the source chain's coin. A zero is "0", not a word. */
-function formatFee(wei: bigint | undefined, symbol: string, loading: boolean): string {
+/** Formats a fee in the source chain's coin; a zero prints as "0", not a word. */
+export function formatFee(wei: bigint | undefined, symbol: string, loading: boolean): string {
   if (loading) return "Estimating…";
   if (wei === undefined) return "—";
   return `${formatAmount(wei, 18)} ${symbol}`;
 }
 
-/** A fee in USD; nothing for zero or unpriced, so the row never says "$0". */
-function formatFeeUsd(wei: bigint | undefined, usdPrice: number | undefined): string | undefined {
+/** Formats a fee in USD; nothing for a zero or unpriced fee, rather than "$0". */
+export function formatFeeUsd(
+  wei: bigint | undefined,
+  usdPrice: number | undefined,
+): string | undefined {
   if (wei === undefined || wei === 0n || usdPrice === undefined) return undefined;
   const usd = Number(formatUnits(wei, 18)) * usdPrice;
   return Number.isFinite(usd) && usd > 0 ? formatUsd(usd) : undefined;
 }
 
-/** Slippage as the summary says it: basis points read back as a percentage. */
+/** The slippage as the summary prints it: basis points read back as a percentage. */
 const SLIPPAGE_LABEL = `${Number(FLUENT_SWAP_SLIPPAGE_BPS) / 100}%`;
 
 const SLIPPAGE_TOOLTIP =
   `The swap may settle up to ${SLIPPAGE_LABEL} below its quote. Below that the pool ` +
   "rejects it, and nothing is swapped.";
 
-/** The arriving token, static — shown where there is nothing to choose between. */
-function TokenChip({ symbol }: { symbol: string }) {
+/**
+ * A note under the summary: a caution as the Send form draws one, or a neutral hint without the
+ * icon. The transfer still goes through either way.
+ */
+export function Notice({
+  tone = "warning",
+  children,
+}: {
+  tone?: OrderDepositFeeNotice;
+  children: string;
+}) {
+  return (
+    <p
+      className={`flex gap-2 rounded-xl p-3 text-xs ${
+        tone === "warning"
+          ? "bg-amber-400/10 text-amber-300"
+          : "bg-foreground/[0.06] text-foreground/60"
+      }`}
+      role="status"
+    >
+      {tone === "warning" ? <AlertTriangle className="mt-0.5 size-4 shrink-0" /> : null}
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/**
+ * The arriving token, static — shown where there is nothing to choose between. `chain` is the
+ * side it arrives on: Fluent for a Deposit, Ethereum for a Withdrawal.
+ */
+export function TokenChip({
+  symbol,
+  chain = "destination",
+}: {
+  symbol: string;
+  chain?: BridgeTokenSide;
+}) {
   return (
     <span className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-foreground/[0.06] pl-2 pr-3.5 text-foreground">
-      <TokenChainIcon symbol={symbol} chain="destination" />
+      <TokenChainIcon symbol={symbol} chain={chain} />
       <span className="text-sm font-medium leading-none whitespace-nowrap">{symbol}</span>
     </span>
   );
@@ -82,9 +116,9 @@ function TokenChip({ symbol }: { symbol: string }) {
 /**
  * The Portal's two-segment stepper for tokens that need an allowance before
  * the bridge. The step in progress takes the Portal's pink and pulses while a
- * transaction is out; a finished step settles to the foreground. Shown for any
- * such token as soon as it is picked, so the flow is announced before an
- * amount is typed.
+ * transaction is out; a finished step settles to the foreground. Shown as soon as such a token
+ * is picked with a wallet on the source chain, so the flow is announced before an amount is
+ * typed.
  */
 export function ApprovalSteps({
   currentStep,
@@ -100,10 +134,9 @@ export function ApprovalSteps({
     { step: 2 as const, label: actionLabel },
   ];
   return (
-    <div
-      role="group"
+    <fieldset
       aria-label={`Step ${currentStep} of 2`}
-      className="grid grid-cols-2 gap-1.5 border-t border-foreground/10 py-4"
+      className="m-0 grid min-w-auto grid-cols-2 gap-1.5 border-x-0 border-t border-b-0 border-foreground/10 px-0 py-4"
     >
       {steps.map(({ step, label }) => {
         const done = step < currentStep;
@@ -133,7 +166,7 @@ export function ApprovalSteps({
           </div>
         );
       })}
-    </div>
+    </fieldset>
   );
 }
 
@@ -141,11 +174,14 @@ function StatusView({
   route,
   bridge,
   onOpenPortal,
+  onGoHome,
   swap,
 }: {
   route: FluentBridgeRoute;
   bridge: ReturnType<typeof useBridgeDeposit>;
   onOpenPortal: () => void;
+  /** Leaves the page for the wallet; without it the way out is the page's own back button. */
+  onGoHome?: () => void;
   /**
    * Present only for a Two-step deposit still being signed: the swap leg to come.
    * Once the deposit is signed, `DepositSwapStatusView` takes over.
@@ -155,31 +191,39 @@ function StatusView({
   const { state, token, deliveredToken } = bridge;
   const step = state.phase === "settled" ? 3 : state.phase === "relaying" ? 2 : 1;
   const settled = state.phase === "settled";
-  const heading =
-    settled
-      ? "Success"
-      : state.phase === "relaying"
-        ? "Funds on the way"
-        : state.phase === "submitted"
-          ? "Confirming on " + route.source.name
-          : (state.stepLabel ??
-            (state.phase === "approving"
-              ? `Approve ${token.symbol} in your wallet`
-              : "Confirm in your wallet"));
-  const detail =
-    settled
-      ? `Your ${deliveredToken.symbol} has landed on ${route.destination.name}.`
-      : state.phase === "relaying"
-        ? state.slow
-          ? "Your deposit went through, but the funds are taking longer than usual to arrive. They will land as soon as the bridge relays them."
-          : `Your funds are on their way to ${route.destination.name} — this usually takes a few minutes.`
-        : state.phase === "submitted"
-          ? "Waiting for the transaction to be included in a block."
-          : state.phase === "swapping"
-            ? `Converting on ${route.source.name} at 1:1 through the M^0 swap facility. The bridge deposit follows once it is mined.`
-            : state.phase === "approving"
-              ? "Allow the contract to move your tokens. The next signature does the actual transfer."
-              : `Approve the deposit in your wallet to send it from ${route.source.name}.`;
+  const heading = settled
+    ? "Success"
+    : state.phase === "relaying"
+      ? "Funds on the way"
+      : state.phase === "submitted"
+        ? `Confirming on ${route.source.name}`
+        : (state.stepLabel ??
+          (state.phase === "approving"
+            ? `Approve ${token.symbol} in your wallet`
+            : "Confirm in your wallet"));
+  // An Order deposit waits on a solver rather than on the bridge, and for less long.
+  const onTheWay = state.viaOrder
+    ? state.slow
+      ? "Your order is open, but the funds are taking longer than usual to arrive. They will " +
+        "land as soon as a solver fills the order."
+      : `Your funds are on their way to ${route.destination.name} — this usually takes about ` +
+        "a minute."
+    : state.slow
+      ? "Your deposit went through, but the funds are taking longer than usual to arrive. " +
+        "They will land as soon as the bridge relays them."
+      : `Your funds are on their way to ${route.destination.name} — this usually takes a few ` +
+        "minutes.";
+  const detail = settled
+    ? `Your ${deliveredToken.symbol} has landed on ${route.destination.name}.`
+    : state.phase === "relaying"
+      ? onTheWay
+      : state.phase === "submitted"
+        ? "Waiting for the transaction to be included in a block."
+        : state.phase === "swapping"
+          ? `Converting on ${route.source.name} at 1:1 through the M^0 swap facility. The bridge deposit follows once it is mined.`
+          : state.phase === "approving"
+            ? "Allow the contract to move your tokens. The next signature does the actual transfer."
+            : `Approve the deposit in your wallet to send it from ${route.source.name}.`;
 
   // While the deposit is on its way the departure is the transaction that
   // exists; once it has landed, the arrival on Fluent is the one that matters.
@@ -205,7 +249,7 @@ function StatusView({
         {swap ? (
           <StatusGlyph status="loading" />
         ) : (
-          <div className="flex items-center gap-1.5" aria-label={`Step ${step} of 3`}>
+          <div className="flex items-center gap-1.5" role="img" aria-label={`Step ${step} of 3`}>
             {[1, 2, 3].map((index) => (
               <span
                 key={index}
@@ -229,12 +273,27 @@ function StatusView({
         </span>
       ) : null}
 
-      {/* As on the Two-step deposit's screen: the next step leads, the
-          transaction to look up sits quietly under it. */}
+      {/* The way back to the wallet leads once the funds have landed, as most deposits are
+          one: another deposit and the transaction to look up sit quietly under it. While the
+          funds are still on their way, leaving loses nothing: Activity lists the deposit. */}
       <div className="flex w-full flex-col gap-2">
+        {settled && onGoHome ? (
+          <Button className="w-full" onClick={onGoHome}>
+            Back to wallet
+          </Button>
+        ) : null}
         {settled ? (
-          <Button className="w-full" onClick={bridge.reset}>
+          <Button
+            variant={onGoHome ? "ghost" : "default"}
+            className="w-full"
+            onClick={bridge.reset}
+          >
             Make another deposit
+          </Button>
+        ) : null}
+        {state.phase === "relaying" && onGoHome ? (
+          <Button variant="ghost" className="w-full" onClick={onGoHome}>
+            Back to wallet
           </Button>
         ) : null}
         {state.phase === "relaying" && state.slow ? (
@@ -258,14 +317,14 @@ function StatusView({
   );
 }
 
-type StatusGlyphStatus = "loading" | "done" | "failed" | "waiting";
+export type StatusGlyphStatus = "loading" | "done" | "failed" | "waiting";
 
 /**
  * The one mark a status screen leads with: a spinner while something runs, a
  * check once it is done, a cross where it stopped, and a plain dot while the
  * next move is the person's.
  */
-function StatusGlyph({ status }: { status: StatusGlyphStatus }) {
+export function StatusGlyph({ status }: { status: StatusGlyphStatus }) {
   return (
     <span
       aria-hidden
@@ -286,7 +345,7 @@ function StatusGlyph({ status }: { status: StatusGlyphStatus }) {
   );
 }
 
-/** Which mark a Two-step deposit's screen leads with in a given state. */
+/** Returns the mark a Two-step deposit's screen leads with in `state`. */
 function depositSwapGlyph(state: DepositSwapInFlight): StatusGlyphStatus {
   switch (state.phase) {
     case "bridging":
@@ -326,7 +385,7 @@ function DepositSwapStatusView({
   depositSwap: FluentDepositSwap;
   onOpenPortal: () => void;
   onGoHome?: () => void;
-  /** Runs the swap at today's price; absent while no fresh quote is in hand. */
+  /** Runs the swap at the current price; absent while no fresh quote is in hand. */
   retry?: () => void;
   /** What the confirm button says while there is no price to confirm. */
   blocked: string;
@@ -366,10 +425,9 @@ function DepositSwapStatusView({
           as the last way out rather than a call to action. */}
       <div className="flex w-full flex-col gap-2">
         {state.phase === "bridging" ? (
-          // The wait need not be watched: the deposit is held above the drawer, so
-          // Home is a way out that loses nothing, and this page shows it again on
-          // return. Slow, the Portal can say more, and the swap can be given up on
-          // — the deposit still lands, only the swap after it is dropped.
+          // The wait need not be watched: the deposit is held above the drawer, so Home loses
+          // nothing and this page shows it again on return. Slow, the Portal can say more, and
+          // the swap can be skipped: the deposit still lands, only the swap after it is dropped.
           <div className="flex w-full flex-col gap-2">
             {onGoHome ? (
               <Button className="w-full" onClick={onGoHome}>
@@ -455,12 +513,18 @@ export function BridgeForm({
   onSignIn,
   onOpenPortal,
   depositSwap,
+  onDepositSent,
   onGoHome,
+  header,
 }: {
   route: FluentBridgeRoute;
   network: FluentWidgetNetwork;
+  /** The Fluent ID to credit; without one the Deposit goes to the wallet that signs it. */
   recipient?: Address;
-  /** Starts a Fluent sign-in; without it the missing-account state is a notice only. */
+  /**
+   * Starts a login to a Fluent ID, for a wallet whose own address is not credited; without it
+   * that state is a notice only.
+   */
   onSignIn?: () => void;
   onOpenPortal: () => void;
   /**
@@ -468,11 +532,23 @@ export function BridgeForm({
    * the bridge delivers, which is every surface that mounts this form bare.
    */
   depositSwap?: FluentDepositSwap;
+  /**
+   * Told of every Deposit signed here that no Two-step deposit takes over, so it
+   * can be listed while this page, which follows it, may already be gone.
+   */
+  onDepositSent?: (deposit: SentBridgeDeposit) => void;
   /** Leaves the Bridge page for the wallet menu's Home; without it no such button shows. */
   onGoHome?: () => void;
+  /**
+   * Drawn above the form while it is the form on screen, and not above a token list or a
+   * status: the Bridge page's switch between a Deposit and a Withdrawal.
+   */
+  header?: ReactNode;
 }) {
   const tokens = getBridgeTokens(network);
-  const [symbol, setSymbol] = useState<BridgeTokenSymbol>("ETH");
+  const [symbol, setSymbol] = useState<BridgeTokenSymbol>(
+    () => getDefaultBridgeToken(network).symbol,
+  );
   const token = getBridgeToken(network, symbol);
   // Filled in below, once the swap leg's terms are known: the hook has to exist
   // before them, and reads this only at the signature.
@@ -484,7 +560,18 @@ export function BridgeForm({
     network,
     recipient,
     token,
-    onSubmitted: (deposit) => handOver.current?.(deposit) ?? false,
+    onSubmitted: (deposit) => {
+      if (handOver.current?.(deposit)) return true;
+      onDepositSent?.({
+        sentTxHash: deposit.hash,
+        sender: deposit.sender,
+        tokenSymbol: bridge.deliveredToken.symbol,
+        amount: deposit.delivered,
+        decimals: bridge.deliveredToken.decimals,
+        sentAt: new Date().toISOString(),
+      });
+      return false;
+    },
   });
   const { form, state, deliveredToken } = bridge;
   // What to end up with on Fluent. Undefined is "whatever the bridge delivers",
@@ -492,21 +579,22 @@ export function BridgeForm({
   const [receiveSymbol, setReceiveSymbol] = useState<string | undefined>(undefined);
   // Which card's token list is open in place of the form, if either.
   const [picking, setPicking] = useState<"send" | "receive" | undefined>(undefined);
-  // The fee coin and the token being sent, priced the way the token list
-  // prices balances. Only tokens Fluent ships have a price; a symbol the
-  // defaults lack simply gets no USD line. Hooks stay above the status
-  // early-return below, or a deposit leaving idle changes the hook count.
+  // The fee coin and the token being sent, priced as the token list prices balances: only a
+  // Default token has a price. Hooks stay above the status early-return below, or a deposit
+  // leaving idle changes the hook count.
   const priceTokens = useMemo(() => {
-    const defaults = getFluentTokenDefaults(network) as Record<string, FluentTokenDefinition | undefined>;
+    const defaults = getFluentTokenDefaults(network) as Record<
+      string,
+      FluentTokenDefinition | undefined
+    >;
     return [...new Set([defaults.ETH, defaults[token.symbol]])].filter(
       (definition): definition is FluentTokenDefinition => Boolean(definition),
     );
   }, [network, token.symbol]);
   const { prices } = useFluentTokenUsdPrices(priceTokens);
 
-  // Which tokens the swap leg could buy instead of what the bridge delivers.
-  // Empty where no Fluent ID can execute the leg, which also means the Receive
-  // side stays the plain chip it has always been.
+  // Which tokens the swap leg could buy instead of what the bridge delivers. Empty where no
+  // Fluent ID can execute the leg, and the Receive side is then a static chip.
   const swapTargets = useMemo(
     () =>
       depositSwap?.available
@@ -602,6 +690,7 @@ export function BridgeForm({
         route={route}
         bridge={bridge}
         onOpenPortal={onOpenPortal}
+        onGoHome={onGoHome}
         swap={twoStep && swapTarget ? { target: swapTarget.symbol } : undefined}
       />
     );
@@ -669,19 +758,33 @@ export function BridgeForm({
   const receiveToken = twoStep && swapTarget ? swapTarget : deliveredToken;
   const receiveAmount = twoStep ? quote?.amountOut : bridge.receiveAmount;
   // A figure a pool decides is an estimate until it is mined, and so is a 1:1
-  // conversion the facility has not run yet.
-  const approximate = isSwap || twoStep ? "≈ " : "";
+  // conversion the facility has not run yet. An Order deposit's is neither: the order
+  // names the amount the solver has to pay.
+  const approximate = (isSwap && !bridge.order) || twoStep ? "≈ " : "";
   const receiveText =
     receiveAmount === undefined || receiveAmount === 0n
-      ? twoStep && swapQuote.loading
+      ? (twoStep && swapQuote.loading) || bridge.order?.quoteLoading
         ? "…"
         : "0"
-      : `${approximate}${formatAmount(receiveAmount, receiveToken.decimals)}`;
+      : `${approximate}${formatAmount(receiveAmount, receiveToken.decimals, receiveToken.symbol)}`;
+  const receiveExact =
+    receiveAmount === undefined || receiveAmount === 0n
+      ? undefined
+      : `${formatUnits(receiveAmount, receiveToken.decimals)} ${receiveToken.symbol}`;
+  // The Send card's USD line, for what arrives: "$0" until there is an amount, and an
+  // estimate wherever the amount itself is one.
+  const receiveUsd = formatAmountUsd(
+    receiveAmount === undefined ? "0" : formatUnits(receiveAmount, receiveToken.decimals),
+    priceOf(receiveToken.symbol),
+  );
+  const receiveUsdText =
+    receiveUsd && receiveAmount !== undefined && receiveAmount > 0n
+      ? `${approximate}${receiveUsd}`
+      : receiveUsd;
   const isFastPath = deliveredToken.route === "fast-path";
-  // Any ERC-20 is a two-step flow — allowance, then the bridge — so the stepper
-  // shows as soon as one is picked. The swap route has its own sequence and,
-  // as in the Portal, keeps the single button. Step 1 stays current until an
-  // amount exists and the allowance is known to cover it.
+  // An ERC-20 is a two-step flow, allowance then bridge, so the stepper shows once one is
+  // picked; the swap route keeps the single button, as in the Portal. Step 1 stays current
+  // until an amount exists and the allowance is known to cover it.
   const showApprovalSteps = bridge.connected && !bridge.wrongChain && isErc20 && !isSwap;
   const approvalStep: 1 | 2 =
     Number(form.amount) > 0 && !bridge.needsApproval && !bridge.approving ? 2 : 1;
@@ -692,13 +795,32 @@ export function BridgeForm({
     bridge.fee === undefined && bridge.gasFee === undefined
       ? undefined
       : (bridge.fee ?? 0n) + (bridge.gasFee ?? 0n);
+  // "about a minute", or the solver's own estimate where the quote carries one.
+  const fillMinutes = Math.max(1, Math.round((bridge.order?.fillSeconds ?? 60) / 60));
+  const fillTime = fillMinutes === 1 ? "about a minute" : `about ${fillMinutes} minutes`;
   const minimumOut =
     twoStep && quote
       ? applyFluentSwapSlippage(quote.amountOut, FLUENT_SWAP_SLIPPAGE_BPS)
       : undefined;
+  // Flagged, not stopped: the fee is the solver's to set. Its amount is read off the quote, so
+  // the note stays right when the solver changes it. The share decides only whether the note
+  // shows; it always reads as a neutral hint, never a warning.
+  const showFeeNotice =
+    bridge.order?.solverFeeShare !== undefined &&
+    getOrderDepositFeeNotice(bridge.order.solverFeeShare) !== undefined;
+  const feeNotice =
+    showFeeNotice && bridge.order?.solverFee !== undefined
+      ? {
+          tone: "hint" as const,
+          text:
+            `Same ${formatAmount(bridge.order.solverFee, token.decimals, token.symbol)} ` +
+            `${token.symbol} fee at any amount. Bridge more, pay less per dollar.`,
+        }
+      : undefined;
 
   return (
     <div className="flex w-full flex-col gap-4 flex-1">
+      {header}
       <div className="flex flex-col gap-2">
         <AmountCard label="Send">
           <div className="flex items-center gap-5">
@@ -744,7 +866,7 @@ export function BridgeForm({
                   >
                     {bridge.balanceLoading
                       ? "Loading balance..."
-                      : `${formatAmount(bridge.sourceBalance, token.decimals)} ${token.symbol}`}
+                      : `${formatAmount(bridge.sourceBalance, token.decimals, token.symbol)} ${token.symbol}`}
                   </span>
                   <button
                     type="button"
@@ -769,6 +891,7 @@ export function BridgeForm({
               <span
                 className={`block truncate font-medium leading-[1.2] ${receiveText === "0" ? "text-foreground/40" : "text-foreground"}`}
                 style={getAmountFontStyle(receiveText)}
+                title={receiveExact}
               >
                 {receiveText}
               </span>
@@ -784,6 +907,11 @@ export function BridgeForm({
               <TokenChip symbol={deliveredToken.symbol} />
             )}
           </div>
+          {receiveUsdText ? (
+            <span className="min-w-0 truncate text-sm text-foreground/60" title={receiveUsdText}>
+              {receiveUsdText}
+            </span>
+          ) : null}
           {swapProblem ? <span className="text-xs text-destructive">{swapProblem}</span> : null}
         </AmountCard>
       </div>
@@ -791,81 +919,143 @@ export function BridgeForm({
       {/* The Portal's summary: what the chain charges, what the bridge charges,
           and the two together. What arrives is already on the card above. */}
       <TooltipProvider delay={200}>
-      <div className="flex flex-col gap-3.5 py-2">
-        <SummaryRow
-          label="Network fee"
-          value={formatFee(bridge.gasFee, ethSymbol, bridge.gasFeeLoading)}
-          secondary={formatFeeUsd(bridge.gasFee, ethUsdPrice)}
-        />
-        {/* Only a fee there is: a route that charges nothing, or one not priced
-            yet, has no row rather than a "0 ETH" or "Estimating…" that says
-            nothing. Total fees below still counts it once it is known. */}
-        {bridge.fee !== undefined && bridge.fee > 0n ? (
+        <div className="flex flex-col gap-3.5 py-2">
           <SummaryRow
-            label={isFastPath ? "Settlement fee" : "Relayer gas fee"}
-            value={formatFee(bridge.fee, ethSymbol, false)}
-            secondary={formatFeeUsd(bridge.fee, ethUsdPrice)}
+            label="Network fee"
+            value={formatFee(bridge.gasFee, ethSymbol, bridge.gasFeeLoading)}
+            secondary={formatFeeUsd(bridge.gasFee, ethUsdPrice)}
             tooltip={
-              isFastPath
-                ? "The settlement fee covers the fast path message delivery and liquidity route."
-                : "The relayer gas fee is used to cover the cost of sending the message to the destination chain."
+              bridge.order
+                ? `What ${route.source.name} charges to sign the approval and the order at the ` +
+                  `current gas price, paid in ${ethSymbol}. A wallet that pays gas with a token ` +
+                  "adds its own charge on top."
+                : undefined
             }
           />
-        ) : null}
-        <SummaryRow
-          label="Total fees"
-          value={formatFee(totalFee, ethSymbol, bridge.feeLoading || bridge.gasFeeLoading)}
-          secondary={formatFeeUsd(totalFee, ethUsdPrice)}
-        />
-        {/* Where the deposit lands: always the Fluent account, never the
-            signing wallet, which is why it is spelled out. */}
-        <SummaryRow
-          label="Deposit to"
-          value={
-            recipient ? (
-              <a
-                href={`${route.destination.blockExplorers?.default.url}/address/${recipient}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={recipient}
-                // `!` against a host's own `a` rule, as on `ConsentLink`.
-                className="text-inherit! underline! underline-offset-2 hover:opacity-80"
-              >
-                {formatAddress(recipient)}
-              </a>
-            ) : (
-              <span className="text-foreground/60">Not signed in</span>
-            )
-          }
-          secondary={recipient ? "Fluent account" : undefined}
-          tooltip="Deposits are credited to your Fluent account, not to the wallet that signs them."
-        />
-        {/* The swap leg's own terms. Only the amount can move — the pool price
-            is read again while the form is open — so the floor is what to show. */}
-        {twoStep && swapTarget ? (
-          <>
+          {/* Only a fee there is: a route that charges nothing, or one not priced
+            yet, has no row rather than a "0 ETH" or "Estimating…" that says
+            nothing. Total fees below still counts it once it is known. */}
+          {bridge.fee !== undefined && bridge.fee > 0n ? (
             <SummaryRow
-              label="Minimum received"
-              value={
-                minimumOut === undefined
-                  ? swapQuote.loading
-                    ? "Pricing…"
-                    : "—"
-                  : `${formatAmount(minimumOut, swapTarget.decimals)} ${swapTarget.symbol}`
+              label={isFastPath ? "Settlement fee" : "Relayer gas fee"}
+              value={formatFee(bridge.fee, ethSymbol, false)}
+              secondary={formatFeeUsd(bridge.fee, ethUsdPrice)}
+              tooltip={
+                isFastPath
+                  ? "The settlement fee covers the fast path message delivery and liquidity route."
+                  : "The relayer gas fee is used to cover the cost of sending the message to the destination chain."
               }
-              tooltip={SLIPPAGE_TOOLTIP}
             />
-            <SummaryRow label="Slippage" value={SLIPPAGE_LABEL} />
-          </>
-        ) : null}
-        {/* Only the swap route gets a note: the stepper already announces an ERC-20's two signatures. */}
-        {isSwap ? (
-          <span className="text-xs text-foreground/60">
-            {`Fluent settles in ${deliveredToken.symbol}, so ${token.symbol} is first swapped to ${deliveredToken.symbol} on ${route.source.name} at 1:1, then bridged. Fee and gas are paid in ${ethSymbol}; expect up to four signatures — two approvals, the swap, the deposit.`}
-          </span>
-        ) : null}
-      </div>
+          ) : null}
+          {bridge.order ? (
+            // In the token being sent, so it is not summed with the fees paid in ETH.
+            bridge.order.solverFee !== undefined ? (
+              <SummaryRow
+                label="Solver fee"
+                value={
+                  `${formatAmount(bridge.order.solverFee, token.decimals, token.symbol)} ` +
+                  token.symbol
+                }
+                secondary="flat fee"
+                tooltip={
+                  "The solver that fills the order keeps this out of the amount you send. " +
+                  "What you receive is already net of it. The fee is flat, so a larger " +
+                  "deposit pays the same."
+                }
+              />
+            ) : null
+          ) : (
+            <SummaryRow
+              label="Total fees"
+              value={formatFee(totalFee, ethSymbol, bridge.feeLoading || bridge.gasFeeLoading)}
+              secondary={formatFeeUsd(totalFee, ethUsdPrice)}
+            />
+          )}
+          {/* Where the deposit lands, spelled out because it is one of two accounts: the Fluent
+            ID where there is one, else the wallet that signs. */}
+          <SummaryRow
+            label="Deposit to"
+            value={
+              bridge.recipient ? (
+                <a
+                  href={`${route.destination.blockExplorers?.default.url}/address/${bridge.recipient}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={bridge.recipient}
+                  // `!` against an App's own `a` rule, as on `ConsentLink`.
+                  className="text-inherit! underline! underline-offset-2 hover:opacity-80"
+                >
+                  {formatAddress(bridge.recipient)}
+                </a>
+              ) : (
+                <span className="text-foreground/60">
+                  {bridge.walletRecipientProblem === "checking" ? "Checking…" : "Not signed in"}
+                </span>
+              )
+            }
+            secondary={
+              bridge.recipient
+                ? bridge.recipientIsWallet
+                  ? "Your wallet"
+                  : "Fluent account"
+                : undefined
+            }
+            tooltip={
+              recipient
+                ? "Deposits are credited to your Fluent account, not to the wallet that signs them."
+                : "Without a Fluent account, a deposit is credited to the wallet that signs it, at the same address on Fluent."
+            }
+          />
+          {/* The swap leg's own terms. Only the amount can move — the pool price
+            is read again while the form is open — so the floor is what to show. */}
+          {twoStep && swapTarget ? (
+            <>
+              <SummaryRow
+                label="Minimum received"
+                value={
+                  minimumOut === undefined
+                    ? swapQuote.loading
+                      ? "Pricing…"
+                      : "—"
+                    : `${formatAmount(minimumOut, swapTarget.decimals, swapTarget.symbol)} ${swapTarget.symbol}`
+                }
+                valueTitle={
+                  minimumOut === undefined
+                    ? undefined
+                    : `${formatUnits(minimumOut, swapTarget.decimals)} ${swapTarget.symbol}`
+                }
+                tooltip={SLIPPAGE_TOOLTIP}
+              />
+              <SummaryRow label="Slippage" value={SLIPPAGE_LABEL} />
+            </>
+          ) : null}
+          {/* Only an Order deposit and the swap route get a note: the stepper already announces
+            an ERC-20's two signatures. */}
+          {bridge.order ? (
+            <span className="text-xs text-foreground/60">
+              {`${token.symbol} is sent as a limit order on ${route.source.name}: a solver ` +
+                `pays ${deliveredToken.symbol} to ` +
+                `${bridge.recipientIsWallet ? "your wallet on Fluent" : "your Fluent account"}, ` +
+                `usually in ${fillTime}. ` +
+                `Gas is paid in ${ethSymbol}.`}
+            </span>
+          ) : isSwap && !bridge.routeLoading ? (
+            <span className="text-xs text-foreground/60">
+              {`${token.symbol} is swapped 1:1 to ${deliveredToken.symbol} on ${route.source.name}, then bridged to Fluent. Fees are paid in ${ethSymbol}. Expect up to 4 confirmations.`}
+            </span>
+          ) : null}
+        </div>
       </TooltipProvider>
+
+      {feeNotice ? <Notice tone={feeNotice.tone}>{feeNotice.text}</Notice> : null}
+      {/* Warned, not stopped: a wallet may pay gas with a token where its ETH falls short. */}
+      {bridge.gasFeeShort && bridge.ethBalance !== undefined ? (
+        <Notice>
+          {`Your wallet holds ${formatAmount(bridge.ethBalance, 18)} ${ethSymbol} on ` +
+            `${route.source.name}, less than the network fee. Add ${ethSymbol}, or let your ` +
+            "wallet pay gas with a token."}
+        </Notice>
+      ) : null}
 
       {state.phase === "error" ? (
         <span className="text-xs text-destructive">{state.message}</span>
@@ -903,14 +1093,25 @@ export function BridgeForm({
             Disconnect
           </Button>
         </div>
-      ) : !recipient ? (
-        // Nothing to credit yet. A disabled Deposit button says nothing; this
-        // says what is missing and offers the way to get it.
+      ) : bridge.walletRecipientProblem === "checking" ? (
+        <Button className="w-full" disabled>
+          <Spinner className="size-4" />
+          Checking your wallet…
+        </Button>
+      ) : !bridge.recipient ? (
+        // No Fluent ID, and a wallet whose own address is not credited. A disabled Deposit
+        // button says nothing; this says what is missing and offers the way to get it.
         <div className="flex flex-col gap-2">
           <div className="flex flex-col items-center gap-1 rounded-xl bg-foreground/5 px-4 py-6 text-center">
-            <span className="text-sm font-medium">Sign in with Fluent to get a deposit address</span>
+            <span className="text-sm font-medium">
+              Sign in with Fluent to get a deposit address
+            </span>
             <span className="text-xs opacity-50">
-              Deposits are credited to your Fluent account. Your wallet stays connected to sign them.
+              {bridge.walletRecipientProblem === "contract"
+                ? `This wallet is a smart contract on ${route.source.name}, and its address may not be yours on Fluent. `
+                : `This wallet could not be checked on ${route.source.name}, so its address is not used for the deposit. `}
+              A Fluent account gives you an address to deposit to; your wallet stays connected to
+              sign.
             </span>
           </div>
           {onSignIn ? (
@@ -940,41 +1141,51 @@ export function BridgeForm({
               )}
             </Button>
           ) : (
-          <Button
-            className="w-full"
-            // A Two-step deposit waits for its swap to be priced: the person
-            // asked for the other token, and a deposit that cannot deliver it
-            // is not the deposit they asked for.
-            disabled={!form.canSubmit || swapUnpriced}
-            onClick={bridge.submit}
-          >
-            {bridge.connecting ? (
-              <>
-                <Spinner className="size-4" />
-                Confirm in your wallet…
-              </>
-            ) : bridge.feeLoading ? (
-              <>
-                <Spinner className="size-4" />
-                Loading bridge fee…
-              </>
-            ) : swapUnpriced && form.canSubmit ? (
-              swapQuote.loading ? (
+            <Button
+              className="w-full"
+              // A Two-step deposit waits for its swap to be priced: the person
+              // asked for the other token, and a deposit that cannot deliver it
+              // is not the deposit they asked for.
+              disabled={!form.canSubmit || swapUnpriced}
+              onClick={bridge.submit}
+            >
+              {bridge.connecting ? (
                 <>
                   <Spinner className="size-4" />
-                  {unpricedLabel}
+                  Confirm in your wallet…
                 </>
+              ) : bridge.routeLoading ? (
+                <>
+                  <Spinner className="size-4" />
+                  Finding the best route…
+                </>
+              ) : bridge.feeLoading ? (
+                <>
+                  <Spinner className="size-4" />
+                  Loading bridge fee…
+                </>
+              ) : bridge.order?.quoteLoading ? (
+                <>
+                  <Spinner className="size-4" />
+                  Getting a quote…
+                </>
+              ) : swapUnpriced && form.canSubmit ? (
+                swapQuote.loading ? (
+                  <>
+                    <Spinner className="size-4" />
+                    {unpricedLabel}
+                  </>
+                ) : (
+                  unpricedLabel
+                )
+              ) : bridge.needsApproval ? (
+                `Approve ${token.symbol} and continue`
+              ) : isSwap && !bridge.order ? (
+                `Swap to ${deliveredToken.symbol} and continue`
               ) : (
-                unpricedLabel
-              )
-            ) : bridge.needsApproval ? (
-              `Approve ${token.symbol} and continue`
-            ) : isSwap ? (
-              `Swap to ${deliveredToken.symbol} and continue`
-            ) : (
-              `Deposit to ${route.destination.name.split(" ")[0]}`
-            )}
-          </Button>
+                `Deposit to ${route.destination.name.split(" ")[0]}`
+              )}
+            </Button>
           )}
           {/* Only reachable while idle — a deposit in flight renders the status
               view instead, so this cannot pull the wallet mid-signature. */}

@@ -6,6 +6,10 @@ Review, how to verify a signature and the rejections. The terms
 are defined in [concepts.md](../concepts.md); the declarations are in
 [api.md](../api.md#fluentsignapi).
 
+With the experimental `sessionKeys` opt-in on, both calls reject for the App account with
+`FluentAuthError` `consent_required`, or `unsupported_host` in a browser that cannot keep its
+Session key, before any Review: signing for it is not available yet ([session-keys-stage-2a.md](../session-keys-stage-2a.md)).
+
 ## The two calls
 
 Both resolve with the signature as a `Hex` string, for the address in `widget.account.address`:

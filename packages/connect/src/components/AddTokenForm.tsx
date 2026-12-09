@@ -26,7 +26,7 @@ export function AddTokenForm({
 }: {
   /** Symbols already on the list, lowercased, to warn about impersonation. */
   existingSymbols: ReadonlySet<string>;
-  /** Identities already on the list, from any source, to reject re-adding. */
+  /** Token identities already on the list, from any Token source, to refuse re-adding. */
   listedIdentities: ReadonlySet<string>;
   onAdd: (token: FluentTokenDefinition) => Promise<FluentUserTokenAddResult>;
   onClose: () => void;
@@ -85,9 +85,9 @@ export function AddTokenForm({
 
   const token = lookup.phase === "found" ? lookup.token : null;
   const collides = token ? existingSymbols.has(token.symbol.toLowerCase()) : false;
-  // Checked against the whole display list, not just the user's own tokens: a
-  // token Fluent already ships would otherwise be stored and then shadowed by
-  // our own entry, so the form would clear having visibly done nothing.
+  // Checked against every Display token, not only the User tokens: a Default token would
+  // otherwise be stored and then shadowed by its own entry, so the form would clear having
+  // visibly done nothing.
   const alreadyListed = token ? listedIdentities.has(fluentTokenIdentity(token)) : false;
 
   const handleAdd = async () => {
@@ -119,13 +119,10 @@ export function AddTokenForm({
   };
 
   return (
-    <div
-      className="flex flex-col gap-3 rounded-xl bg-white/5 p-3"
-      aria-label="Add a token"
-    >
+    <section className="flex flex-col gap-3 rounded-xl bg-white/5 p-3" aria-label="Add a token">
       <span className="text-xs text-muted-foreground">
-        Paste the token's contract address on {chain.name}. Its name and decimals are read
-        from the contract.
+        Paste the token's contract address on {chain.name}. Its name and decimals are read from the
+        contract.
       </span>
 
       <input
@@ -134,6 +131,7 @@ export function AddTokenForm({
         placeholder="0x…"
         spellCheck={false}
         autoComplete="off"
+        // biome-ignore lint/a11y/noAutofocus: the Add token button that opened this form unmounts, so focus would fall to the page
         autoFocus
         value={address}
         onChange={(event) => {
@@ -173,9 +171,8 @@ export function AddTokenForm({
         <div className="flex gap-2 rounded-lg bg-destructive/10 p-2.5 text-xs text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
-            A token called {token?.symbol} is already on your list. Check the address above
-            matches the token you mean — anyone can deploy a token using someone else's
-            symbol.
+            A token called {token?.symbol} is already on your list. Check the address above matches
+            the token you mean — anyone can deploy a token using someone else's symbol.
           </span>
         </div>
       ) : null}
@@ -199,10 +196,14 @@ export function AddTokenForm({
           disabled={!token || alreadyListed || adding}
           onClick={() => void handleAdd()}
         >
-          {adding ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden /> : <Plus className="size-4 shrink-0" aria-hidden />}
+          {adding ? (
+            <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+          ) : (
+            <Plus className="size-4 shrink-0" aria-hidden />
+          )}
           {adding ? "Adding…" : collides && !alreadyListed ? "Add anyway" : "Add token"}
         </Button>
       </div>
-    </div>
+    </section>
   );
 }

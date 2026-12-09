@@ -1,16 +1,18 @@
 /**
  * @vitest-environment jsdom
  *
- * The widget, end to end, for one question: what does toggling Quick sign
- * rebuild?
+ * The widget, end to end: toggling Quick sign rebuilds nothing, on the web and with a native
+ * Privy adapter. Both mounts are asserted: Quick sign is not in the `PrivyProvider` key, so the
+ * subtree below it survives, and `ReownProvider`, which owns AppKit and the one WalletConnect
+ * Core a page may have, sits above that key.
  *
- * The answer this pins is "nothing", and it is held up by two independent
- * things, which is why both are asserted. Quick sign is no longer in the
- * `PrivyProvider` key, so the subtree below it survives; and `ReownProvider` —
- * which owns AppKit, and AppKit the one WalletConnect Core this page is allowed
- * to have — sits above that key anyway, so it would survive even if the key came
- * back. The mocks follow `FluentWidget.quickSign.test.tsx`, with one difference
- * that is the whole point: `ReownProvider` counts its own mounts.
+ * Fakes:
+ * - Privy, as `@privy-io/react-auth@2.25.0` answers for a signed-in Fluent ID, and a native
+ *   adapter whose `PrivyProvider` counts its mounts;
+ * - `./reownAppKit`, whose `ReownProvider` counts its mounts in place of `@reown/appkit@1.8.20`;
+ * - the smart account `useFluentZeroDevAccount` reports, in place of `@zerodev/sdk@5.5.10`;
+ * - the settings client of `../core/settingsClient`, whose stored row has Quick sign on;
+ * - `fetch`, which answers every request with a JSON-RPC `0x0`.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
@@ -48,7 +50,11 @@ vi.mock("@privy-io/react-auth", () => ({
   useUser: () => ({ refreshUser: async () => {} }),
   useLinkAccount: () => ({ linkTwitter: vi.fn() }),
   useLinkWithPasskey: () => ({ linkWithPasskey: vi.fn() }),
-  useWallets: () => ({ ready: true, wallets: [] }),
+  // Privy 2.25.0 exposes the existing Signer the ZeroDev fake below uses.
+  useWallets: () => ({
+    ready: true,
+    wallets: [{ address: SIGNER, walletClientType: "privy", chainType: "ethereum" }],
+  }),
   useModalStatus: () => ({ isOpen: false }),
   useCreateWallet: () => ({ createWallet: vi.fn() }),
   useLoginWithEmail: () => ({ sendCode: vi.fn(), loginWithCode: vi.fn() }),
@@ -88,8 +94,8 @@ vi.mock("./reownAppKit", async () => {
 
 vi.mock("./zerodevSession", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./zerodevSession")>()),
-  // A Fluent ID that is already there: `deriveWidgetAccount` reads these fields
-  // and nothing else to call the account ready.
+  // A Fluent ID that is already there, in the fields `deriveWidgetAccount` reads to call the
+  // account ready.
   useFluentZeroDevAccount: () => ({
     smartAccountReady: true,
     smartAccountAddress: SMART_ACCOUNT,
@@ -175,78 +181,77 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe.each(["web", "native"] as const)("FluentWidget: what Quick sign rebuilds (%s)", (runtime) => {
-  function renderWidget() {
-    return render(
-      <FluentWidget
-        config={CONFIG}
-        privyAdapter={runtime === "native" ? nativeAdapter : undefined}
-        renderHome={({ widget }) => (
-          <KeyedSubtreeProbe signingMode={widget.signingMode} />
-        )}
-      />,
-    );
-  }
-
-  /**
-   * The drawer, the account menu, then Settings — the way a person reaches it.
-   * Leaves the Quick sign switch on screen.
-   */
-  async function openSettingsScreen() {
-    fireEvent.click(screen.getByRole("button", { name: /0x092A/ }));
-    fireEvent.click(await waitFor(() => screen.getByLabelText("Account actions")));
-    const settings = await waitFor(() => screen.getByRole("option", { name: "Settings" }));
-    fireEvent.pointerDown(settings, { pointerType: "mouse", button: 0 });
-    fireEvent.pointerUp(settings, { pointerType: "mouse", button: 0 });
-    fireEvent.click(settings);
-    await waitFor(() => expect(screen.queryAllByRole("switch")).toHaveLength(1));
-  }
-
-  /** The Settings screen has exactly one switch, and it is Quick sign. */
-  const quickSign = () => screen.getByRole("switch");
-
-  /**
-   * Waits until a toggle has landed: the switch shows it, and the widget has applied it, which
-   * the host reads as `widget.signingMode`. Applying it is the step that used to rebuild the
-   * subtree, so each toggle is awaited past it rather than past a fixed delay.
-   */
-  async function landed(quickSignOn: boolean) {
-    await waitFor(() => {
-      expect(quickSign().getAttribute("aria-checked")).toBe(String(quickSignOn));
-      expect(screen.getByTestId("keyed-subtree-probe").dataset.signingMode).toBe(
-        quickSignOn ? "silent" : "prompt",
+describe.each(["web", "native"] as const)(
+  "FluentWidget: what Quick sign rebuilds (%s)",
+  (runtime) => {
+    function renderWidget() {
+      return render(
+        <FluentWidget
+          config={CONFIG}
+          privyAdapter={runtime === "native" ? nativeAdapter : undefined}
+          renderHome={({ widget }) => <KeyedSubtreeProbe signingMode={widget.signingMode} />}
+        />,
       );
-    });
-  }
-
-  // The mount and the drawer, under the full parallel suite, can pass Vitest's 5 s default.
-  it("rebuilds nothing, however many times Quick sign is toggled", async () => {
-    renderWidget();
-    await waitFor(() => expect(fixture.readCalls).toBe(1));
-    await openSettingsScreen();
-    await waitFor(() => expect(quickSign().getAttribute("aria-disabled")).toBeNull());
-
-    // One widget, one AppKit, one WalletConnect Core.
-    expect(fixture.reownMounts).toBe(1);
-    expect(fixture.nativePrivyMounts).toBe(runtime === "native" ? 1 : 0);
-    expect(subtreeMounts).toBe(1);
-    await landed(true);
-
-    // The hand check from the Issue, in a test: five toggles.
-    for (let toggle = 1; toggle <= 5; toggle++) {
-      fireEvent.click(quickSign());
-      await landed(toggle % 2 === 0);
     }
 
-    // An odd number of them, so the preference has to have landed on the far
-    // side — the switch followed every one, rather than quietly ignoring them.
-    expect(quickSign().getAttribute("aria-checked")).toBe("false");
-    expect(screen.getByTestId("keyed-subtree-probe")).toBeTruthy();
-    // Nothing was torn down to do it: not the subtree under the Privy key, and
-    // not the provider that owns WalletConnect. The second is the count that
-    // used to grow without bound.
-    expect(subtreeMounts).toBe(1);
-    expect(fixture.reownMounts).toBe(1);
-    expect(fixture.nativePrivyMounts).toBe(runtime === "native" ? 1 : 0);
-  }, 30_000);
-});
+    /**
+     * The drawer, the account menu, then Settings — the way a person reaches it.
+     * Leaves the Quick sign switch on screen.
+     */
+    async function openSettingsScreen() {
+      fireEvent.click(screen.getByRole("button", { name: /0x092A/ }));
+      fireEvent.click(await waitFor(() => screen.getByLabelText("Account actions")));
+      const settings = await waitFor(() => screen.getByRole("option", { name: "Settings" }));
+      fireEvent.pointerDown(settings, { pointerType: "mouse", button: 0 });
+      fireEvent.pointerUp(settings, { pointerType: "mouse", button: 0 });
+      fireEvent.click(settings);
+      await waitFor(() => expect(screen.queryAllByRole("switch")).toHaveLength(1));
+    }
+
+    /** The Settings screen has exactly one switch, and it is Quick sign. */
+    const quickSign = () => screen.getByRole("switch");
+
+    /**
+     * Waits until a toggle has landed: the switch shows it, and the widget has applied it, which
+     * the host reads as `widget.signingMode`. Applying it is the step a rebuild would hang
+     * off, so each toggle is awaited past it rather than past a fixed delay.
+     */
+    async function landed(quickSignOn: boolean) {
+      await waitFor(() => {
+        expect(quickSign().getAttribute("aria-checked")).toBe(String(quickSignOn));
+        expect(screen.getByTestId("keyed-subtree-probe").dataset.signingMode).toBe(
+          quickSignOn ? "silent" : "prompt",
+        );
+      });
+    }
+
+    // The mount and the drawer, under the full parallel suite, can pass Vitest's 5 s default.
+    it("rebuilds nothing, however many times Quick sign is toggled", async () => {
+      renderWidget();
+      await waitFor(() => expect(fixture.readCalls).toBe(1));
+      await openSettingsScreen();
+      await waitFor(() => expect(quickSign().getAttribute("aria-disabled")).toBeNull());
+
+      // One widget, one AppKit, one WalletConnect Core.
+      expect(fixture.reownMounts).toBe(1);
+      expect(fixture.nativePrivyMounts).toBe(runtime === "native" ? 1 : 0);
+      expect(subtreeMounts).toBe(1);
+      await landed(true);
+
+      for (let toggle = 1; toggle <= 5; toggle++) {
+        fireEvent.click(quickSign());
+        await landed(toggle % 2 === 0);
+      }
+
+      // An odd number of them, so the switch ends on the far side only if it followed every one.
+      expect(quickSign().getAttribute("aria-checked")).toBe("false");
+      expect(screen.getByTestId("keyed-subtree-probe")).toBeTruthy();
+      // Nothing was torn down to do it: not the subtree under the Privy key, and
+      // not the provider that owns WalletConnect. The second is the count a rebuild
+      // would grow without bound.
+      expect(subtreeMounts).toBe(1);
+      expect(fixture.reownMounts).toBe(1);
+      expect(fixture.nativePrivyMounts).toBe(runtime === "native" ? 1 : 0);
+    }, 30_000);
+  },
+);

@@ -1,21 +1,24 @@
 /**
  * @vitest-environment jsdom
  *
- * The widget, end to end, for the half of `linkX()` that cannot live in the core: the return
- * gate, the identity-token refresh over Privy's hooks, the marker's ownership, and — for an
- * external wallet — the SIWE sign-in over Privy's headless hook, the pre-link logout of a Privy
- * session that is another wallet's, and the guards that keep that session from becoming a
- * Fluent ID.
+ * The widget, end to end, for the part of `linkX()` that runs in React: the return gate, the
+ * identity-token refresh over Privy's hooks, the marker's ownership, and, for an External
+ * wallet, the SIWE sign-in over Privy's headless hook, the logout of a Privy session that is
+ * another wallet's, and the guards that keep a wallet's session from becoming a Fluent ID.
+ * The adapter in `FluentWidgetContent`, the core action, `useAuthToken` and `useLinkX` run for
+ * real. The cases move this fixture and `rerender`, which is how a page back from the X
+ * redirect looks from inside React: a user restored a commit later, and a wallet client handed
+ * over a commit after its address.
  *
- * Four modules are mocked — Privy, the Reown/wagmi provider, the ZeroDev smart account and the
- * settings client — exactly as in `FluentWidget.quickSign.test.tsx`, and `fetch` is routed by
- * URL in `beforeEach`. Everything between them is the widget's own code: the adapter in
- * `FluentWidgetContent`, the core action, `useAuthToken` and `useLinkX`.
- *
- * The Privy and Reown mocks are a fixture the cases move and a `rerender` they drive: that is
- * what a page coming back from the X redirect looks like from inside React — a user restored on
- * a later commit, with an X account on it that was not there before, and a wallet whose client
- * the connector hands over a commit after it has named the address.
+ * Fakes:
+ * - Privy, as `@privy-io/react-auth@2.25.0` behaves, including its identity-token store;
+ * - the wallet hook and provider of `./reownAppKit`, or for the cases that set
+ *   `fixture.realReown`, `@reown/appkit@1.8.20`'s `createAppKit` and `WagmiAdapter` over a
+ *   wagmi `mock` connector;
+ * - the smart account `useFluentZeroDevAccount` reports, in place of `@zerodev/sdk@5.5.10`;
+ * - the settings client of `../core/settingsClient`, which answers every read with an error;
+ * - `fetch`, routed by URL for the service and the chain;
+ * - `Storage.prototype.setItem`, which writes through and records the marker and intent writes.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,7 +59,8 @@ const OTHER_EOA = "0x3333333333333333333333333333333333333333" as const;
 const WALLET_PRIVY_USER = "did:privy:wallet-owner";
 const OTHER_WALLET_PRIVY_USER = "did:privy:other-wallet-owner";
 const TESTNET_CHAIN_ID = 20994;
-const SIWE_MESSAGE = "localhost wants you to sign in with your Ethereum account:\n0x5aAe…\n\nNonce: n-1";
+const SIWE_MESSAGE =
+  "localhost wants you to sign in with your Ethereum account:\n0x5aAe…\n\nNonce: n-1";
 const SIWE_SIGNATURE = "0xsiwe-signature";
 /** The bounds `FluentWidgetContent` holds a Privy step and the wallet's signature prompt to. */
 const SIWE_STEP_TIMEOUT_MS = 10_000;
@@ -145,7 +149,10 @@ const fixture = vi.hoisted(() => {
       googleName: undefined as string | undefined,
     },
     /** The callbacks `useLinkAccount` was last given, so a case can fire Privy's own onError. */
-    linkAccountCallbacks: null as { onSuccess?: unknown; onError?: (code: string, details: unknown) => void } | null,
+    linkAccountCallbacks: null as {
+      onSuccess?: unknown;
+      onError?: (code: string, details: unknown) => void;
+    } | null,
     /** Every `linkTwitter()` Privy's guard let through: the count, and the user of the render each came from. */
     linkTwitterCalls: 0,
     linkTwitterRenders: [] as Array<string | undefined>,
@@ -173,7 +180,9 @@ const fixture = vi.hoisted(() => {
        * What `loginWithSiwe` resolves, and what it does to the fixture. Set per case; a case
        * that needs the page to commit before the login answers returns a promise.
        */
-      onLogin: (() => ({ id: "", linkedAccounts: [] })) as () => FluentLinkXPrivyUser | Promise<FluentLinkXPrivyUser>,
+      onLogin: (() => ({ id: "", linkedAccounts: [] })) as () =>
+        | FluentLinkXPrivyUser
+        | Promise<FluentLinkXPrivyUser>,
     },
     /**
      * What the connect dialog's embedded-wallet creation does. Set per case; the default
@@ -297,7 +306,7 @@ vi.mock("@privy-io/react-auth", async () => {
      * navigation to X and resolves once it has. The fixture is read when the hook runs, not
      * when the function is called, so a `linkX()` that kept the `linkTwitter` of the render it
      * started on — before SIWE signed anybody in — is refused exactly as the real SDK refuses
-     * it, which is the bug the adapter's call-time read exists to prevent.
+     * it, which the adapter's call-time read avoids.
      */
     useLinkAccount: (callbacks?: {
       onSuccess?: unknown;
@@ -310,7 +319,9 @@ vi.mock("@privy-io/react-auth", async () => {
         linkTwitter: async () => {
           if (!authenticatedAtRender) {
             fixture.journal.push("linkTwitter:must_be_authenticated");
-            fixture.linkAccountCallbacks?.onError?.("must_be_authenticated", { linkMethod: "twitter" });
+            fixture.linkAccountCallbacks?.onError?.("must_be_authenticated", {
+              linkMethod: "twitter",
+            });
             throw new Error("User must be authenticated before linking an account.");
           }
           fixture.linkTwitterCalls += 1;
@@ -356,13 +367,20 @@ vi.mock("@privy-io/react-auth", async () => {
 
 vi.mock("@reown/appkit/react", () => ({
   useAppKit: () => ({ open: async () => {} }),
-  createAppKit: ({ adapters }: { adapters: Array<{
-    syncConnection(params: { id: string; chainId: number }): Promise<{ address?: string }>;
-    syncConnections(): Promise<void>;
-  }> }) => {
+  createAppKit: ({
+    adapters,
+  }: {
+    adapters: Array<{
+      syncConnection(params: { id: string; chainId: number }): Promise<{ address?: string }>;
+      syncConnections(): Promise<void>;
+    }>;
+  }) => {
     // Match AppKit's saved-connection sync before its aggregate reconnect pass.
     fixture.reownStartup = Promise.resolve().then(async () => {
-      fixture.reownSavedConnection = await adapters[0]!.syncConnection({ id: "io.metamask", chainId: 20994 });
+      fixture.reownSavedConnection = await adapters[0]!.syncConnection({
+        id: "io.metamask",
+        chainId: 20994,
+      });
       await adapters[0]!.syncConnections();
     });
   },
@@ -376,48 +394,69 @@ vi.mock("@reown/appkit-adapter-wagmi", async () => {
   return {
     WagmiAdapter: class {
       wagmiConfig;
-      constructor(options: { networks: readonly [import("viem").Chain, ...import("viem").Chain[]]; ssr: boolean }) {
+      constructor(options: {
+        networks: readonly [import("viem").Chain, ...import("viem").Chain[]];
+        ssr: boolean;
+      }) {
         const saved = new Map<string, string>();
         const address = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed" as const;
         this.wagmiConfig = createConfig({
-          ssr: options.ssr, chains: options.networks,
-          transports: Object.fromEntries(options.networks.map(chain => [chain.id, http()])),
+          ssr: options.ssr,
+          chains: options.networks,
+          transports: Object.fromEntries(options.networks.map((chain) => [chain.id, http()])),
           multiInjectedProviderDiscovery: false,
-          storage: createStorage({ storage: {
-            getItem: async key => saved.get(key) ?? null,
-            setItem: (key, value) => { saved.set(key, value); },
-            removeItem: key => { saved.delete(key); },
-          } }),
-          connectors: [params => {
-            const connector = mock({ accounts: [address] })(params);
-            return {
-              ...connector, id: "io.metamask", type: "injected",
-              isAuthorized: async () => true,
-              getAccounts: async () => [address],
-              connect: async (parameters) => {
-                fixture.reownConnect();
-                return connector.connect(parameters);
+          storage: createStorage({
+            storage: {
+              getItem: async (key) => saved.get(key) ?? null,
+              setItem: (key, value) => {
+                saved.set(key, value);
               },
-            };
-          }],
+              removeItem: (key) => {
+                saved.delete(key);
+              },
+            },
+          }),
+          connectors: [
+            (params) => {
+              const connector = mock({ accounts: [address] })(params);
+              return {
+                ...connector,
+                id: "io.metamask",
+                type: "injected",
+                isAuthorized: async () => true,
+                getAccounts: async () => [address],
+                connect: async (parameters) => {
+                  fixture.reownConnect();
+                  return connector.connect(parameters);
+                },
+              };
+            },
+          ],
         });
         // Persisted state only: no connected in-memory wallet or wallet prop on return.
         void this.wagmiConfig.storage!.setItem("store", {
           // wagmi versions persisted state by its package major version.
           version: Number.parseInt(version.split(".")[0]!, 10),
           state: {
-            chainId: options.networks[0].id, current: "outgoing-page",
-            connections: new Map([["outgoing-page", {
-              accounts: [address], chainId: options.networks[0].id,
-              connector: { id: "io.metamask", type: "injected", uid: "outgoing-page" },
-            }]]),
+            chainId: options.networks[0].id,
+            current: "outgoing-page",
+            connections: new Map([
+              [
+                "outgoing-page",
+                {
+                  accounts: [address],
+                  chainId: options.networks[0].id,
+                  connector: { id: "io.metamask", type: "injected", uid: "outgoing-page" },
+                },
+              ],
+            ]),
           },
         });
         fixture.reownConfig = this.wagmiConfig;
       }
       async syncConnection({ id }: { id: string }) {
-        const connection = getConnections(this.wagmiConfig).find(c => c.connector.id === id);
-        const provider = await this.wagmiConfig.connectors.find(c => c.id === id)?.getProvider();
+        const connection = getConnections(this.wagmiConfig).find((c) => c.connector.id === id);
+        const provider = await this.wagmiConfig.connectors.find((c) => c.id === id)?.getProvider();
         return { address: connection?.accounts[0], chainId: connection?.chainId, provider };
       }
     },
@@ -426,49 +465,52 @@ vi.mock("@reown/appkit-adapter-wagmi", async () => {
 
 vi.mock("./reownAppKit", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./reownAppKit")>();
-  return ({
-  REOWN_PROJECT_ID: "test",
-  reownConfigured: true,
-  ReownProvider: (props: import("react").ComponentProps<typeof actual.ReownProvider>) =>
-    fixture.realReown ? <actual.ReownProvider {...props} /> : props.children,
-  // The external wallet as wagmi reports it: an address first, its client a commit later. The
-  // client signs — `personal_sign` for SIWE, typed data for the Fluent token's challenge — and
-  // records the account it was asked to sign with.
-  useReownWallet: () => {
-    if (fixture.realReown) return actual.useReownWallet();
-    const { connected, address, hasClient } = fixture.wallet;
-    return {
-      configured: true,
-      connected,
-      address,
-      chainId: TESTNET_CHAIN_ID,
-      walletClient:
-        connected && address && hasClient
-          ? {
-              account: { address },
-              signMessage: async ({ account, message }: { account: string; message: string }) => {
-                fixture.wallet.signMessageCalls.push({ account, message });
-                fixture.journal.push("sign");
-                return fixture.wallet.onSignMessage();
-              },
-              signTypedData: async () => {
-                fixture.wallet.signTypedDataCalls += 1;
-                fixture.journal.push("signChallenge");
-                return fixture.wallet.onSignTypedData();
-              },
-            }
-          : undefined,
-      reconnecting: fixture.wallet.reconnecting,
-      open: () => {},
-      choices: [],
-      connectChoice: async () => {},
-      disconnect: () => {
-        fixture.wallet.disconnectCalls += 1;
-      },
-      switchChain: async () => {},
-    };
-  },
-});
+  return {
+    REOWN_PROJECT_ID: "test",
+    reownConfigured: true,
+    ReownProvider: (props: import("react").ComponentProps<typeof actual.ReownProvider>) =>
+      fixture.realReown ? <actual.ReownProvider {...props} /> : props.children,
+    // The external wallet as wagmi reports it: an address first, its client a commit later. The
+    // client signs — `personal_sign` for SIWE, typed data for the Fluent token's challenge — and
+    // records the account it was asked to sign with.
+    useReownWallet: () => {
+      // biome-ignore lint/correctness/useHookAtTopLevel: fixture.realReown is set before a test's first render and never changes during it, so every render calls the same hooks
+      if (fixture.realReown) return actual.useReownWallet();
+      const { connected, address, hasClient } = fixture.wallet;
+      return {
+        configured: true,
+        connected,
+        address,
+        chainId: TESTNET_CHAIN_ID,
+        walletClient:
+          connected && address && hasClient
+            ? {
+                account: { address },
+                getChainId: async () => TESTNET_CHAIN_ID,
+                getAddresses: async () => [address],
+                signMessage: async ({ account, message }: { account: string; message: string }) => {
+                  fixture.wallet.signMessageCalls.push({ account, message });
+                  fixture.journal.push("sign");
+                  return fixture.wallet.onSignMessage();
+                },
+                signTypedData: async () => {
+                  fixture.wallet.signTypedDataCalls += 1;
+                  fixture.journal.push("signChallenge");
+                  return fixture.wallet.onSignTypedData();
+                },
+              }
+            : undefined,
+        reconnecting: fixture.wallet.reconnecting,
+        open: () => {},
+        choices: [],
+        connectChoice: async () => {},
+        disconnect: () => {
+          fixture.wallet.disconnectCalls += 1;
+        },
+        switchChain: async () => {},
+      };
+    },
+  };
 });
 
 vi.mock("./zerodevSession", async (importOriginal) => ({
@@ -496,16 +538,17 @@ vi.mock("./zerodevSession", async (importOriginal) => ({
 vi.mock("../core/settingsClient", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../core/settingsClient")>()),
   // Not what this file is about: a controller that never answers would keep the widget asking.
-  createFluentSettingsClient: () => ({
-    read: async () => {
-      throw new FluentSettingsError("internal", "unreachable", 500);
-    },
-    patch: async () => {
-      throw new FluentSettingsError("internal", "unreachable", 500);
-    },
-    putToken: async () => {},
-    deleteToken: async () => {},
-  } as unknown as { read: () => Promise<FluentUserSettings> }),
+  createFluentSettingsClient: () =>
+    ({
+      read: async () => {
+        throw new FluentSettingsError("internal", "unreachable", 500);
+      },
+      patch: async () => {
+        throw new FluentSettingsError("internal", "unreachable", 500);
+      },
+      putToken: async () => {},
+      deleteToken: async () => {},
+    }) as unknown as { read: () => Promise<FluentUserSettings> },
 }));
 
 const { FluentWidget } = await import("./FluentWidget");
@@ -517,6 +560,8 @@ const CONFIG: FluentWidgetConfig = {
   appId: "app_00000000000000000000000000000000",
   privyClientId: "client-test",
   network: "testnet",
+  // The passkey is not on by default; the no-reload sign-in cases below drive its button.
+  enabledAuthMethods: ["google", "email", "passkey"],
   reputationEnabled: false,
   disableAnalytics: true,
 };
@@ -526,7 +571,8 @@ const wire = {
   identityPosts: [] as Array<{ url: string; init: RequestInit }>,
   profilePosts: 0,
   profileResponse: () => jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: null }),
-  identityResponse: (): Response | Promise<Response> => jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT }),
+  identityResponse: (): Response | Promise<Response> =>
+    jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT }),
   /** The Fluent token's two families: a Fluent ID's Privy exchange, a wallet's challenge. */
   privyExchanges: 0,
   challenges: 0,
@@ -620,7 +666,18 @@ function renderWidget(options: { withHook: boolean; debug?: boolean; withDemo?: 
       onSessionChange={(session) => {
         sessionChanges.push(session);
       }}
-      renderHome={(ctx) => options.withDemo ? <><ContextProbe /><AuthPanel ctx={ctx} /></> : (options.withHook ? <HookProbe /> : <ContextProbe />)}
+      renderHome={(ctx) =>
+        options.withDemo ? (
+          <>
+            <ContextProbe />
+            <AuthPanel ctx={ctx} />
+          </>
+        ) : options.withHook ? (
+          <HookProbe />
+        ) : (
+          <ContextProbe />
+        )
+      }
     />
   );
   const result = render(element());
@@ -651,7 +708,11 @@ function seedMarker(raw: string) {
 /** Where `useAuthToken` keeps the wallet's refresh credential: keyed on `wallet:<lowercased>`. */
 function walletRefreshCredentialKey(address: string = EOA): string {
   return refreshCredentialStorageKey(
-    authTokenCacheKey({ publicApiUrl: PUBLIC_API_URL, appId: CONFIG.appId, subject: `wallet:${address.toLowerCase()}` }),
+    authTokenCacheKey({
+      publicApiUrl: PUBLIC_API_URL,
+      appId: CONFIG.appId,
+      subject: `wallet:${address.toLowerCase()}`,
+    }),
   );
 }
 
@@ -659,7 +720,11 @@ function walletRefreshCredentialKey(address: string = EOA): string {
 function seedWalletRefreshCredential(address: string = EOA) {
   window.localStorage.setItem(
     walletRefreshCredentialKey(address),
-    JSON.stringify({ v: 1, refreshToken: "wallet-refresh", refreshExpiresAt: Math.floor(Date.now() / 1000) + 30 * 24 * 3600 }),
+    JSON.stringify({
+      v: 1,
+      refreshToken: "wallet-refresh",
+      refreshExpiresAt: Math.floor(Date.now() / 1000) + 30 * 24 * 3600,
+    }),
   );
 }
 
@@ -700,7 +765,7 @@ function expectNoSiwe() {
 }
 
 /**
- * Nothing about the Fluent user changed (criterion 2): the connected account is still the
+ * Nothing about the Fluent user changed: the connected account is still the
  * wallet, no Fluent session was created or set, no Privy-auth exchange ran, no refresh family
  * was revoked, and the wallet was not disconnected — which is to say neither the direct-auth
  * exchange nor `handleDisconnect` ran, observed by what each would have done.
@@ -722,7 +787,8 @@ beforeEach(() => {
   window.sessionStorage.clear();
   wire.identityPosts = [];
   wire.profilePosts = 0;
-  wire.profileResponse = () => jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: null });
+  wire.profileResponse = () =>
+    jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: null });
   wire.identityResponse = () =>
     jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
   wire.privyExchanges = 0;
@@ -874,7 +940,13 @@ function walletEntry(address: string) {
 
 /** A Privy embedded wallet entry, marked as Privy marks one: `walletClientType: "privy"`. */
 function embeddedWalletEntry(address: string) {
-  return { type: "wallet", chainType: "ethereum", address, walletClientType: "privy", connectorType: "embedded" };
+  return {
+    type: "wallet",
+    chainType: "ethereum",
+    address,
+    walletClientType: "privy",
+    connectorType: "embedded",
+  };
 }
 
 /**
@@ -908,10 +980,11 @@ function connectWallet(address: string = EOA, options: { hasClient?: boolean } =
 }
 
 /**
- * Privy reports the user FLU-1555's `linkX()` leaves behind — "the linked user": one Privy user
- * holding the external wallet SIWE signed in, the OAuth account linked to it, and the embedded
- * wallet Privy attaches once anything creates one. This is what an X (or Google) sign-in
- * resolves to afterwards, on any browser, and what FLU-1574 is about.
+ * Privy reports the user a wallet user's `linkX()` leaves behind — "the linked user": one Privy
+ * user holding the external wallet SIWE signed in, the OAuth account linked to it, and the
+ * embedded wallet Privy attaches once anything creates one. This is what an X (or Google)
+ * sign-in resolves to afterwards, on any browser, and a Fluent ID sign-in must still complete
+ * for it.
  */
 function privyRestoresLinkedUser(
   options: { provider?: InlineOAuthProvider; embeddedWallet?: boolean; address?: string } = {},
@@ -946,12 +1019,21 @@ function seedDialogSignIn(
   if (inline !== null) window.sessionStorage.setItem(INLINE_OAUTH_KEY, inline);
 }
 
-/** The dialog's error line, or `null` while it shows none. */
+/**
+ * The error the dialog raised, read off the toast it slides in, or `null` while none is open.
+ * A toast on its way out still sits in the page for its exit, so only open ones count.
+ */
 function dialogError(): string | null {
-  return screen.queryByRole("alert")?.textContent ?? null;
+  const titles = document.querySelectorAll(
+    '[data-slot="toast"]:not([data-ending-style]) [data-slot="toast-title"]',
+  );
+  return titles[titles.length - 1]?.textContent ?? null;
 }
 
-/** What the dialog shows while it waits for the account: the hang FLU-1574 is about. */
+/**
+ * What the dialog shows while it waits for the account. Staying on it is the hang an X sign-in
+ * to the linked user must not end in.
+ */
 function preparingYourAccount(): boolean {
   return screen.queryAllByText("Preparing your account.").length > 0;
 }
@@ -972,7 +1054,6 @@ function expectNoFluentIdMade() {
   expect(fixture.journal).not.toContain("createWallet");
   expect(fixture.zerodevRefreshCalls).toBe(0);
 }
-
 
 /**
  * Let React commit whatever is waiting, repeatedly.
@@ -1006,9 +1087,12 @@ async function flushUntil(done: () => boolean, rounds = 25): Promise<void> {
 async function linkXNow(): Promise<FluentLinkXResult> {
   let answer: FluentLinkXResult | null = null;
   const pending = probe.linkX();
-  void pending.then((result) => {
-    answer = result;
-  }, () => undefined);
+  void pending.then(
+    (result) => {
+      answer = result;
+    },
+    () => undefined,
+  );
   await flushUntil(() => answer !== null);
   return pending;
 }
@@ -1046,7 +1130,10 @@ async function refusalOf(pending: Promise<unknown>): Promise<FluentAuthError> {
 }
 
 /** A `linkX()` left in flight, so a case can assert what it did *not* do yet. */
-function linkXInFlight(): { settled: () => FluentLinkXResult | null; pending: Promise<FluentLinkXResult> } {
+function linkXInFlight(): {
+  settled: () => FluentLinkXResult | null;
+  pending: Promise<FluentLinkXResult>;
+} {
   let answer: FluentLinkXResult | null = null;
   const pending = probe.linkX();
   void pending.then(
@@ -1058,16 +1145,33 @@ function linkXInFlight(): { settled: () => FluentLinkXResult | null; pending: Pr
   return { settled: () => answer, pending };
 }
 
+/** The render context's avatar as `useFluentWidget()` returns it inside the widget, or `none`. */
+function AvatarFromHook() {
+  const { userAvatarUrl } = useFluentWidget();
+  return <span data-testid="hook-avatar">{userAvatarUrl ?? "none"}</span>;
+}
+
+/** The X and Google display names, `none` for one Privy does not give. */
+const names = (x?: string, google?: string) => `${x ?? "none"}/${google ?? "none"}`;
+
+/** The names, X handle and avatar as `useFluentWidget()` returns them inside the widget. */
+function NamesFromHook() {
+  const { userXDisplayName, userXHandle, userGoogleName, userAvatarUrl } = useFluentWidget();
+  return (
+    <>
+      <span data-testid="hook-names">{names(userXDisplayName, userGoogleName)}</span>
+      <span data-testid="hook-handle">{userXHandle ?? "none"}</span>
+      {/* The avatar reads the Privy user through the same gate the names do. */}
+      <span data-testid="hook-avatar">{userAvatarUrl ?? "none"}</span>
+    </>
+  );
+}
+
 describe("linkX(): a user who already has X", () => {
   it("exports the displayed X avatar to renderPage and the custom button", () => {
     seedSession();
     fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }];
     fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
-
-    function AvatarFromHook() {
-      const { userAvatarUrl } = useFluentWidget();
-      return <span data-testid="hook-avatar">{userAvatarUrl}</span>;
-    }
 
     render(
       <FluentWidget
@@ -1098,11 +1202,6 @@ describe("linkX(): a user who already has X", () => {
     seedSession();
     fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }];
     fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
-
-    function AvatarFromHook() {
-      const { userAvatarUrl } = useFluentWidget();
-      return <span data-testid="hook-avatar">{userAvatarUrl ?? "none"}</span>;
-    }
 
     render(
       <FluentWidget
@@ -1136,7 +1235,8 @@ describe("linkX(): a user who already has X", () => {
 
   it("authenticates the POST with the Fluent token getAuthToken() minted", async () => {
     seedSession();
-    const token = (fixture.identityTokens.value = fixture.mintIdentityToken(true));
+    const token = fixture.mintIdentityToken(true);
+    fixture.identityTokens.value = token;
     renderWidget({ withHook: false });
 
     await linkXNow();
@@ -1154,30 +1254,21 @@ describe("linkX(): a user who already has X", () => {
 describe("the names the signed-in person is known by", () => {
   /** The three places a host reads the render context from, as one string each. */
   function renderNames(config: FluentWidgetConfig = CONFIG) {
-    const names = (x?: string, google?: string) => `${x ?? "none"}/${google ?? "none"}`;
-
-    function NamesFromHook() {
-      const { userXDisplayName, userGoogleName, userAvatarUrl } = useFluentWidget();
-      return (
-        <>
-          <span data-testid="hook-names">{names(userXDisplayName, userGoogleName)}</span>
-          {/* The avatar reads the Privy user through the same gate the names do. */}
-          <span data-testid="hook-avatar">{userAvatarUrl ?? "none"}</span>
-        </>
-      );
-    }
-
     return render(
       <FluentWidget
         config={config}
         mode="page"
         connectButton={false}
-        renderConnectButton={({ userXDisplayName, userGoogleName }) => (
-          <span data-testid="button-names">{names(userXDisplayName, userGoogleName)}</span>
+        renderConnectButton={({ userXDisplayName, userXHandle, userGoogleName }) => (
+          <>
+            <span data-testid="button-names">{names(userXDisplayName, userGoogleName)}</span>
+            <span data-testid="button-handle">{userXHandle ?? "none"}</span>
+          </>
         )}
-        renderPage={({ userXDisplayName, userGoogleName }) => (
+        renderPage={({ userXDisplayName, userXHandle, userGoogleName }) => (
           <>
             <span data-testid="page-names">{names(userXDisplayName, userGoogleName)}</span>
+            <span data-testid="page-handle">{userXHandle ?? "none"}</span>
             <NamesFromHook />
             {/* The widget account, so the External wallet case can say which one is displayed. */}
             <ContextProbe />
@@ -1189,6 +1280,12 @@ describe("the names the signed-in person is known by", () => {
 
   function readNames(): string[] {
     return ["button-names", "page-names", "hook-names"].map(
+      (id) => screen.getByTestId(id).textContent ?? "",
+    );
+  }
+
+  function readHandles(): string[] {
+    return ["button-handle", "page-handle", "hook-handle"].map(
       (id) => screen.getByTestId(id).textContent ?? "",
     );
   }
@@ -1215,6 +1312,38 @@ describe("the names the signed-in person is known by", () => {
     expect(readNames()).toEqual(["Fluent/none", "Fluent/none", "Fluent/none"]);
   });
 
+  it("exports the X handle to renderPage, the hook and the custom button", () => {
+    seedSession();
+    fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }];
+    fixture.privy.twitterName = "Fluent";
+    fixture.privy.twitterHandle = "fluentxyz";
+
+    renderNames();
+
+    expect(readHandles()).toEqual(["fluentxyz", "fluentxyz", "fluentxyz"]);
+  });
+
+  it("leaves the X handle absent when X reports a name and no handle", () => {
+    seedSession();
+    fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }];
+    fixture.privy.twitterName = "Fluent";
+
+    renderNames();
+
+    expect(readHandles()).toEqual(["none", "none", "none"]);
+  });
+
+  it("keeps the X handle when the App forces its default logo", () => {
+    seedSession();
+    fixture.privy.twitterHandle = "fluentxyz";
+    fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
+
+    renderNames({ ...CONFIG, avatar: { forceDefault: true, defaultLogoUrl: "/logo.svg" } });
+
+    expect(readHandles()).toEqual(["fluentxyz", "fluentxyz", "fluentxyz"]);
+    expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
+  });
+
   it("leaves both absent when X reports no name and no Google account is linked", () => {
     seedSession();
     fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }];
@@ -1230,11 +1359,6 @@ describe("the names the signed-in person is known by", () => {
     seedSession();
     fixture.privy.twitterName = "Fluent";
     fixture.privy.googleName = "Fluent Labs";
-
-    function AvatarFromHook() {
-      const { userAvatarUrl } = useFluentWidget();
-      return <span data-testid="hook-avatar">{userAvatarUrl ?? "none"}</span>;
-    }
 
     fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
     render(
@@ -1255,12 +1379,13 @@ describe("the names the signed-in person is known by", () => {
     expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
   });
 
-  it("omits both, and the avatar with them, while an External wallet is the displayed account", async () => {
+  it("omits the names, and the X handle and the avatar with them, while an External wallet is the displayed account", async () => {
     // Connecting a wallet signs nobody out of Privy: the user this page holds still carries
-    // the names and the picture, and the header shows the wallet's address — so without the
-    // displayed-account gate all three would describe somebody else.
+    // the names, the handle and the picture, and the header shows the wallet's address — so
+    // without the displayed-account gate all of them would describe somebody else.
     connectWallet();
     fixture.privy.twitterName = "Fluent";
+    fixture.privy.twitterHandle = "fluentxyz";
     fixture.privy.googleName = "Fluent Labs";
     fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
 
@@ -1269,6 +1394,49 @@ describe("the names the signed-in person is known by", () => {
 
     expect(probe.account?.type).toBe("eoa");
     expect(readNames()).toEqual(["none/none", "none/none", "none/none"]);
+    expect(readHandles()).toEqual(["none", "none", "none"]);
+    expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
+  });
+
+  it("omits them while the stored session is another person's than the Privy user", async () => {
+    // A login as another person on a page that still stores the last one's session: Privy
+    // reports the new user before their Signer is loaded, the session is replaced only after
+    // it, and until then `session.account.address` is the last person's.
+    seedSession(OTHER_PRIVY_USER);
+    fixture.smartAccountReady = false;
+    fixture.embeddedWalletCount = 0;
+    fixture.privy.linkedAccounts = [{ type: "twitter_oauth" }, { type: "google_oauth" }];
+    fixture.privy.twitterName = "Fluent";
+    fixture.privy.twitterHandle = "fluentxyz";
+    fixture.privy.googleName = "Fluent Labs";
+    fixture.privy.twitterAvatarUrl = "https://pbs.twimg.com/avatar_normal.jpg";
+
+    render(
+      <FluentWidget
+        config={CONFIG}
+        mode="page"
+        connectButton={false}
+        renderConnectButton={({ userXDisplayName, userXHandle, userGoogleName }) => (
+          <>
+            <span data-testid="button-names">{names(userXDisplayName, userGoogleName)}</span>
+            <span data-testid="button-handle">{userXHandle ?? "none"}</span>
+          </>
+        )}
+        renderPage={({ session, userXDisplayName, userXHandle, userGoogleName }) => (
+          <>
+            <span data-testid="page-session">{session?.account.address ?? "none"}</span>
+            <span data-testid="page-names">{names(userXDisplayName, userGoogleName)}</span>
+            <span data-testid="page-handle">{userXHandle ?? "none"}</span>
+            <NamesFromHook />
+          </>
+        )}
+      />,
+    );
+    await flush();
+
+    expect(screen.getByTestId("page-session").textContent).toBe(SMART_ACCOUNT);
+    expect(readNames()).toEqual(["none/none", "none/none", "none/none"]);
+    expect(readHandles()).toEqual(["none", "none", "none"]);
     expect(screen.getByTestId("hook-avatar").textContent).toBe("none");
   });
 });
@@ -1614,10 +1782,19 @@ describe("linkX(): an external wallet signs in to Privy first", () => {
     // The order, and what each step was handed. Privy's message is generated for the EIP-55
     // form of the address on the widget's chain; the wallet signs exactly that message with the
     // connected account; the login gets the message and the signature and nothing else; then
-    // the wallet signs the challenge that mints its Fluent token; and only then come FLU-1552's
+    // the wallet signs the challenge that mints its Fluent token; and only then come the X link's
     // steps, with the user SIWE signed in as the marker's subject.
-    expect(fixture.journal).toEqual(["generateSiweMessage", "sign", "loginWithSiwe", "signChallenge", "marker", "linkTwitter"]);
-    expect(fixture.siwe.generateCalls).toEqual([{ address: EOA_CHECKSUM, chainId: `eip155:${TESTNET_CHAIN_ID}` }]);
+    expect(fixture.journal).toEqual([
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "signChallenge",
+      "marker",
+      "linkTwitter",
+    ]);
+    expect(fixture.siwe.generateCalls).toEqual([
+      { address: EOA_CHECKSUM, chainId: `eip155:${TESTNET_CHAIN_ID}` },
+    ]);
     expect(fixture.wallet.signMessageCalls).toHaveLength(1);
     expect(fixture.wallet.signMessageCalls[0]?.message).toBe(SIWE_MESSAGE);
     expect(fixture.wallet.signMessageCalls[0]?.account.toLowerCase()).toBe(EOA);
@@ -1666,7 +1843,11 @@ describe("linkX(): an external wallet signs in to Privy first", () => {
     expect(
       window.localStorage.getItem(
         refreshCredentialStorageKey(
-          authTokenCacheKey({ publicApiUrl: PUBLIC_API_URL, appId: CONFIG.appId, subject: `privy:${WALLET_PRIVY_USER}` }),
+          authTokenCacheKey({
+            publicApiUrl: PUBLIC_API_URL,
+            appId: CONFIG.appId,
+            subject: `privy:${WALLET_PRIVY_USER}`,
+          }),
         ),
       ),
     ).toBeNull();
@@ -1773,8 +1954,17 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     await flushUntil(() => call.settled() !== null);
 
     await expect(call.pending).resolves.toEqual({ status: "redirecting" });
-    expect(fixture.journal).toEqual(["logout", "generateSiweMessage", "sign", "loginWithSiwe", "marker", "linkTwitter"]);
-    expect(fixture.siwe.generateCalls).toEqual([{ address: EOA_CHECKSUM, chainId: `eip155:${TESTNET_CHAIN_ID}` }]);
+    expect(fixture.journal).toEqual([
+      "logout",
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "marker",
+      "linkTwitter",
+    ]);
+    expect(fixture.siwe.generateCalls).toEqual([
+      { address: EOA_CHECKSUM, chainId: `eip155:${TESTNET_CHAIN_ID}` },
+    ]);
     expect(JSON.parse(String(storedMarker())).subject).toBe(WALLET_PRIVY_USER);
     // The `wallet:<address>` token cache is as it was: the same bytes, no second challenge, no
     // revoke — the logout ended nothing of the wallet's — and the wallet is still connected.
@@ -1807,18 +1997,26 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     await flushUntil(() => call.settled() !== null);
 
     await expect(call.pending).resolves.toEqual({ status: "redirecting" });
-    expect(fixture.journal).toEqual(["logout", "generateSiweMessage", "sign", "loginWithSiwe", "signChallenge", "marker", "linkTwitter"]);
+    expect(fixture.journal).toEqual([
+      "logout",
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "signChallenge",
+      "marker",
+      "linkTwitter",
+    ]);
     expect(fixture.refreshUserCalls).toBe(1);
     expect(wire.identityPosts).toHaveLength(0);
     expect(fixture.identityTokens.value).not.toBe(staleToken);
     expect(JSON.parse(String(storedMarker())).subject).toBe(WALLET_PRIVY_USER);
   });
 
-  it("rejects link_failed, signing nothing, on a page holding a Fluent session Privy has not restored yet", async () => {
+  it("rejects not_authenticated, signing nothing, on a page holding a Fluent session Privy has not restored yet", async () => {
     // The same Fluent ID's page a moment earlier: the stored session names them, Privy is still
-    // restoring, and the external wallet beside them already reads as `eoa`. The page has no
-    // SIWE to offer — signing the wallet in would put a second user under the Fluent ID's own
-    // session — so the call is refused where SIWE would have started.
+    // restoring, and the external wallet beside them is not the account. Signing the wallet in
+    // would put a second user under the Fluent ID's own session, so the call is refused as on
+    // any page whose account is not connected yet.
     seedSession(PRIVY_USER);
     privyRestoring();
     fixture.wallet.connected = true;
@@ -1826,11 +2024,11 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     fixture.smartAccountReady = false;
     renderWidget({ withHook: false });
     await flush();
-    expect(probe.account?.type).toBe("eoa");
+    expect(probe.account?.type).toBeUndefined();
 
     const error = await linkXRefusal();
 
-    expect(error.code).toBe("link_failed");
+    expect(error.code).toBe("not_authenticated");
     expect(fixture.logoutCalls).toBe(0);
     expectNoSiwe();
     expectNoWork();
@@ -1838,10 +2036,10 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     expect(sessionChanges).toEqual([]);
   });
 
-  it("rejects link_failed, calling neither logout nor any SIWE step, when the Fluent session names that user", async () => {
+  it("rejects not_authenticated, calling neither logout nor any SIWE step, when the Fluent session names that user", async () => {
     // A Fluent ID whose smart account is still arriving, with an external wallet connected
-    // beside it: the account reads as `eoa`, and the Privy session is the Fluent ID's. Signing
-    // it out from under the person is not this call's to do.
+    // beside it: the wallet is not the account, and the Privy session is the Fluent ID's.
+    // Signing it out from under the person is not this call's to do.
     seedSession(PRIVY_USER);
     fixture.privy.linkedAccounts = [{ type: "google_oauth" }, walletEntry(SIGNER)];
     fixture.wallet.connected = true;
@@ -1849,11 +2047,11 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
     fixture.smartAccountReady = false;
     renderWidget({ withHook: false });
     await flush();
-    expect(probe.account?.type).toBe("eoa");
+    expect(probe.account?.type).toBeUndefined();
 
     const error = await linkXRefusal();
 
-    expect(error.code).toBe("link_failed");
+    expect(error.code).toBe("not_authenticated");
     expect(fixture.logoutCalls).toBe(0);
     expectNoSiwe();
     expectNoWork();
@@ -1891,7 +2089,7 @@ describe("linkX(): a live Privy session that is not the connected wallet's", () 
   });
 
   /**
-   * Review round 4, R7: the bound covers Privy's `logout()` itself, not only the commit after
+   * The bound covers Privy's `logout()` itself, not only the commit after
    * it. Privy's logout awaits its own calls before it publishes anything, so one that never
    * resolves would otherwise hold the call open for good. And a logout that completes after
    * the bound changes nothing: the call has its answer, and nothing continues into SIWE.
@@ -1950,12 +2148,16 @@ describe("a Fluent ID with the connected wallet among its linked accounts", () =
   it("keeps its smart account, its signer and its session: owning the wallet alone makes no session SIWE's", async () => {
     // A signed-in Fluent ID — stored session naming the Privy user, smart account ready,
     // embedded signer — whose Privy user also holds the connected external wallet. The wallet
-    // guard reads the session before it masks anything: this is a Fluent ID's page, as before.
+    // guard reads the session before it masks anything: this is a Fluent ID's page.
     seedSession(PRIVY_USER);
     connectWallet(EOA);
     fixture.smartAccountReady = true;
     fixture.embeddedWalletCount = 1;
-    fixture.privy.linkedAccounts = [{ type: "google_oauth" }, embeddedWalletEntry(SIGNER), walletEntry(EOA)];
+    fixture.privy.linkedAccounts = [
+      { type: "google_oauth" },
+      embeddedWalletEntry(SIGNER),
+      walletEntry(EOA),
+    ];
     renderWidget({ withHook: false });
     await flush();
 
@@ -2056,11 +2258,17 @@ describe("linkX(): what SIWE can fail with, for a wallet user", () => {
     fixture.journal = [];
     fixture.siwe.onLogin = () => privySignedInBySiwe(EOA);
     await expect(linkXNow()).resolves.toEqual({ status: "redirecting" });
-    expect(fixture.journal).toEqual(["generateSiweMessage", "sign", "loginWithSiwe", "marker", "linkTwitter"]);
+    expect(fixture.journal).toEqual([
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "marker",
+      "linkTwitter",
+    ]);
   });
 
   /**
-   * Review round 3, R6: the same failed-ownership answer, with the returned user holding a Privy
+   * The same failed-ownership answer, with the returned user holding a Privy
    * embedded wallet — the one shape of Privy session the direct-auth effect would take for a
    * Fluent ID login. The session is logged out before the rejection settles, so the effect
    * never meets it: no kernel is built on that embedded wallet, no Fluent session is created or
@@ -2171,7 +2379,7 @@ describe("linkX(): what SIWE can fail with, for a wallet user", () => {
   });
 
   /**
-   * Review round 4, R7, on the failed-ownership path: the bound covers Privy's `logout()`
+   * On the failed-ownership path the bound covers Privy's `logout()`
    * itself. The rejected user holds an embedded wallet, and Privy has committed them, identity
    * token and all, so the guard is what keeps them from becoming a Fluent ID while the logout
    * is pending — and after the bound, while it still has not answered.
@@ -2235,10 +2443,10 @@ describe("linkX(): what SIWE can fail with, for a wallet user", () => {
   });
 
   /**
-   * Review round 4, standards: guarding the rejected SIWE user lasts until they are signed
+   * Guarding the rejected SIWE user lasts until they are signed
    * out, not for the life of the page. The same person — a Google account with an embedded
    * wallet, which is what a rejected SIWE user looks like — signing in afterwards the ordinary
-   * way is a Fluent ID login, and gets its session as it did before `linkX()` ever ran.
+   * way is a Fluent ID login, and gets its session as it does when `linkX()` never ran.
    */
   it("lets the rejected SIWE user sign in the ordinary way afterwards, as the Fluent ID they are", async () => {
     connectWallet(EOA);
@@ -2279,7 +2487,7 @@ describe("linkX(): what SIWE can fail with, for a wallet user", () => {
     await flushUntil(() => sessionChanges.length > 0);
 
     expect(sessionChanges).toHaveLength(1);
-    // The host receives the projection; the subject is the stored session's (FLU-1622).
+    // The host receives the projection (ADR 0005); its subject is the stored session's.
     const stored = JSON.parse(
       window.localStorage.getItem(FLUENT_WIDGET_SESSION_STORAGE_KEY) ?? "{}",
     ) as { user?: { id?: string } };
@@ -2292,7 +2500,7 @@ describe("linkX(): what SIWE can fail with, for a wallet user", () => {
 });
 
 describe("the wallet signs everything before the hop", () => {
-  // Criterion 13: the Fluent token's challenge is signed on the page that leaves for X, so the
+  // The Fluent token's challenge is signed on the page that leaves for X, so the
   // page that comes back renews the token from the stored refresh credential and opens the
   // wallet for nothing. The mint's place in the order is asserted on the hop cases above
   // (`signChallenge` before `marker`); here is the return, and the refusal.
@@ -2337,7 +2545,12 @@ describe("the wallet signs everything before the hop", () => {
 
     expect(error.code).toBe("user_rejected");
     // SIWE had run; the mint was the last step, and nothing came after it.
-    expect(fixture.journal).toEqual(["generateSiweMessage", "sign", "loginWithSiwe", "signChallenge"]);
+    expect(fixture.journal).toEqual([
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "signChallenge",
+    ]);
     expectNoWork();
     expect(storedMarker()).toBeNull();
     expect(fixture.logoutCalls).toBe(0);
@@ -2362,7 +2575,7 @@ describe("the wallet signs everything before the hop", () => {
 });
 
 describe("linkX(): Privy's SIWE steps and the wallet's prompt are bounded", () => {
-  // Criterion 14: a step that never answers is a `link_failed` after its bound, with a message
+  // A step that never answers is a `link_failed` after its bound, with a message
   // naming what an integrator can check — Privy's captcha, which the headless hook waits on
   // and this SDK does not mount during `linkX()`, or wallet login disabled on the Privy app —
   // and a step that answers late resumes nothing.
@@ -2390,56 +2603,59 @@ describe("linkX(): Privy's SIWE steps and the wallet's prompt are bounded", () =
       },
       ["generateSiweMessage", "sign", "loginWithSiwe"],
     ],
-  ])("fails link_failed, naming captcha, when %s never answers — and a late answer resumes nothing", async (_, hold, journal) => {
-    connectWallet(EOA);
-    privySignedOut();
-    hold();
-    const { rerenderWidget } = renderWidget({ withHook: false });
-    vi.useFakeTimers();
+  ])(
+    "fails link_failed, naming captcha, when %s never answers — and a late answer resumes nothing",
+    async (_, hold, journal) => {
+      connectWallet(EOA);
+      privySignedOut();
+      hold();
+      const { rerenderWidget } = renderWidget({ withHook: false });
+      vi.useFakeTimers();
 
-    const refusals: FluentAuthError[] = [];
-    const pending = probe.linkX().then(
-      () => undefined,
-      (err: FluentAuthError) => {
-        refusals.push(err);
-      },
-    );
-    await flushUntil(() => fixture.journal.length === journal.length);
-    expect(fixture.journal).toEqual(journal);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(SIWE_STEP_TIMEOUT_MS - 1);
-    });
-    expect(refusals).toHaveLength(0);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2);
-    });
-    await pending;
+      const refusals: FluentAuthError[] = [];
+      const pending = probe.linkX().then(
+        () => undefined,
+        (err: FluentAuthError) => {
+          refusals.push(err);
+        },
+      );
+      await flushUntil(() => fixture.journal.length === journal.length);
+      expect(fixture.journal).toEqual(journal);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SIWE_STEP_TIMEOUT_MS - 1);
+      });
+      expect(refusals).toHaveLength(0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2);
+      });
+      await pending;
 
-    expect(refusals).toHaveLength(1);
-    expect(refusals[0]).toBeInstanceOf(FluentAuthError);
-    expect(refusals[0]?.code).toBe("link_failed");
-    expect(refusals[0]?.message).toMatch(/captcha/);
-    expect(refusals[0]?.message).toMatch(/wallet login is disabled/);
-    expect(fixture.journal).toEqual(journal);
-    expectNoWork();
-    expect(storedMarker()).toBeNull();
-    expect(wire.challenges).toBe(0);
-    expectWalletUserUnchanged();
+      expect(refusals).toHaveLength(1);
+      expect(refusals[0]).toBeInstanceOf(FluentAuthError);
+      expect(refusals[0]?.code).toBe("link_failed");
+      expect(refusals[0]?.message).toMatch(/captcha/);
+      expect(refusals[0]?.message).toMatch(/wallet login is disabled/);
+      expect(fixture.journal).toEqual(journal);
+      expectNoWork();
+      expect(storedMarker()).toBeNull();
+      expect(wire.challenges).toBe(0);
+      expectWalletUserUnchanged();
 
-    // Privy answers late. The call that timed out is not resumed by it: no further step, no
-    // token, no marker, no redirect — and a user signed in late is a wallet's session here,
-    // never a Fluent ID.
-    release();
-    await act(async () => {
-      rerenderWidget();
-    });
-    await flush();
-    expect(fixture.journal).toEqual(journal);
-    expectNoWork();
-    expect(storedMarker()).toBeNull();
-    expect(wire.challenges).toBe(0);
-    expectWalletUserUnchanged();
-  });
+      // Privy answers late. The call that timed out is not resumed by it: no further step, no
+      // token, no marker, no redirect — and a user signed in late is a wallet's session here,
+      // never a Fluent ID.
+      release();
+      await act(async () => {
+        rerenderWidget();
+      });
+      await flush();
+      expect(fixture.journal).toEqual(journal);
+      expectNoWork();
+      expect(storedMarker()).toBeNull();
+      expect(wire.challenges).toBe(0);
+      expectWalletUserUnchanged();
+    },
+  );
 
   it("fails link_failed when the wallet never answers the signature prompt, after minutes rather than seconds", async () => {
     connectWallet(EOA);
@@ -2470,7 +2686,7 @@ describe("linkX(): Privy's SIWE steps and the wallet's prompt are bounded", () =
     expect(refusals[0]).toBeInstanceOf(FluentAuthError);
     expect(refusals[0]?.code).toBe("link_failed");
     expect(refusals[0]?.message).toMatch(/signature request/);
-    // The same diagnostic as Privy's steps (criterion 14): what an integrator can check.
+    // The same diagnostic as Privy's steps: what an integrator can check.
     expect(refusals[0]?.message).toMatch(/captcha/);
     expect(refusals[0]?.message).toMatch(/wallet login is disabled/);
     expect(fixture.siwe.loginCalls).toHaveLength(0);
@@ -2485,7 +2701,8 @@ describe("the auth demo reads the current X profile", () => {
   it("waits for the wallet client on load, then reads the existing X account without a stale signer error", async () => {
     connectWallet(EOA, { hasClient: false });
     privySignedOut();
-    wire.profileResponse = () => jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
+    wire.profileResponse = () =>
+      jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
     const { rerenderWidget } = renderWidget({ withHook: false, withDemo: true });
     await flush();
     expect(probe.account?.type).toBe("eoa");
@@ -2495,7 +2712,9 @@ describe("the auth demo reads the current X profile", () => {
     expect(screen.queryByText(/External wallet has no signer/)).toBeNull();
 
     fixture.wallet.hasClient = true;
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     await waitFor(() => expect(screen.getByText(`✓ @${X_ACCOUNT.handle}`)).toBeTruthy());
     expect(probe.account?.executionReady).toBe(true);
     expect(wire.profilePosts).toBe(1);
@@ -2509,7 +2728,8 @@ describe("the auth demo reads the current X profile", () => {
     connectWallet(EOA);
     privySignedOut();
     seedWalletRefreshCredential();
-    wire.profileResponse = () => jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
+    wire.profileResponse = () =>
+      jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
     renderWidget({ withHook: false, withDemo: true });
     await waitFor(() => expect(screen.getByText(`✓ @${X_ACCOUNT.handle}`)).toBeTruthy());
     expect(fetch).toHaveBeenCalledWith(
@@ -2525,20 +2745,25 @@ describe("the auth demo reads the current X profile", () => {
     privySignedInBySiwe(EOA, { hasX: true });
     seedWalletRefreshCredential();
     fixture.onRefreshUser = () => fixture.setIdentityToken(fixture.mintIdentityToken(true));
-    wire.identityResponse = () => jsonResponse({ code: "privy_wallet_mismatch", message: "Profile link refused" }, 403);
+    wire.identityResponse = () =>
+      jsonResponse({ code: "privy_wallet_mismatch", message: "Profile link refused" }, 403);
     renderWidget({ withHook: false, withDemo: true });
     await waitFor(() => expect(wire.profilePosts).toBe(1));
     fireEvent.click(screen.getByRole("button", { name: "Link X" }));
-    await waitFor(() => expect(screen.getByText(/link_failed:.*Profile link refused/)).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByText(/link_failed:.*Profile link refused/)).toBeTruthy(),
+    );
     await waitFor(() => expect(wire.profilePosts).toBe(2));
 
     let finishPost!: () => void;
-    wire.identityResponse = () => new Promise<Response>((resolve) => {
-      finishPost = () => {
-        wire.profileResponse = () => jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
-        resolve(jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT }));
-      };
-    });
+    wire.identityResponse = () =>
+      new Promise<Response>((resolve) => {
+        finishPost = () => {
+          wire.profileResponse = () =>
+            jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
+          resolve(jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT }));
+        };
+      });
     fireEvent.click(screen.getByRole("button", { name: "Link X" }));
     await waitFor(() => expect(wire.identityPosts).toHaveLength(2));
     expect(screen.queryByText(/Profile link refused/)).toBeNull();
@@ -2552,38 +2777,51 @@ describe("the auth demo reads the current X profile", () => {
 
 describe("the connect modal cannot create a wallet on a SIWE session", () => {
   // An OAuth return opens the real modal directly on its connecting screen. This exercises
-  // wallet creation independently of the sign-in method's logout gate (criterion 16).
+  // wallet creation independently of the sign-in method's logout gate.
   function seedConnectingModal() {
-    window.sessionStorage.setItem("fluent:inline-oauth:v1", JSON.stringify({
-      started: Date.now(), provider: "twitter",
-    }));
+    window.sessionStorage.setItem(
+      "fluent:inline-oauth:v1",
+      JSON.stringify({
+        started: Date.now(),
+        provider: "twitter",
+      }),
+    );
   }
 
-  it.each([true, false])("does not create an embedded wallet on a restored SIWE session (wallet connected: %s), then creates once for a real Fluent login", async (connected) => {
-    connectWallet(EOA);
-    fixture.wallet.connected = connected;
-    if (!connected) fixture.wallet.address = undefined;
-    privySignedInBySiwe(EOA);
-    seedConnectingModal();
-    const { rerenderWidget } = renderWidget({ withHook: false });
-    await flush();
-    expect(connectModalOpen()).toBe(true);
-    expect(fixture.journal).not.toContain("createWallet");
-    expect(wire.privyExchanges).toBe(0);
-    expect(sessionChanges).toEqual([]);
+  it.each([true, false])(
+    "does not create an embedded wallet on a restored SIWE session (wallet connected: %s), then creates once for a real Fluent login",
+    async (connected) => {
+      connectWallet(EOA);
+      fixture.wallet.connected = connected;
+      if (!connected) fixture.wallet.address = undefined;
+      privySignedInBySiwe(EOA);
+      seedConnectingModal();
+      const { rerenderWidget } = renderWidget({ withHook: false });
+      await flush();
+      expect(connectModalOpen()).toBe(true);
+      expect(fixture.journal).not.toContain("createWallet");
+      expect(wire.privyExchanges).toBe(0);
+      expect(sessionChanges).toEqual([]);
 
-    // The SIWE user is signed out; the following OAuth login has no external wallet.
-    privySignedOut();
-    await act(async () => { rerenderWidget(); });
-    fixture.privy.authenticated = true;
-    fixture.privy.userId = PRIVY_USER;
-    fixture.privy.linkedAccounts = [{ type: "google_oauth" }];
-    await act(async () => { rerenderWidget(); });
-    await flush();
-    expect(fixture.journal.filter((event) => event === "createWallet")).toHaveLength(1);
-    await act(async () => { rerenderWidget(); });
-    expect(fixture.journal.filter((event) => event === "createWallet")).toHaveLength(1);
-  });
+      // The SIWE user is signed out; the following OAuth login has no external wallet.
+      privySignedOut();
+      await act(async () => {
+        rerenderWidget();
+      });
+      fixture.privy.authenticated = true;
+      fixture.privy.userId = PRIVY_USER;
+      fixture.privy.linkedAccounts = [{ type: "google_oauth" }];
+      await act(async () => {
+        rerenderWidget();
+      });
+      await flush();
+      expect(fixture.journal.filter((event) => event === "createWallet")).toHaveLength(1);
+      await act(async () => {
+        rerenderWidget();
+      });
+      expect(fixture.journal.filter((event) => event === "createWallet")).toHaveLength(1);
+    },
+  );
 
   it("blocks wallet creation while SIWE is pending and while its rejected returned user awaits logout", async () => {
     connectWallet(EOA);
@@ -2591,8 +2829,14 @@ describe("the connect modal cannot create a wallet on a SIWE session", () => {
     seedConnectingModal();
     let finishLogin!: (user: FluentLinkXPrivyUser) => void;
     let finishLogout!: () => void;
-    fixture.siwe.onLogin = () => new Promise((resolve) => { finishLogin = resolve; });
-    fixture.onLogout = () => new Promise<void>((resolve) => { finishLogout = resolve; });
+    fixture.siwe.onLogin = () =>
+      new Promise((resolve) => {
+        finishLogin = resolve;
+      });
+    fixture.onLogout = () =>
+      new Promise<void>((resolve) => {
+        finishLogout = resolve;
+      });
     const { rerenderWidget } = renderWidget({ withHook: false });
     const pending = probe.linkX().catch((error: FluentAuthError) => error);
     await flushUntil(() => fixture.siwe.loginCalls.length === 1);
@@ -2601,21 +2845,27 @@ describe("the connect modal cannot create a wallet on a SIWE session", () => {
     fixture.privy.authenticated = true;
     fixture.privy.userId = WALLET_PRIVY_USER;
     fixture.privy.linkedAccounts = [{ type: "google_oauth" }];
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     await flush();
     expect(connectModalOpen()).toBe(true);
     expect(fixture.journal).not.toContain("createWallet");
 
     finishLogin({ id: WALLET_PRIVY_USER, linkedAccounts: [] });
     await flushUntil(() => fixture.logoutCalls === 1);
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     expect(fixture.journal).not.toContain("createWallet");
     expect(wire.privyExchanges).toBe(0);
     expect(sessionChanges).toEqual([]);
 
     privySignedOut();
     finishLogout();
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     await flush();
     expect(await pending).toMatchObject({ code: "link_failed" });
     expectWalletUserUnchanged();
@@ -2623,10 +2873,10 @@ describe("the connect modal cannot create a wallet on a SIWE session", () => {
 });
 
 describe("choosing a Fluent ID while the wallet's Privy session lives", () => {
-  // Criterion 12 (Senior Dev diff review, blocking): before this, a wallet user who had linked
-  // X and then chose a Fluent ID sign-in hit a dead end — the status said "Opening Fluent
-  // Connect ID", the intent stayed armed across reloads, and no modal opened, because the live
-  // Privy session was taken for a Fluent ID to complete and then refused as a wallet's.
+  // A wallet user who has linked X and then chooses a Fluent ID sign-in must not reach a dead
+  // end — the status saying "Opening Fluent Connect ID", the intent staying armed across
+  // reloads and no modal opening — which happens when the live Privy session is taken for a
+  // Fluent ID to complete and then refused as a wallet's.
 
   /** A wallet user who has linked X on this page, with the connect modal open on its choices. */
   async function walletUserAtTheConnectModal() {
@@ -2673,7 +2923,8 @@ describe("choosing a Fluent ID while the wallet's Privy session lives", () => {
     expect(window.localStorage.getItem(walletRefreshCredentialKey())).not.toBeNull();
 
     // The person closes the sign-in instead. The intent goes with it, and a remount — the
-    // reload the dead end used to survive — arms nothing, opens nothing and signs nobody in.
+    // reload where the dead end would otherwise survive — arms nothing, opens nothing and
+    // signs nobody in.
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await flush();
     expect(connectModalOpen()).toBe(false);
@@ -2714,54 +2965,56 @@ describe("choosing a Fluent ID while the wallet's Privy session lives", () => {
     expect(probe.account?.address).toBe(EOA);
   });
 
-  // Criterion 16 (review round 6, R9): the real modal is open on its methods before one is
-  // chosen, and calls its method right after `onFluentLogin` — `initOAuth` leaves the page — so
-  // opening the modal after the logout gates nothing. The method is what waits: on the logout,
-  // on its signed-out commit, and on the intent that the return needs.
+  // The real modal is open on its methods before one is chosen, and calls its method right
+  // after `onFluentLogin` (`initOAuth` leaves the page), so the method is what waits: on the
+  // logout, on its signed-out commit, and on the intent the return needs.
 
   it.each([
     ["Continue with X", "initOAuth:twitter"],
     ["Continue with passkey", "loginWithPasskey"],
-  ])("runs no Fluent method — %s — before the SIWE logout and its signed-out commit have finished, then runs it with the intent armed", async (label, method) => {
-    let releaseLogout!: () => void;
-    fixture.onLogout = () =>
-      new Promise<void>((resolve) => {
-        releaseLogout = resolve;
+  ])(
+    "runs no Fluent method — %s — before the SIWE logout and its signed-out commit have finished, then runs it with the intent armed",
+    async (label, method) => {
+      let releaseLogout!: () => void;
+      fixture.onLogout = () =>
+        new Promise<void>((resolve) => {
+          releaseLogout = resolve;
+        });
+      const { rerenderWidget } = await walletUserAtTheConnectModal();
+      fixture.journal = [];
+
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      await flushUntil(() => fixture.logoutCalls === 1);
+      await flush();
+      // Privy has been asked and has not answered: the method waits, and nothing is armed.
+      expect(fixture.journal).toEqual(["logout"]);
+      expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBeNull();
+      expect(window.sessionStorage.getItem(INLINE_OAUTH_KEY)).toBeNull();
+
+      // Privy's `logout()` resolves, but the commit that reports nobody has not happened yet.
+      releaseLogout();
+      await flush();
+      expect(fixture.journal).toEqual(["logout"]);
+      expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBeNull();
+
+      // The signed-out commit. The intent is armed first; only then does the method run.
+      privySignedOut();
+      await act(async () => {
+        rerenderWidget();
       });
-    const { rerenderWidget } = await walletUserAtTheConnectModal();
-    fixture.journal = [];
-
-    fireEvent.click(screen.getByRole("button", { name: label }));
-    await flushUntil(() => fixture.logoutCalls === 1);
-    await flush();
-    // Privy has been asked and has not answered: the method waits, and nothing is armed.
-    expect(fixture.journal).toEqual(["logout"]);
-    expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBeNull();
-    expect(window.sessionStorage.getItem(INLINE_OAUTH_KEY)).toBeNull();
-
-    // Privy's `logout()` resolves, but the commit that reports nobody has not happened yet.
-    releaseLogout();
-    await flush();
-    expect(fixture.journal).toEqual(["logout"]);
-    expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBeNull();
-
-    // The signed-out commit. The intent is armed first; only then does the method run.
-    privySignedOut();
-    await act(async () => {
-      rerenderWidget();
-    });
-    await flushUntil(() => fixture.journal.length === 3);
-    expect(fixture.journal).toEqual(["logout", "intent", method]);
-    expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBe("1");
-    expect(connectStatus()).toBe("Opening Fluent Connect ID");
-    // Only Privy was signed out: the wallet is connected, its session and token untouched.
-    expect(fixture.logoutCalls).toBe(1);
-    expect(fixture.wallet.disconnectCalls).toBe(0);
-    expect(sessionChanges).toEqual([]);
-    expect(wire.privyExchanges).toBe(0);
-    expect(wire.revokes).toBe(0);
-    expect(probe.account?.type).toBe("eoa");
-  });
+      await flushUntil(() => fixture.journal.length === 3);
+      expect(fixture.journal).toEqual(["logout", "intent", method]);
+      expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBe("1");
+      expect(connectStatus()).toBe("Opening Fluent Connect ID");
+      // Only Privy was signed out: the wallet is connected, its session and token untouched.
+      expect(fixture.logoutCalls).toBe(1);
+      expect(fixture.wallet.disconnectCalls).toBe(0);
+      expect(sessionChanges).toEqual([]);
+      expect(wire.privyExchanges).toBe(0);
+      expect(wire.revokes).toBe(0);
+      expect(probe.account?.type).toBe("eoa");
+    },
+  );
 
   it("opens the email step only once the SIWE logout has finished", async () => {
     let releaseLogout!: () => void;
@@ -2811,7 +3064,7 @@ describe("choosing a Fluent ID while the wallet's Privy session lives", () => {
 
     expect(fixture.journal).toEqual(["logout"]);
     expect(connectModalOpen()).toBe(true);
-    expect(screen.getByRole("alert").textContent).toMatch(/did not sign the previous session out/);
+    expect(dialogError()).toMatch(/did not sign the previous session out/);
     expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBeNull();
     expect(window.sessionStorage.getItem(INLINE_OAUTH_KEY)).toBeNull();
     expect(fixture.wallet.disconnectCalls).toBe(0);
@@ -3053,7 +3306,14 @@ describe("the return gate for a wallet user", () => {
     // And a fresh ask signs the wallet in. (The journal so far holds the seeded marker's write.)
     fixture.journal = [];
     await expect(linkXNow()).resolves.toEqual({ status: "redirecting" });
-    expect(fixture.journal).toEqual(["generateSiweMessage", "sign", "loginWithSiwe", "signChallenge", "marker", "linkTwitter"]);
+    expect(fixture.journal).toEqual([
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "signChallenge",
+      "marker",
+      "linkTwitter",
+    ]);
   });
 });
 
@@ -3087,7 +3347,15 @@ describe("a wallet user's Privy session never becomes a Fluent ID, whatever the 
     await flushUntil(() => call.settled() !== null);
 
     await expect(call.pending).resolves.toEqual({ status: "redirecting" });
-    expect(fixture.journal).toEqual(["logout", "generateSiweMessage", "sign", "loginWithSiwe", "signChallenge", "marker", "linkTwitter"]);
+    expect(fixture.journal).toEqual([
+      "logout",
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "signChallenge",
+      "marker",
+      "linkTwitter",
+    ]);
     expect(fixture.siwe.generateCalls[0]?.address).toBe(EOA_CHECKSUM);
     expect(JSON.parse(storedMarker() ?? "null")?.subject).toBe(WALLET_PRIVY_USER);
     expectWalletUserUnchanged();
@@ -3215,11 +3483,11 @@ describe("a wallet user's Privy session never becomes a Fluent ID, whatever the 
 });
 
 describe("a wallet user's Privy session is never a Fluent ID sign-in in flight", () => {
-  // Criterion 18 (real use, 2026-10-09). The account model read `privyAuthenticated` with no
-  // connected account as a Fluent ID whose smart account was on its way — `connecting` — which
-  // a wallet's SIWE session satisfied for as long as it lived once the connector reported no
-  // wallet: on the return from X before Reown had reconnected it, and after the person
-  // disconnected it. The session is the wallet's; without the wallet the page is disconnected.
+  // The account model must not read `privyAuthenticated` with no connected account as a Fluent
+  // ID whose smart account is on its way — `connecting` — which a wallet's SIWE session
+  // satisfies for as long as it lives once the connector reports no wallet: on the return from
+  // X before Reown has reconnected it, and after the person disconnects it. The session is the
+  // wallet's; without the wallet the page is disconnected.
 
   it("surfaces Privy's refusal on the return, keeps the wallet as the account with no pending state, and runs no second SIWE", async () => {
     // The page back from X: the marker in the tab, Privy restoring the wallet's user — without
@@ -3251,7 +3519,9 @@ describe("a wallet user's Privy session is never a Fluent ID sign-in in flight",
 
     // Privy's answer for the return: that X account belongs to another Privy user.
     await act(async () => {
-      fixture.linkAccountCallbacks?.onError?.("linked_to_another_user", { linkMethod: "twitter_oauth" });
+      fixture.linkAccountCallbacks?.onError?.("linked_to_another_user", {
+        linkMethod: "twitter_oauth",
+      });
     });
     await flushUntil(() => probe.hook?.status === "error");
 
@@ -3417,7 +3687,7 @@ describe("useLinkX, imported from the package root", () => {
 });
 
 /**
- * Criterion 17 (real use, 2026-10-09): every Privy call after SIWE is the signed-in render's.
+ * Every Privy call after SIWE is the signed-in render's.
  * In 2.25.0 a link method closes over the `authenticated` and `user` of the render that made
  * it, and the one `linkX()` started with on the wallet path — nobody signed in yet — answers
  * `onError(must_be_authenticated)` and goes nowhere; the fixture's `useLinkAccount` refuses the
@@ -3441,7 +3711,14 @@ describe("linkX(): the hop is Privy's of the render that published the signed-in
     // Privy's guard let the call through: it came from a render that had the user SIWE signed
     // in — never from the signed-out render the call started on — and the call waits for the
     // navigation rather than answering `redirecting` ahead of it.
-    expect(fixture.journal).toEqual(["generateSiweMessage", "sign", "loginWithSiwe", "signChallenge", "marker", "linkTwitter"]);
+    expect(fixture.journal).toEqual([
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "signChallenge",
+      "marker",
+      "linkTwitter",
+    ]);
     expect(fixture.linkTwitterRenders).toEqual([WALLET_PRIVY_USER]);
     expect(fixture.navigations).toBe(0);
     expect(call.settled()).toBeNull();
@@ -3452,7 +3729,10 @@ describe("linkX(): the hop is Privy's of the render that published the signed-in
 
     expect(call.settled()).toEqual({ status: "redirecting" });
     expect(fixture.navigations).toBe(1);
-    expect(JSON.parse(String(storedMarker()))).toEqual({ started: expect.any(Number), subject: WALLET_PRIVY_USER });
+    expect(JSON.parse(String(storedMarker()))).toEqual({
+      started: expect.any(Number),
+      subject: WALLET_PRIVY_USER,
+    });
     expectWalletUserUnchanged();
   });
 
@@ -3475,7 +3755,13 @@ describe("linkX(): the hop is Privy's of the render that published the signed-in
       },
     );
     await flushUntil(() => fixture.journal.at(-1) === "marker");
-    expect(fixture.journal).toEqual(["generateSiweMessage", "sign", "loginWithSiwe", "signChallenge", "marker"]);
+    expect(fixture.journal).toEqual([
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "signChallenge",
+      "marker",
+    ]);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SIWE_STEP_TIMEOUT_MS - 1);
     });
@@ -3493,7 +3779,13 @@ describe("linkX(): the hop is Privy's of the render that published the signed-in
     expect(refusals[0]?.message).toMatch(/did not publish the user it signed in/);
     expect(fixture.linkTwitterCalls).toBe(0);
     expect(fixture.navigations).toBe(0);
-    expect(fixture.journal).toEqual(["generateSiweMessage", "sign", "loginWithSiwe", "signChallenge", "marker"]);
+    expect(fixture.journal).toEqual([
+      "generateSiweMessage",
+      "sign",
+      "loginWithSiwe",
+      "signChallenge",
+      "marker",
+    ]);
     expect(storedMarker()).toBeNull();
     expect(wire.identityPosts).toHaveLength(0);
     expectWalletUserUnchanged();
@@ -3548,28 +3840,31 @@ describe("linkX(): the hop is Privy's of the render that published the signed-in
   it.each([
     ["oauth_user_denied", "user_rejected"],
     ["linked_to_another_user", "linked_to_another_user"],
-  ])("maps Privy's %s raised during the hop to %s on the call itself", async (privyCode, fluentCode) => {
-    seedSession();
-    fixture.onLinkTwitter = () => new Promise<void>(() => {});
-    renderWidget({ withHook: false });
+  ])(
+    "maps Privy's %s raised during the hop to %s on the call itself",
+    async (privyCode, fluentCode) => {
+      seedSession();
+      fixture.onLinkTwitter = () => new Promise<void>(() => {});
+      renderWidget({ withHook: false });
 
-    let refusal: FluentAuthError | null = null;
-    const pending = probe.linkX().then(
-      () => undefined,
-      (err: FluentAuthError) => {
-        refusal = err;
-      },
-    );
-    await flushUntil(() => fixture.journal.at(-1) === "linkTwitter");
-    await act(async () => {
-      fixture.linkAccountCallbacks?.onError?.(privyCode, { linkMethod: "twitter_oauth" });
-    });
-    await pending;
+      let refusal: FluentAuthError | null = null;
+      const pending = probe.linkX().then(
+        () => undefined,
+        (err: FluentAuthError) => {
+          refusal = err;
+        },
+      );
+      await flushUntil(() => fixture.journal.at(-1) === "linkTwitter");
+      await act(async () => {
+        fixture.linkAccountCallbacks?.onError?.(privyCode, { linkMethod: "twitter_oauth" });
+      });
+      await pending;
 
-    expect((refusal as unknown as FluentAuthError)?.code).toBe(fluentCode);
-    expect(storedMarker()).toBeNull();
-    expect(fixture.navigations).toBe(0);
-  });
+      expect((refusal as unknown as FluentAuthError)?.code).toBe(fluentCode);
+      expect(storedMarker()).toBeNull();
+      expect(fixture.navigations).toBe(0);
+    },
+  );
 
   it("fails link_failed, with the marker cleared, when Privy never starts the redirect within the bound", async () => {
     seedSession();
@@ -3597,67 +3892,76 @@ describe("linkX(): the hop is Privy's of the render that published the signed-in
   });
 });
 
-
 describe("Link X return through the real Reown wallet hook", () => {
-  it.each(["linked", "linked_to_another_user"] as const)("restores the EOA on a %s return without a wallet prop", async outcome => {
-    fixture.realReown = true;
-    // Use a fresh adapter key for each page fixture; both configurations have the same policy.
-    seedMarker(JSON.stringify({ started: Date.now(), subject: WALLET_PRIVY_USER }));
-    seedWalletRefreshCredential();
-    privySignedInBySiwe(EOA, { hasX: outcome === "linked" });
-    fixture.smartAccountReady = false;
-    fixture.embeddedWalletCount = 0;
-    fixture.onRefreshUser = () => fixture.setIdentityToken(fixture.mintIdentityToken(true));
-    const result = render(
-      <FluentWidget
-        config={{ ...CONFIG, disableAnalytics: outcome === "linked" }}
-        onSessionChange={session => { sessionChanges.push(session); }}
-        renderHome={() => <HookProbe />}
-      />,
-    );
-    await act(async () => { await fixture.reownStartup; });
-    await flushUntil(() => probe.account?.type === "eoa");
-    expect(fixture.reownSavedConnection?.address?.toLowerCase()).toBe(EOA);
-    expect(fixture.reownConnect).toHaveBeenCalledOnce();
-    expect(fixture.wallet.connected).toBe(false);
-    expect(probe.account?.address?.toLowerCase()).toBe(EOA);
-    expect(probe.status).toBe("connected");
-    if (outcome === "linked") {
-      await waitFor(() => expect(probe.hook?.status).toBe("linked"));
-      expect(probe.hook?.status).toBe("linked");
-      expect(probe.hook?.x).toEqual(X_ACCOUNT);
-      expect(wire.identityPosts).toHaveLength(1);
-      expect(wire.refreshes).toBe(1);
-    } else {
-      await flushUntil(() => probe.hook?.status === "pending");
+  it.each(["linked", "linked_to_another_user"] as const)(
+    "restores the EOA on a %s return without a wallet prop",
+    async (outcome) => {
+      fixture.realReown = true;
+      // Use a fresh adapter key for each page fixture; both configurations have the same policy.
+      seedMarker(JSON.stringify({ started: Date.now(), subject: WALLET_PRIVY_USER }));
+      seedWalletRefreshCredential();
+      privySignedInBySiwe(EOA, { hasX: outcome === "linked" });
+      fixture.smartAccountReady = false;
+      fixture.embeddedWalletCount = 0;
+      fixture.onRefreshUser = () => fixture.setIdentityToken(fixture.mintIdentityToken(true));
+      const result = render(
+        <FluentWidget
+          config={{ ...CONFIG, disableAnalytics: outcome === "linked" }}
+          onSessionChange={(session) => {
+            sessionChanges.push(session);
+          }}
+          renderHome={() => <HookProbe />}
+        />,
+      );
       await act(async () => {
-        fixture.linkAccountCallbacks?.onError?.("linked_to_another_user", { linkMethod: "twitter_oauth" });
+        await fixture.reownStartup;
       });
-      await flushUntil(() => probe.hook?.status === "error");
-      expect(probe.hook?.error?.code).toBe("linked_to_another_user");
-      expect(probe.hook?.status).toBe("error");
-      expect(wire.identityPosts).toHaveLength(0);
-    }
-    expect(probe.status).toBe("connected");
-    expect(probe.account?.type).toBe("eoa");
-    expect(probe.account?.address?.toLowerCase()).toBe(EOA);
-    expect(renderedStatuses).not.toContain("connecting");
-    expect(storedMarker()).toBeNull();
-    expectNoSiwe();
-    expect(fixture.logoutCalls).toBe(0);
-    expect(wire.challenges).toBe(0);
-    expect(wire.privyExchanges).toBe(0);
-    expect(sessionChanges).toEqual([]);
-    result.unmount();
-  });
+      await flushUntil(() => probe.account?.type === "eoa");
+      expect(fixture.reownSavedConnection?.address?.toLowerCase()).toBe(EOA);
+      expect(fixture.reownConnect).toHaveBeenCalledOnce();
+      expect(fixture.wallet.connected).toBe(false);
+      expect(probe.account?.address?.toLowerCase()).toBe(EOA);
+      expect(probe.status).toBe("connected");
+      if (outcome === "linked") {
+        await waitFor(() => expect(probe.hook?.status).toBe("linked"));
+        expect(probe.hook?.status).toBe("linked");
+        expect(probe.hook?.x).toEqual(X_ACCOUNT);
+        expect(wire.identityPosts).toHaveLength(1);
+        expect(wire.refreshes).toBe(1);
+      } else {
+        await flushUntil(() => probe.hook?.status === "pending");
+        await act(async () => {
+          fixture.linkAccountCallbacks?.onError?.("linked_to_another_user", {
+            linkMethod: "twitter_oauth",
+          });
+        });
+        await flushUntil(() => probe.hook?.status === "error");
+        expect(probe.hook?.error?.code).toBe("linked_to_another_user");
+        expect(probe.hook?.status).toBe("error");
+        expect(wire.identityPosts).toHaveLength(0);
+      }
+      expect(probe.status).toBe("connected");
+      expect(probe.account?.type).toBe("eoa");
+      expect(probe.account?.address?.toLowerCase()).toBe(EOA);
+      expect(renderedStatuses).not.toContain("connecting");
+      expect(storedMarker()).toBeNull();
+      expectNoSiwe();
+      expect(fixture.logoutCalls).toBe(0);
+      expect(wire.challenges).toBe(0);
+      expect(wire.privyExchanges).toBe(0);
+      expect(sessionChanges).toEqual([]);
+      result.unmount();
+    },
+  );
 });
 
 /**
- * FLU-1574. `linkX()` links the X account to the wallet's own Privy user, so a later X sign-in
- * resolves to a user holding the external wallet — which the guard above reads as a wallet's
- * session and refuses to make a Fluent ID of. On the browser that started the sign-in that is
- * the right shape and the wrong answer: the person asked this dialog for a Fluent ID and came
- * back from X with it, and the dialog hung on "Preparing your account." forever.
+ * Signing in with X for a person whose X is linked to an External wallet. `linkX()` links the
+ * X account to the wallet's own Privy user, so a later X sign-in resolves to a user holding the
+ * external wallet — which the guard above reads as a wallet's session and refuses to make a
+ * Fluent ID of. On the browser that started the sign-in that is the wrong answer: the person
+ * asked this dialog for a Fluent ID, and without one the dialog waits on "Preparing your
+ * account." for good.
  *
  * What tells the two apart is the pair of marks the dialog's own sign-in leaves in the tab —
  * the armed intent and the inline OAuth marker — and nothing else: one mark, a stale or
@@ -3667,8 +3971,8 @@ describe("Link X return through the real Reown wallet hook", () => {
 describe("a Fluent ID sign-in the dialog started, for a person whose X is linked to their wallet", () => {
   /**
    * The page the OAuth return lands on: the dialog's two marks still in the tab, Privy
-   * restoring the linked user, the kernel ready, and no wallet connected — the fresh browser or
-   * cleared storage of the report.
+   * restoring the linked user, the kernel ready, and no wallet connected, as on a fresh browser
+   * or after storage is cleared.
    */
   function returnFromDialogSignIn(
     options: {
@@ -3686,12 +3990,10 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
 
   /**
    * The return, with the dialog up on its wait: the ZeroDev kernel takes seconds to come back
-   * after the reload, and this is the screen the hang was stuck on. Hand it the kernel with
-   * `fixture.smartAccountReady = true` and a rerender.
+   * after the reload, and this is the screen a refused sign-in would stay on. Hand it the
+   * kernel with `fixture.smartAccountReady = true` and a rerender.
    */
-  async function dialogWaitingForTheAccount(
-    options: { provider?: InlineOAuthProvider } = {},
-  ) {
+  async function dialogWaitingForTheAccount(options: { provider?: InlineOAuthProvider } = {}) {
     const rendered = returnFromDialogSignIn({ ...options, smartAccount: false });
     await flushUntil(() => connectModalOpen());
     expect(connectModalOpen()).toBe(true);
@@ -3699,11 +4001,13 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     return rendered;
   }
 
-  it("ends with the dialog closed, with no stored Fluent session (criterion 1)", async () => {
+  it("ends with the dialog closed, with no stored Fluent session", async () => {
     const { rerenderWidget } = await dialogWaitingForTheAccount();
 
     fixture.smartAccountReady = true;
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     await flushUntil(() => !connectModalOpen());
 
     expect(connectModalOpen()).toBe(false);
@@ -3711,24 +4015,28 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     expect(connectStatus()).toBe("Wallet connected!");
   });
 
-  it("ends with the dialog closed when the stored Fluent session names another Privy user (criterion 2)", async () => {
+  it("ends with the dialog closed when the stored Fluent session names another Privy user", async () => {
     seedSession(OTHER_PRIVY_USER);
     const { rerenderWidget } = await dialogWaitingForTheAccount();
 
     fixture.smartAccountReady = true;
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     await flushUntil(() => !connectModalOpen());
 
     expect(connectModalOpen()).toBe(false);
     expect(sessionChanges).toHaveLength(1);
     expect(
-      (JSON.parse(window.localStorage.getItem(FLUENT_WIDGET_SESSION_STORAGE_KEY) ?? "null") as {
-        user?: { id?: string };
-      } | null)?.user?.id,
+      (
+        JSON.parse(window.localStorage.getItem(FLUENT_WIDGET_SESSION_STORAGE_KEY) ?? "null") as {
+          user?: { id?: string };
+        } | null
+      )?.user?.id,
     ).toBe(WALLET_PRIVY_USER);
   });
 
-  it("makes the Widget account the Fluent ID, and clears both marks of the sign-in (criteria 3, 4, 27)", async () => {
+  it("makes the Widget account the Fluent ID, and clears both marks of the sign-in", async () => {
     returnFromDialogSignIn();
     await flushUntil(() => probe.account?.type === "smart");
 
@@ -3738,18 +4046,21 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     expect(window.sessionStorage.getItem(INLINE_OAUTH_KEY)).toBeNull();
   });
 
-  it("creates the embedded wallet the linked user has none of, exactly once (criteria 5, 6)", async () => {
+  it("creates the embedded wallet the linked user has none of, exactly once", async () => {
     const { rerenderWidget } = returnFromDialogSignIn({ embeddedWallet: false });
     await flushUntil(() => fixture.journal.includes("createWallet"));
     expect(fixture.journal.filter((event) => event === "createWallet")).toHaveLength(1);
 
     // Hydration and the commits that follow must not create a second one.
-    for (let round = 0; round < 3; round += 1) await act(async () => { rerenderWidget(); });
+    for (let round = 0; round < 3; round += 1)
+      await act(async () => {
+        rerenderWidget();
+      });
     await flush();
     expect(fixture.journal.filter((event) => event === "createWallet")).toHaveLength(1);
   });
 
-  it("shows the dialog the reason the embedded wallet could not be created (criterion 7)", async () => {
+  it("shows the dialog the reason the embedded wallet could not be created", async () => {
     fixture.onCreateWallet = () => Promise.reject(new Error("Privy could not create a wallet."));
     returnFromDialogSignIn({ embeddedWallet: false });
     await flushUntil(() => dialogError() !== null);
@@ -3758,7 +4069,7 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     expect(connectModalOpen()).toBe(true);
   });
 
-  it("offers the sign-in again, with Privy's reason, when the person cancels at X (criteria 8, 9)", async () => {
+  it("offers the sign-in again, with Privy's reason, when the person cancels at X", async () => {
     connectWallet(EOA);
     privySignedOut();
     seedDialogSignIn();
@@ -3768,7 +4079,9 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
 
     // The return from a consent the person refused: Privy signs nobody in and reports the error.
     fixture.oauth = { status: "error", error: new Error("User denied the X authorization.") };
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     await flush();
 
     expect(offersContinueWithX()).toBe(true);
@@ -3777,32 +4090,40 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     expect(probe.account?.type).toBe("eoa");
   });
 
-  it("keeps the wallet as the account when a linked user's session is restored after that cancellation (criterion 10)", async () => {
-    connectWallet(EOA);
-    privySignedOut();
-    seedDialogSignIn();
-    const { rerenderWidget } = renderWidget({ withHook: false, debug: true });
-    await flush();
-    fixture.oauth = { status: "error", error: new Error("User denied the X authorization.") };
-    await act(async () => { rerenderWidget(); });
-    await flush();
+  it(
+    "keeps the wallet as the account when a linked user's session is restored " +
+      "after that cancellation",
+    async () => {
+      connectWallet(EOA);
+      privySignedOut();
+      seedDialogSignIn();
+      const { rerenderWidget } = renderWidget({ withHook: false, debug: true });
+      await flush();
+      fixture.oauth = { status: "error", error: new Error("User denied the X authorization.") };
+      await act(async () => {
+        rerenderWidget();
+      });
+      await flush();
 
-    // Privy restores the linked user in the same tab — a session the cancelled sign-in did not
-    // produce, and the marks it was started with are gone.
-    privyRestoresLinkedUser();
-    await act(async () => { rerenderWidget(); });
-    await flush();
+      // Privy restores the linked user in the same tab — a session the cancelled sign-in did not
+      // produce, and the marks it was started with are gone.
+      privyRestoresLinkedUser();
+      await act(async () => {
+        rerenderWidget();
+      });
+      await flush();
 
-    expect(probe.account?.type).toBe("eoa");
-    expectNoFluentIdMade();
-  });
+      expect(probe.account?.type).toBe("eoa");
+      expectNoFluentIdMade();
+    },
+  );
 
   it.each([
     ["neither mark", { intent: null, inline: null }, false],
     ["only the armed intent", { inline: null }, false],
     ["only the inline marker", { intent: null }, true],
   ])(
-    "keeps the wallet as the account when the linked user is restored with %s (criteria 11, 12, 24)",
+    "keeps the wallet as the account when the linked user is restored with %s",
     async (_name, marks, dialogOpens) => {
       connectWallet(EOA);
       seedDialogSignIn(marks);
@@ -3829,27 +4150,33 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     ["a value that is not an intent", JSON.stringify({ started: "soon", provider: "twitter" })],
     ["a timestamp of zero", JSON.stringify({ started: 0, provider: "twitter" })],
     ["a timestamp after now", JSON.stringify({ started: FROZEN_NOW + 1, provider: "twitter" })],
-    ["an age of exactly the bound", JSON.stringify({ started: FROZEN_NOW - 600_000, provider: "twitter" })],
-    ["an age past the bound", JSON.stringify({ started: FROZEN_NOW - 600_001, provider: "twitter" })],
-    ["a provider this SDK does not offer", JSON.stringify({ started: FROZEN_NOW - 1_000, provider: "github" })],
-  ])(
-    "counts %s as no inline marker at all, armed intent or not (criterion 25)",
-    async (_name, inline) => {
-      vi.spyOn(Date, "now").mockReturnValue(FROZEN_NOW);
-      connectWallet(EOA);
-      seedDialogSignIn({ inline });
-      privyRestoresLinkedUser();
-      renderWidget({ withHook: false, debug: true });
-      await flush();
+    [
+      "an age of exactly the bound",
+      JSON.stringify({ started: FROZEN_NOW - 600_000, provider: "twitter" }),
+    ],
+    [
+      "an age past the bound",
+      JSON.stringify({ started: FROZEN_NOW - 600_001, provider: "twitter" }),
+    ],
+    [
+      "a provider this SDK does not offer",
+      JSON.stringify({ started: FROZEN_NOW - 1_000, provider: "github" }),
+    ],
+  ])("counts %s as no inline marker at all, armed intent or not", async (_name, inline) => {
+    vi.spyOn(Date, "now").mockReturnValue(FROZEN_NOW);
+    connectWallet(EOA);
+    seedDialogSignIn({ inline });
+    privyRestoresLinkedUser();
+    renderWidget({ withHook: false, debug: true });
+    await flush();
 
-      expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBe("1");
-      expect(probe.account?.type).toBe("eoa");
-      expectNoFluentIdMade();
-    },
-  );
+    expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBe("1");
+    expect(probe.account?.type).toBe("eoa");
+    expectNoFluentIdMade();
+  });
 
   it.each([["0"], ["true"], [""], ["11"]])(
-    "counts an armed intent of %j as no intent at all, valid inline marker or not (criterion 26)",
+    "counts an armed intent of %j as no intent at all, valid inline marker or not",
     async (intent) => {
       connectWallet(EOA);
       seedDialogSignIn({ intent });
@@ -3874,17 +4201,22 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     privySignedOut();
     seedDialogSignIn();
     let finishLogin!: (user: FluentLinkXPrivyUser) => void;
-    fixture.siwe.onLogin = () => new Promise((resolve) => { finishLogin = resolve; });
+    fixture.siwe.onLogin = () =>
+      new Promise((resolve) => {
+        finishLogin = resolve;
+      });
     const rendered = renderWidget({ withHook: false, debug: true });
     const pending = probe.linkX().catch((error: FluentAuthError) => error);
     await flushUntil(() => fixture.siwe.loginCalls.length === 1);
     privyRestoresLinkedUser();
-    await act(async () => { rendered.rerenderWidget(); });
+    await act(async () => {
+      rendered.rerenderWidget();
+    });
     await flush();
     return { ...rendered, finishLogin, pending };
   }
 
-  it("keeps the wallet as the account while a linkX() SIWE login is pending, marks or not (criterion 13)", async () => {
+  it("keeps the wallet as the account while a linkX() SIWE login is pending, marks or not", async () => {
     await linkXPendingUnderDialogMarks();
 
     expect(probe.account?.type).toBe("eoa");
@@ -3892,7 +4224,7 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     expectNoFluentIdMade();
   });
 
-  it("tells the dialog the link is still running instead of waiting for an account (criterion 14)", async () => {
+  it("tells the dialog the link is still running instead of waiting for an account", async () => {
     await linkXPendingUnderDialogMarks();
 
     expect(connectModalOpen()).toBe(true);
@@ -3901,7 +4233,7 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     );
   });
 
-  it("offers the sign-in again when that refusal is retried (criterion 15)", async () => {
+  it("offers the sign-in again when that refusal is retried", async () => {
     await linkXPendingUnderDialogMarks();
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -3913,7 +4245,7 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     expect(probe.account?.type).toBe("eoa");
   });
 
-  it("completes the sign-in started from there once no SIWE login is pending (criterion 16)", async () => {
+  it("completes the sign-in started from there once no SIWE login is pending", async () => {
     const { rerenderWidget, finishLogin, pending } = await linkXPendingUnderDialogMarks();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await flush();
@@ -3928,7 +4260,9 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     // the hop is marked and run.
     fireEvent.click(screen.getByRole("button", { name: "Continue with X" }));
     await flushUntil(() => fixture.logoutCalls === 1);
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     await flushUntil(() => fixture.journal.includes("initOAuth:twitter"));
     expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBe("1");
     expect(getPendingInlineOAuth()?.provider).toBe("twitter");
@@ -3936,52 +4270,62 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     // And the return: Privy signs the linked user in, on the marks this sign-in left.
     privyRestoresLinkedUser();
     fixture.smartAccountReady = true;
-    await act(async () => { rerenderWidget(); });
-    await flushUntil(() => !connectModalOpen());
-
-    expect(connectModalOpen()).toBe(false);
-    expect(probe.account?.type).toBe("smart");
-    expect(sessionChanges).toHaveLength(1);
-  });
-
-  it("completes a Google sign-in the dialog started the same way, and refuses it to a pending linkX() (criterion 28)", async () => {
-    const { rerenderWidget: rerenderGoogle } = await dialogWaitingForTheAccount({
-      provider: "google",
+    await act(async () => {
+      rerenderWidget();
     });
-    fixture.smartAccountReady = true;
-    await act(async () => { rerenderGoogle(); });
     await flushUntil(() => !connectModalOpen());
+
     expect(connectModalOpen()).toBe(false);
     expect(probe.account?.type).toBe("smart");
     expect(sessionChanges).toHaveLength(1);
-    cleanup();
-
-    // The same marks, the same linked user, with a `linkX()` SIWE login on the page: the wallet
-    // keeps the account and the dialog says why.
-    window.localStorage.clear();
-    window.sessionStorage.clear();
-    sessionChanges = [];
-    fixture.journal = [];
-    fixture.zerodevRefreshCalls = 0;
-    connectWallet(EOA);
-    privySignedOut();
-    seedDialogSignIn({ provider: "google" });
-    fixture.siwe.onLogin = () => new Promise(() => {});
-    const { rerenderWidget } = renderWidget({ withHook: false, debug: true });
-    void probe.linkX().catch(() => undefined);
-    await flushUntil(() => fixture.siwe.loginCalls.length === 1);
-    privyRestoresLinkedUser({ provider: "google" });
-    await act(async () => { rerenderWidget(); });
-    await flush();
-
-    expect(probe.account?.type).toBe("eoa");
-    expect(dialogError()).toBe(
-      "Linking X to your wallet is still in progress. Try again when it finishes.",
-    );
-    expectNoFluentIdMade();
   });
 
-  it("completes a passkey sign-in asked on this very page, which leaves no OAuth marker (FLU-1586)", async () => {
+  it(
+    "completes a Google sign-in the dialog started the same way, " +
+      "and refuses it to a pending linkX()",
+    async () => {
+      const { rerenderWidget: rerenderGoogle } = await dialogWaitingForTheAccount({
+        provider: "google",
+      });
+      fixture.smartAccountReady = true;
+      await act(async () => {
+        rerenderGoogle();
+      });
+      await flushUntil(() => !connectModalOpen());
+      expect(connectModalOpen()).toBe(false);
+      expect(probe.account?.type).toBe("smart");
+      expect(sessionChanges).toHaveLength(1);
+      cleanup();
+
+      // The same marks, the same linked user, with a `linkX()` SIWE login on the page: the wallet
+      // keeps the account and the dialog says why.
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+      sessionChanges = [];
+      fixture.journal = [];
+      fixture.zerodevRefreshCalls = 0;
+      connectWallet(EOA);
+      privySignedOut();
+      seedDialogSignIn({ provider: "google" });
+      fixture.siwe.onLogin = () => new Promise(() => {});
+      const { rerenderWidget } = renderWidget({ withHook: false, debug: true });
+      void probe.linkX().catch(() => undefined);
+      await flushUntil(() => fixture.siwe.loginCalls.length === 1);
+      privyRestoresLinkedUser({ provider: "google" });
+      await act(async () => {
+        rerenderWidget();
+      });
+      await flush();
+
+      expect(probe.account?.type).toBe("eoa");
+      expect(dialogError()).toBe(
+        "Linking X to your wallet is still in progress. Try again when it finishes.",
+      );
+      expectNoFluentIdMade();
+    },
+  );
+
+  it("completes a passkey sign-in asked on this very page, which leaves no OAuth marker", async () => {
     // Nobody signed in, no wallet connected: the fresh page a passkey user comes back to.
     privySignedOut();
     const { rerenderWidget } = renderWidget({ withHook: false, debug: true });
@@ -3996,12 +4340,14 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     expect(window.sessionStorage.getItem(INLINE_OAUTH_KEY)).toBeNull();
     expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBe("1");
 
-    // Privy publishes the linked user — external wallet entry and all. Before the page's own
-    // ask counted, this was read as a wallet's session and the dialog hung on "Preparing your
-    // account." forever.
+    // Privy publishes the linked user — external wallet entry and all. Without the page's own
+    // ask this reads as a wallet's session, and the dialog hangs on "Preparing your account."
+    // forever.
     privyRestoresLinkedUser();
     fixture.smartAccountReady = true;
-    await act(async () => { rerenderWidget(); });
+    await act(async () => {
+      rerenderWidget();
+    });
     await flushUntil(() => !connectModalOpen());
 
     expect(connectModalOpen()).toBe(false);
@@ -4010,10 +4356,10 @@ describe("a Fluent ID sign-in the dialog started, for a person whose X is linked
     expect(window.sessionStorage.getItem(DIRECT_LOGIN_INTENT_KEY)).toBeNull();
   });
 
-  it("still refuses the linked user to a reloaded page whose armed intent has no marker (criterion 11 holds)", async () => {
-    // The same stale-intent page criterion 11 pins, spelled against the in-page ask: a reload
-    // restored the intent from the tab, but this page asked for nothing — the in-memory ask
-    // starts false and no storage can seed it.
+  it("still refuses the linked user to a reloaded page whose armed intent has no marker", async () => {
+    // The same stale-intent page the restored-linked-user cases above pin, spelled against the
+    // in-page ask: a reload restored the intent from the tab, but this page asked for nothing —
+    // the in-memory ask starts false and no storage can seed it.
     connectWallet(EOA);
     seedDialogSignIn({ inline: null });
     privyRestoresLinkedUser();

@@ -1,7 +1,7 @@
 import { Check, ChevronDown, ChevronLeft, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { Icon, type IconName } from "../components/Icon";
+import { Icon } from "../components/Icon";
 import { VISUAL_BY_DEFAULT_SYMBOL } from "../components/tokenVisuals";
 import { CHAIN_BADGE } from "./ActivityTokenTile";
 
@@ -9,24 +9,12 @@ import { CHAIN_BADGE } from "./ActivityTokenTile";
 export type BridgeTokenSide = "source" | "destination";
 
 /**
- * Keyed by string rather than by `BridgeTokenSymbol`: the Receive side also
- * names tokens that only exist on Fluent, which the bridge's own union does not
- * cover. A symbol with no glyph still gets its tile, so the row keeps its shape.
- */
-const TOKEN_ICONS: Record<string, IconName | undefined> = {
-  ETH: "eth",
-  BLEND: "blend",
-  USDnr: "usdnr",
-  USDC: "usdc",
-};
-
-/**
  * The token's glyph on its tile, with the chain it sits on badged in the corner
  * — the Portal's pill icon, drawn with the token list's tiles and Activity's
  * chain badges. The badge ring is solid: it sits on the glyph, so alpha would
  * let it show through instead of separating the two.
  *
- * A token that is not one of Fluent's own (`trusted` false) never gets a glyph by
+ * A token that is not a Default token (`trusted` false) never gets a glyph by
  * its symbol, since anything can call itself BLEND: it shows its `logoURI`, or its
  * initial.
  */
@@ -43,9 +31,10 @@ export function TokenChainIcon({
   logoURI?: string;
   trusted?: boolean;
 }) {
+  // A symbol with no visual still gets its tile, so the row keeps its shape.
   const visual = trusted ? VISUAL_BY_DEFAULT_SYMBOL[symbol] : undefined;
   const badge = chain === "source" ? CHAIN_BADGE.l1_to_l2 : CHAIN_BADGE.l2_to_l1;
-  const icon = trusted ? (TOKEN_ICONS[symbol] ?? visual?.icon) : undefined;
+  const icon = visual?.icon;
   const onBrandTile = visual?.iconClassName.includes("text-white");
   const large = size === "lg";
   const glyph = large ? "size-5" : "size-4";
@@ -57,7 +46,7 @@ export function TokenChainIcon({
         {icon ? (
           <Icon name={icon} className={onBrandTile ? `${glyph} text-white` : glyph} />
         ) : logoURI ? (
-          // An <img>, never inlined: the URL is an integrator's or a stranger's.
+          // An <img>, never inlined: the URL is an App's or a stranger's.
           <img src={logoURI} alt="" aria-hidden="true" className="size-full object-cover" />
         ) : (
           <span className="text-xs font-medium">{symbol.slice(0, 1)}</span>
@@ -113,7 +102,7 @@ export function TokenPickerTrigger({
 export type BridgeTokenOption = {
   /**
    * What `value` and `onSelect` name the row by; the symbol when absent. A list where two
-   * tokens may share a symbol — Send's, which holds tokens the person added — keys by identity.
+   * tokens may share a symbol — Send's, which holds User tokens — keys by identity.
    */
   id?: string;
   symbol: string;
@@ -124,23 +113,21 @@ export type BridgeTokenOption = {
   disabled?: boolean;
   /** A logo for a token with no glyph of its own. */
   logoURI?: string;
-  /** False for a token that is not one of Fluent's own; see `TokenChainIcon`. */
+  /** False for a token that is not a Default token; see `TokenChainIcon`. */
   trusted?: boolean;
 };
 
 function matches(option: BridgeTokenOption, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return (
-    option.symbol.toLowerCase().includes(needle) || option.name.toLowerCase().includes(needle)
-  );
+  return option.symbol.toLowerCase().includes(needle) || option.name.toLowerCase().includes(needle);
 }
 
 /**
- * The token list the Bridge page opens in place of its form, as a wallet's own
- * "Select token" view: a way back, a search, and one row per token. Picking a
- * row hands its id back and the form returns; the form owns the choice, so
- * leaving without picking changes nothing.
+ * The token list a form (the Bridge page's or Send's) opens in its place, as a wallet's own
+ * "Select token" view: a way back, a search, and one row per token. Picking a row hands its id
+ * back and the form returns; the form owns the choice, so leaving without picking changes
+ * nothing.
  */
 export function BridgeTokenPicker({
   options,
@@ -166,12 +153,9 @@ export function BridgeTokenPicker({
   );
 
   return (
-    // `fixed` rather than in the form's flow, so the view covers the drawer's own
-    // "Swap" header instead of stacking a second way back under it. The drawer
-    // panel is transformed, which makes it the containing block: `inset-0` is the
-    // panel, not the viewport, wherever the Bridge page is mounted in a drawer.
-    // The radius is the panel's less its 1px border, which `inset-0` sits inside,
-    // so the corners follow the panel's instead of squaring off over them.
+    // `fixed` so the view covers the drawer's own header: the drawer panel is transformed, which
+    // makes `inset-0` the panel rather than the viewport. The radius is the panel's less the 1px
+    // border `inset-0` sits inside, so the corners follow the panel's.
     <div
       role="dialog"
       aria-label="Select token"
@@ -199,6 +183,7 @@ export function BridgeTokenPicker({
         <Search className="size-4 shrink-0" />
         <input
           // The list is what the person came for; typing narrows it straight away.
+          // biome-ignore lint/a11y/noAutofocus: focus moves into the Select token dialog the person just opened
           autoFocus
           type="search"
           aria-label="Search tokens"

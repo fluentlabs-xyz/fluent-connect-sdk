@@ -18,7 +18,11 @@ const ETH = {
   native: true,
 } as const;
 
-const blend: FluentDisplayToken = { ...BLEND, source: "default", identity: fluentTokenIdentity(BLEND) };
+const blend: FluentDisplayToken = {
+  ...BLEND,
+  source: "default",
+  identity: fluentTokenIdentity(BLEND),
+};
 const eth: FluentDisplayToken = { ...ETH, source: "default", identity: fluentTokenIdentity(ETH) };
 
 describe("convertFluentFeeToGasToken", () => {
@@ -34,7 +38,7 @@ describe("convertFluentFeeToGasToken", () => {
     ).toBe(2n * 10n ** 18n);
   });
 
-  it("gives up without a rate for the fee token", () => {
+  it("returns undefined without an ETH rate for the Gas token", () => {
     expect(convertFluentFeeToGasToken({ wei: 1_000n, feeToken: blend })).toBeUndefined();
   });
 });

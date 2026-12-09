@@ -18,6 +18,7 @@ import {
   checkFluentTransferFee,
   parseFluentTransferAmount,
   parseFluentTransferRecipient,
+  type FluentTokenTransferRequest,
   type FluentTokenTransferSender,
   type FluentTransferFee,
 } from "../widget/tokenTransfer";
@@ -26,6 +27,7 @@ import {
   useTransferFeeEstimate,
   type FluentTransferFeeEstimate,
 } from "../widget/hooks/useTransferFeeEstimate";
+import { fluentInsufficientGasTokenMessage } from "../widget/gasTokenFee";
 import { useFluentWidgetNetwork } from "../widget/widgetNetworkContext";
 import {
   AMOUNT_INPUT_CLASS,
@@ -46,13 +48,20 @@ import { Spinner } from "./ui/spinner";
 import { TooltipProvider } from "./ui/tooltip";
 
 /**
- * A token's glyph on a round tile, drawn as the token list draws it: Fluent's
- * own tokens get their brand tile, a listed stranger its logo, anything else
- * its initial. The default-token gate is the list's too — the symbol comes off
- * a contract, so without it anything calling itself BLEND would look official.
+ * A token's glyph on a round tile, drawn as the token list draws it: a Default token gets its
+ * brand tile, another token its logo, anything else its initial. The Default token gate is the
+ * list's too: the symbol comes off a contract, so without it anything calling itself BLEND would
+ * look official.
  */
-function TokenGlyph({ token, className = "size-7" }: { token?: FluentDisplayToken; className?: string }) {
-  const visual = token && isFluentDefaultToken(token) ? VISUAL_BY_DEFAULT_SYMBOL[token.symbol] : undefined;
+function TokenGlyph({
+  token,
+  className = "size-7",
+}: {
+  token?: FluentDisplayToken;
+  className?: string;
+}) {
+  const visual =
+    token && isFluentDefaultToken(token) ? VISUAL_BY_DEFAULT_SYMBOL[token.symbol] : undefined;
   return (
     <span
       className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full ${visual?.bgClassName ?? "bg-foreground/10"} ${className}`}
@@ -63,7 +72,7 @@ function TokenGlyph({ token, className = "size-7" }: { token?: FluentDisplayToke
           className={visual.iconClassName.includes("text-white") ? "size-4 text-white" : "size-4"}
         />
       ) : token?.logoURI ? (
-        // An <img>, never inlined: the URL is an integrator's or a stranger's.
+        // An <img>, never inlined: the URL may be an App's or a stranger's.
         <img src={token.logoURI} alt="" aria-hidden="true" className="size-full object-cover" />
       ) : (
         <span className="text-xs font-medium">{token?.symbol.slice(0, 1) ?? "?"}</span>
@@ -73,10 +82,9 @@ function TokenGlyph({ token, className = "size-7" }: { token?: FluentDisplayToke
 }
 
 /**
- * The estimated fee as the Bridge page prints its own: a word while the chain
- * is asked, a dash while there is nothing to ask about, otherwise the figure
- * in the token it is charged in — or in the chain's coin where that token has
- * no rate to convert by.
+ * Formats the estimated fee as the Bridge page prints its own: a word while the chain is asked,
+ * a dash while there is nothing to ask about, otherwise the figure in the token it is charged
+ * in, or in the native token where that token has no rate to convert by.
  */
 function formatEstimatedFee(params: {
   estimate: FluentTransferFeeEstimate;
@@ -85,7 +93,7 @@ function formatEstimatedFee(params: {
   ethValueByToken?: FluentGasPaymentEthRates;
   usdPrices: Readonly<Record<string, number>>;
   nativeIdentity?: string;
-}): { value: string; secondary?: string } {
+}): { value: string; secondary?: string; exact?: string } {
   const { estimate, feeToken, nativeSymbol, ethValueByToken, usdPrices, nativeIdentity } = params;
   if (estimate.status === "loading") return { value: "Estimating…" };
   if (estimate.status !== "ready" || !feeToken) return { value: "—" };
@@ -104,22 +112,20 @@ function formatEstimatedFee(params: {
     };
   }
   return {
-    value: `≈ ${formatAmount(inFeeToken, feeToken.decimals)} ${feeToken.symbol}`,
+    value: `≈ ${formatAmount(inFeeToken, feeToken.decimals, feeToken.symbol)} ${feeToken.symbol}`,
     secondary: usdOf(inFeeToken, feeToken.decimals, usdPrices[feeToken.identity]),
+    exact: `${formatUnits(inFeeToken, feeToken.decimals)} ${feeToken.symbol}`,
   };
 }
 
 /**
- * The Send page: one Display token out of the widget account, laid out as the
- * Bridge page lays out a deposit — the amount on a card with the token pill,
- * the destination on a card below it, then the summary and one button. The
- * drawer's header carries the title and the way back.
+ * The Send page: one Display token out of the Widget account, laid out as the Bridge page lays
+ * out a Deposit: the amount on a card with the token pill, the destination on a card below it,
+ * then the summary and one button. The drawer's header carries the title and the way back.
  *
- * Both fields are checked as they are typed and the button stays down until
- * every check passes: `parseFluentTransfer*` owns the rules, and this only
- * decides when their verdicts are worth showing. An amount is never checked
- * against a balance that has not arrived — until it does, there is nothing to
- * compare against and the page says so instead of letting a send through.
+ * Both fields are checked as they are typed, and the button stays disabled until every check
+ * passes: `parseFluentTransfer*` owns the rules, and this only decides when their verdicts are
+ * worth showing. Until the balance arrives the amount is not checked and cannot be sent.
  */
 export function SendTokenForm({
   tokens,
@@ -134,8 +140,9 @@ export function SendTokenForm({
   ethValueByToken,
   onSend,
   onSent,
+  retry,
 }: {
-  /** The display tokens the account holds, in list order. */
+  /** The Display tokens the account holds, in list order. */
   tokens: readonly FluentDisplayToken[];
   balances: readonly FluentTokenBalance[];
   balancesBusy: boolean;
@@ -143,28 +150,37 @@ export function SendTokenForm({
   accountAddress?: string;
   /** USD per token, keyed by identity, for the line under the amount. */
   usdPrices?: Readonly<Record<string, number>>;
-  /** Tokens the paymaster can charge the fee to, in priority order. */
+  /** The tokens the fee can be paid in, in priority order. */
   gasTokens: readonly FluentDisplayToken[];
-  /** This person's stored gas token, which the fee selector opens on. */
+  /** The Gas token in this person's User settings, which the fee selector opens on. */
   defaultGasSymbol: FluentGasTokenSymbol;
   /**
-   * False for an external wallet: it has no paymaster and always pays its own
-   * native gas, so there is no fee token to choose.
+   * `false` for an External wallet: it pays its own native gas, so there is no Gas token to
+   * choose.
    */
   erc20GasAvailable?: boolean;
-  /** True where the App's paymaster may cover a native-gas operation. */
+  /** `true` where Sponsorship may cover a native-gas operation. */
   sponsorshipAvailable?: boolean;
   /** `gasPayment.ethValueByToken` from the App's config, where it set any. */
   ethValueByToken?: FluentGasPaymentEthRates;
   onSend: FluentTokenTransferSender;
   /** The transfer went out; the page has nothing left to show. */
   onSent: () => void;
+  /**
+   * A transfer refused because its Gas token could not pay the fee: the page opens on its token,
+   * recipient and amount, with the fee in the native token, for the person to send again.
+   */
+  retry?: FluentTokenTransferRequest;
 }) {
   const { chain } = useFluentWidgetNetwork();
-  const [identity, setIdentity] = useState<string | null>(null);
-  const [gasIdentity, setGasIdentity] = useState<string | null>(null);
-  const [recipient, setRecipient] = useState("");
-  const [amount, setAmount] = useState("");
+  const [identity, setIdentity] = useState<string | null>(retry?.token.identity ?? null);
+  const [gasIdentity, setGasIdentity] = useState<string | null>(
+    retry ? (gasTokens.find(isFluentNativeToken)?.identity ?? null) : null,
+  );
+  const [recipient, setRecipient] = useState<string>(retry?.to ?? "");
+  const [amount, setAmount] = useState(
+    retry ? formatUnits(retry.amount, retry.token.decimals) : "",
+  );
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   // The Bridge page's "Select token" view, open in place of the form.
@@ -181,16 +197,15 @@ export function SendTokenForm({
   const balance = token ? balanceByIdentity.get(token.identity) : undefined;
   const rawBalance = balance?.status === "ready" ? balance.raw : null;
 
-  // An external wallet has no paymaster — it pays its own native gas whatever is
-  // stored — so it is shown no choice, and the native token is what the
-  // warnings below weigh.
+  // An External wallet pays its own native gas whatever its User settings hold, so it is shown
+  // no choice, and the native token is what the warnings below weigh.
   const chosenGasToken =
     gasTokens.find((candidate) => candidate.identity === gasIdentity) ??
     gasTokens.find((candidate) => candidate.symbol === defaultGasSymbol) ??
     gasTokens[0];
   const feeToken = erc20GasAvailable
     ? chosenGasToken
-    : gasTokens.find(isFluentNativeToken) ?? chosenGasToken;
+    : (gasTokens.find(isFluentNativeToken) ?? chosenGasToken);
   const feeBalance = feeToken ? balanceByIdentity.get(feeToken.identity) : undefined;
   const rawFeeBalance = feeBalance?.status === "ready" ? feeBalance.raw : null;
 
@@ -222,12 +237,17 @@ export function SendTokenForm({
         })
       : null;
 
+  // Cut to the digits the Tokens tab shows, the exact figure on hover: every
+  // decimal of an 18-decimal balance pushes the USD figure off the line. Max
+  // still fills in the exact amount.
   const balanceNote =
     token && rawBalance !== null
-      ? `${formatAmount(rawBalance, token.decimals)} ${token.symbol}`
+      ? `${formatAmount(rawBalance, token.decimals, token.symbol)} ${token.symbol}`
       : balancesBusy
         ? "Loading balance..."
         : "Balance unavailable";
+  const balanceExact =
+    token && rawBalance !== null ? formatUnits(rawBalance, token.decimals) : undefined;
   const amountUsd = token ? formatAmountUsd(amount, usdPrices[token.identity]) : undefined;
 
   const fee: FluentTransferFee = feeToken
@@ -261,14 +281,33 @@ export function SendTokenForm({
     nativeIdentity: nativeToken?.identity,
   });
   const feeSponsored = Boolean(feeToken && isFluentNativeToken(feeToken) && sponsorshipAvailable);
+  // The send was refused because its Gas token cannot pay the fee: the selector's native choice
+  // is offered in the error itself. The person chooses; nothing switches on its own.
+  const nativeGasToken = gasTokens.find(isFluentNativeToken);
+  const offerNativeFee =
+    erc20GasAvailable &&
+    nativeGasToken &&
+    feeToken &&
+    !isFluentNativeToken(feeToken) &&
+    sendError === fluentInsufficientGasTokenMessage(feeToken.symbol)
+      ? nativeGasToken
+      : undefined;
 
-  // How much of a fee token there is to pay with, printed beside its name in
-  // the picker so the choice can be made without leaving the form. Unread balances say so
-  // rather than showing a zero that would look like an empty wallet.
+  // The balance of each fee choice, beside its name in the picker and cut to the digits the
+  // Tokens tab shows. An unread balance says so rather than showing a zero that would look like
+  // an empty wallet.
   const feeBalanceLabel = (candidate: FluentDisplayToken): string => {
     const entry = balanceByIdentity.get(candidate.identity);
-    if (entry?.status === "ready" && entry.raw !== null) return formatAmount(entry.raw, candidate.decimals);
+    if (entry?.status === "ready" && entry.raw !== null) {
+      return formatAmount(entry.raw, candidate.decimals, candidate.symbol);
+    }
     return balancesBusy ? "…" : "—";
+  };
+  const feeBalanceExact = (candidate: FluentDisplayToken): string | undefined => {
+    const entry = balanceByIdentity.get(candidate.identity);
+    return entry?.status === "ready" && entry.raw !== null
+      ? formatUnits(entry.raw, candidate.decimals)
+      : undefined;
   };
 
   const ready =
@@ -327,7 +366,7 @@ export function SendTokenForm({
   }
 
   return (
-    <div className="flex w-full flex-1 flex-col gap-4" aria-label="Send tokens">
+    <section className="flex w-full flex-1 flex-col gap-4" aria-label="Send tokens">
       <div className="flex flex-col gap-2">
         <AmountCard label="Send">
           <div className="flex items-center gap-5">
@@ -348,7 +387,7 @@ export function SendTokenForm({
                 value={amount}
                 onChange={(event) => {
                   setSendError(null);
-                  // The Swap page's filter: a letter is dropped as it is typed,
+                  // The Bridge page's filter: a letter is dropped as it is typed,
                   // a comma becomes the dot, and no more decimals than the
                   // token has get in — so the field never holds what the
                   // parser below would only reject.
@@ -376,12 +415,7 @@ export function SendTokenForm({
                 {amountUsd}
               </span>
               <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
-                <span
-                  className="tabular-nums"
-                  title={
-                    token && rawBalance !== null ? formatUnits(rawBalance, token.decimals) : undefined
-                  }
-                >
+                <span className="tabular-nums" title={balanceExact}>
                   {balanceNote}
                 </span>
                 <button
@@ -447,7 +481,10 @@ export function SendTokenForm({
                     size="sm"
                     className="!h-auto shrink-0 gap-1.5 border-0 bg-transparent p-0 text-sm text-foreground shadow-none dark:bg-transparent dark:hover:bg-transparent"
                   >
-                    <TokenGlyph token={feeToken} className="size-4 [&>svg]:size-2.5 [&>span]:text-[10px]" />
+                    <TokenGlyph
+                      token={feeToken}
+                      className="size-4 [&>svg]:size-2.5 [&>span]:text-[10px]"
+                    />
                     <span>{feeToken?.symbol ?? "No fee token"}</span>
                   </SelectTrigger>
                   <SelectContent align="end" alignItemWithTrigger={false} className="min-w-52">
@@ -455,7 +492,10 @@ export function SendTokenForm({
                       <SelectItem key={candidate.identity} value={candidate.identity}>
                         <TokenGlyph token={candidate} className="size-5" />
                         <span>{candidate.symbol}</span>
-                        <span className="ml-auto pl-4 text-foreground/60">
+                        <span
+                          className="ml-auto pl-4 text-foreground/60"
+                          title={feeBalanceExact(candidate)}
+                        >
                           {feeBalanceLabel(candidate)}
                         </span>
                       </SelectItem>
@@ -476,6 +516,7 @@ export function SendTokenForm({
           <SummaryRow
             label="Est. network fee"
             value={estimatedFee.value}
+            valueTitle={estimatedFee.exact}
             secondary={estimatedFee.secondary}
             tooltip={
               feeSponsored
@@ -500,7 +541,24 @@ export function SendTokenForm({
         </p>
       ) : null}
 
-      {sendError ? <span className="text-xs text-destructive">{sendError}</span> : null}
+      {sendError ? (
+        <div className="flex flex-col items-start gap-1.5">
+          <span className="text-xs text-destructive">{sendError}</span>
+          {offerNativeFee ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setSendError(null);
+                setGasIdentity(offerNativeFee.identity);
+              }}
+            >
+              {`Pay the fee in ${offerNativeFee.symbol}`}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <Button className="w-full" disabled={!ready} onClick={() => void handleSend()}>
         {sending ? (
@@ -517,6 +575,6 @@ export function SendTokenForm({
         Send only to addresses on {chain.name}. Transfers are final, and funds sent to another
         network may be lost.
       </span>
-    </div>
+    </section>
   );
 }

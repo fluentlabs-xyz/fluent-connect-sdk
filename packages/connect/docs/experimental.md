@@ -12,6 +12,7 @@ applies to: a Fluent ID, an External wallet, or both. The exact types are in [ap
 |---|---|---|
 | `privyAdapter`, `FluentPrivyAdapter` | `FluentWidgetProps` | [`privyAdapter`](#privyadapter) |
 | `wallet`, `FluentExternalWalletState`, `FluentWalletChoice` | `FluentWidgetProps`, `FluentWidgetRenderContext` | [`wallet`](#wallet) |
+| `renderBridge` | `FluentWidgetRenderContext` | [`renderBridge`](#renderbridge) |
 | `execution`, `FluentWidgetExecution`, `FluentWidgetExecutionSource` | `FluentWidgetConfig` | [`execution`](#execution) |
 | `userOperationGas`, `FluentUserOperationGas`, `FluentFixedAccountGas`, `FluentFixedPaymasterGas`, `FluentUserOperationGasError`, `FluentUserOperationGasErrorCode` | `FluentBatchOperationExecuteOptions` | [`userOperationGas`](#useroperationgas) |
 | `paymaster`, `timing`, `FluentExecuteTiming`, `FluentExecuteTimingInstants` | `FluentExecuteResult` | [`paymaster` and `timing`](#paymaster-and-timing) |
@@ -19,7 +20,9 @@ applies to: a Fluent ID, an External wallet, or both. The exact types are in [ap
 | `customOAuthRedirectUrl` | `FluentWidgetConfig` | [`customOAuthRedirectUrl`](#customoauthredirecturl) |
 | `swapper` | `FluentWidgetConfig` | [`swapper`](#swapper) |
 | `sponsorshipUrl` | `FluentWidgetConfig` | [`sponsorshipUrl`](#sponsorshipurl) |
+| `orderDepositUrl` | `FluentWidgetConfig` | [`orderDepositUrl`](#orderdepositurl) |
 | `privyClientId` | `FluentWidgetConfig` | [`privyClientId`](#privyclientid) |
+| `sessionKeys`, `redirectUri`, `walletLoginUrl` | `FluentWidgetConfig` | [`sessionKeys`](#sessionkeys) |
 
 ## `privyAdapter`
 
@@ -52,7 +55,9 @@ connects itself ([api.md](api.md#fluentexternalwalletstate)).
 - **Inline choices**: `choices` lists `FluentWalletChoice` entries (`id`, `name`, an optional
   `icon`, and `handoff` for a wallet that opens its own window or a QR code) that the connect
   dialog shows inline; the widget calls `connectChoice(id)` with the one picked. Without them
-  the host's `open()` picker is used ([api.md](api.md#fluentwalletchoice)).
+  the host's `open()` picker is used ([api.md](api.md#fluentwalletchoice)). While `connected` is
+  `true` the dialog shows no wallet row at all, only the Fluent methods: there is no second
+  wallet to connect.
 - **Default**: none. Omitted, or `null`, the widget connects External wallets itself.
 - **When to use it**: when the App already manages its own wallet connection and the widget
   has to act for that same wallet.
@@ -62,7 +67,35 @@ connects itself ([api.md](api.md#fluentexternalwalletstate)).
 
 `FluentWidgetRenderContext.wallet` (also on `useFluentWidget()`) is the External wallet state the
 widget is using: the host's when the prop is passed, the widget's own otherwise
+([api.md](api.md#fluentwidgetrendercontext)). One thing differs from that state: a wallet
+connected beside a Fluent ID is not the Widget account, and the render context then reports it
+with `connected` set to `false` and without `address`, `chainId` and `walletClient`
+([getting-started.md](getting-started.md#a-fluent-id-beside-an-external-wallet)).
+
+## `renderBridge`
+
+`FluentWidgetRenderContext.renderBridge(onClose)` returns the drawer's Bridge page, where a
+Deposit or a Withdrawal is made, as an element for the App to place: in a modal, a sheet or a page of its own
 ([api.md](api.md#fluentwidgetrendercontext)).
+
+- **What it does**: renders the page the account drawer shows under Bridge, with the drawer's own
+  state and in the widget's own style scope (`.fluent-root.dark`), so it draws as in the drawer
+  inside any element, a Deposit started in the App's element is the one the drawer follows, and a
+  Two-step deposit keeps its place in `localStorage` as it does there. The page connects the
+  External wallet that pays by itself. A Withdrawal made there is the one the drawer follows
+  too ([concepts.md](concepts.md#a-withdrawal-from-the-bridge-page)). `onClose` is called by
+  the page's own ways back to the wallet: "Back to wallet" once a Deposit or a Withdrawal has
+  landed or while its funds are on their way, and "Back to Home" on a Two-step deposit's
+  status screen. The form itself offers no way back,
+  which the App's own element provides.
+- **Default**: none. An App that does not call it gets the page in the drawer alone.
+- **When to use it**: an App with `connectButton={false}` that draws its own account screens
+  and wants Deposits and Withdrawals beside them rather than in the drawer.
+- **Applies to**: a Fluent ID and an External wallet, on both Networks, as the drawer's page.
+  A Deposit is credited to the Fluent ID, or with no Fluent ID to the address of the External
+  wallet that signs it. A wallet that is a contract on the source chain is credited nothing,
+  and the page offers a login to a Fluent ID instead, as it does in the drawer. A Withdrawal
+  is paid to the External wallet's address on Ethereum, whichever account sends it.
 
 ## `execution`
 
@@ -94,7 +127,7 @@ a `FluentUserOperationGas`, one of three shapes ([api.md](api.md#fluentuseropera
 
 | Shape | What the widget does |
 |---|---|
-| `{ callGasLimit }` | Uses this execution gas limit for the whole Batch operation, any Gas token approval included, and estimates the rest. |
+| `{ callGasLimit }` | Uses this execution gas limit for the whole Batch operation and estimates the rest; the gas of a Gas token approval, explicit or the one the widget adds automatically, is spent inside this limit. |
 | `{ callGasBuffer: { percentage?, fixed? } }` | Estimates, then adds `percentage` percent (rounded up), then `fixed` gas. |
 | `{ skipEstimation: true, ... }` | Estimates nothing: the App fixes the account's limits, and either fixes the paymaster's too or leaves them to the paymaster. |
 
@@ -103,6 +136,13 @@ With `skipEstimation: true`, the account's three limits are a `FluentFixedAccoun
 paymaster's two are a `FluentFixedPaymasterGas` (`paymasterVerificationGasLimit` and
 `paymasterPostOpGasLimit`): pass both, or neither to use the limits the paymaster authorizes
 ([api.md](api.md#fluentfixedaccountgas), [api.md](api.md#fluentfixedpaymastergas)).
+
+For a Gas token payment, whatever the policy, the widget asks the paymaster for a
+`paymasterPostOpGasLimit` of at least 50 000 gas: the paymaster charges the Gas token after
+the operation, and ZeroDev refuses to authorize a USDnr payment whose request leaves that limit
+at 0 or out. A larger limit, fixed or estimated, is asked for as it is. A `skipEstimation` policy
+that fixes `paymasterPostOpGasLimit` below 50 000 for a Gas token payment therefore rejects with
+`paymaster_gas_mismatch` before anything is signed.
 
 - **Default**: omitted, the widget estimates every limit. Omitting it is the recommended
   setting.
@@ -218,9 +258,11 @@ opens: `enabled`, `integratorId`, `dstChainId` and `dstTokenAddress`
   USDnr on Fluent mainnet. The defaults are the recommended setting.
 - **When to use it**: `enabled: false` turns the on-ramp off; Get USDnr is then disabled, with
   "Not configured for this app" on hover.
-- **Applies to**: a Fluent ID on mainnet. The on-ramp delivers to the Fluent ID's address, so
-  Get USDnr is disabled while no Fluent ID is connected. On testnet, Get USDnr mints testnet
-  USDnr instead and `swapper` is not read.
+- **Applies to**: a Fluent ID and an External wallet on mainnet. The on-ramp delivers to the
+  address the account drawer shows: the Fluent ID's, or the External wallet's when no Fluent ID
+  is connected. An External wallet pays gas in ETH and not in USDnr, so it needs ETH to move
+  the USDnr it buys. On testnet, Get USDnr mints testnet USDnr instead and `swapper` is not
+  read.
 
 ## `sponsorshipUrl`
 
@@ -233,15 +275,64 @@ Network's own ([api.md](api.md#fluentwidgetconfig)).
 - **Applies to**: Sponsorship of a Fluent ID's operations. An External wallet is never
   sponsored.
 
+## `orderDepositUrl`
+
+`FluentWidgetConfig.orderDepositUrl` points the widget at an Order deposit service other than
+the Network's own: the base URL its quote and order requests go to
+([api.md](api.md#fluentwidgetconfig)).
+
+- **What it does**: on the Bridge page a USDC deposit is sent as one order on Ethereum when the
+  service quotes it, and a solver pays USDnr to the account the Deposit credits. When the service has no
+  quote, or cannot be reached, USDC is converted to USDnr on Ethereum and crosses over the
+  bridge, as it did before this option existed. The Activity list reads the wallet's orders
+  from the same service. A Withdrawal of USDnr paid out as USDC is quoted and followed there
+  too ([concepts.md](concepts.md#a-withdrawal-from-the-bridge-page)).
+- **Default**: the Order deposit service of the configured Network on mainnet. Testnet has
+  none, and USDC cannot be deposited there.
+- **When to use it**: local development of the service only. An empty string turns Order
+  deposits and Order withdrawals off. Every real integration uses the default.
+- **Errors**: `<FluentWidget>` throws `FluentWidgetConfigError` with `code` `invalid_option`
+  when the value is not a string, or is not an absolute `http(s)` URL without a query or a
+  fragment ([errors.md](errors.md#fluentwidgetconfigerror)).
+- **Applies to**: a deposit of USDC from an External wallet on Ethereum, whichever account kind
+  receives it.
+
 ## `privyClientId`
 
 `FluentWidgetConfig.privyClientId` is the login client Fluent issues for the App, a `client-…`
 value ([api.md](api.md#fluentwidgetconfig)). It carries the origins allow-listed for Direct
 login; `appId` is what names the App for Sponsorship, Auth tokens and analytics.
 
-- **Default**: none. It is required today although it is marked experimental: it exists while
-  login runs on the current provider, and goes when Fluent's own login replaces it.
+- **Default**: none. It is optional in the type, and required at runtime unless
+  [`sessionKeys`](#sessionkeys) is on, which does not read it: it exists while login runs on the
+  current provider, and goes when Fluent's own login replaces it.
 - **Errors**: `<FluentWidget>` throws `FluentWidgetConfigError` with `code` `missing_option`
-  when it is absent or empty, and `invalid_option` when it does not start with `client-`, an
+  when it is absent or empty without `sessionKeys: true`, and `invalid_option` when it does not start with `client-`, an
   `app_…` id included ([errors.md](errors.md#fluentwidgetconfigerror)).
 - **Applies to**: every App, whatever account kind its users connect.
+
+## `sessionKeys`
+
+`FluentWidgetConfig.sessionKeys`, with `redirectUri` and `walletLoginUrl` beside it, turns on the
+session key login: a 0.9.x opt-in on testnet, described in full in
+[session-keys-stage-2a.md](session-keys-stage-2a.md).
+
+- **What it does**: with `sessionKeys: true`, X, Google and email in the connect dialog leave
+  for Fluent's wallet login page at `walletLoginUrl`, which returns the tab to `redirectUri` with a
+  one-time code. The widget redeems the code for the App account's Auth token, keeps a
+  non-extractable session key for it in IndexedDB, and renews and revokes the App's session
+  itself. A passkey is not offered, and `privyClientId` is not read.
+- **What it does not do yet**: the App account cannot execute or sign. `execute()`,
+  `signMessage()` and `signTypedData()` reject with `FluentAuthError` `consent_required`
+  ([errors.md](errors.md#fluentautherror)). An External wallet works as without the opt-in.
+- **Default**: `false`. `redirectUri` and `walletLoginUrl` have no default and are read only with
+  `sessionKeys: true`.
+- **Errors**: `<FluentWidget>` throws `FluentWidgetConfigError` with `code` `invalid_option`
+  naming `sessionKeys` when `network` is not `"testnet"`, `missing_option` naming `redirectUri`
+  or `walletLoginUrl` when either is absent, and `invalid_option` naming it when it is not an
+  `https:` URL without credentials and fragment (`redirectUri` also without a query); `http:` is
+  accepted only on `localhost`, `127.0.0.1` and `[::1]`
+  ([errors.md](errors.md#fluentwidgetconfigerror)).
+- **When to use it**: to try the wallet login on testnet before it becomes the default. The
+  0.10.0 default is deferred.
+- **Applies to**: a Fluent ID, which becomes the App account. An External wallet is unchanged.

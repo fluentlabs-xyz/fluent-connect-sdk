@@ -3,12 +3,12 @@
 /*
  * Scoped, not on `:root`: these are the shadcn/ui token names, so a host built
  * on shadcn defines the same ones, and two definitions on the same element are
- * decided by stylesheet order — which is how importing this package used to
- * repaint an integrator's app. Applied by `WIDGET_STYLE_SCOPE`, including on the
+ * decided by stylesheet order — which is how an unscoped package stylesheet
+ * repaints an integrator's app. Applied by `WIDGET_STYLE_SCOPE`, including on the
  * portal container, or overlays would render outside the scope with no tokens.
  */
 .fluent-root {
-  --radius: 0.625rem;
+  --radius: 10px;
   /* Fluent brand accent — the connect button glow gradient. */
   --brand: #5011ff;
   --background: oklch(1 0 0);
@@ -43,10 +43,10 @@
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
   /*
-   * Component tokens, overridable independently of the base palette. Defaults
-   * reproduce the derived values the components used before (secondary buttons
-   * were `bg-primary/10`, tabs `bg-foreground/10`). Redeclared in `.dark`
-   * because var() inside a custom property resolves where it's declared.
+   * Component tokens, overridable apart from the base palette and derived from it
+   * by default: secondary buttons are `--primary` at 10%, tabs `--foreground` at
+   * 10%. Redeclared in `.dark` because var() inside a custom property resolves
+   * where it's declared.
    */
   --button: color-mix(in oklab, var(--primary) 10%, transparent);
   --button-hover: color-mix(in oklab, var(--button), var(--primary) 6%);
@@ -73,7 +73,7 @@
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: #FFFFFF;
+  --primary: #ffffff;
   --primary-foreground: oklch(0.205 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
@@ -105,6 +105,64 @@
   --tabs-foreground: var(--muted-foreground);
   --tabs-active: color-mix(in oklab, var(--foreground) 10%, transparent);
   --tabs-active-foreground: var(--foreground);
+}
+
+/*
+ * Tailwind's length scales, restated in px. A `rem` resolves against `html`,
+ * the one element the widget's scope cannot reach: a host's
+ * `html { font-size: 14px }` would shrink every rem length by an eighth while
+ * the px lengths beside them hold, and break layouts sized in both. Each value
+ * is the length the name has at a 16px root, so only the unit changes. The cost
+ * is that the widget does not follow a reader's own font size; it holds its
+ * layout instead.
+ *
+ * Breakpoints are here too, so a host's root font size cannot move `sm:`. The
+ * line heights Tailwind pairs with `--text-*` are ratios, not lengths, and are
+ * left alone. A rem anywhere in the built sheet fails
+ * `test/themeIsolation.node.test.ts`.
+ */
+@theme inline reference {
+  --spacing: 4px;
+
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+  --breakpoint-2xl: 1536px;
+
+  --container-3xs: 256px;
+  --container-2xs: 288px;
+  --container-xs: 320px;
+  --container-sm: 384px;
+  --container-md: 448px;
+  --container-lg: 512px;
+  --container-xl: 576px;
+  --container-2xl: 672px;
+  --container-3xl: 768px;
+  --container-4xl: 896px;
+  --container-5xl: 1024px;
+  --container-6xl: 1152px;
+  --container-7xl: 1280px;
+
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 30px;
+  --text-4xl: 36px;
+  --text-5xl: 48px;
+  --text-6xl: 60px;
+  --text-7xl: 72px;
+  --text-8xl: 96px;
+  --text-9xl: 128px;
+
+  --radius: 4px;
+  --radius-xs: 2px;
+  --radius-2xl: 16px;
+  --radius-3xl: 24px;
+  --radius-4xl: 32px;
 }
 
 @theme inline reference {
@@ -158,21 +216,22 @@
  * theme `theme(reference inline)`, and the `@theme` above is `inline
  * reference` too: a utility carries the value itself (`tracking-wider` is
  * `letter-spacing: .05em`, not `var(--tracking-wider)`), and nothing is
- * written on `:root`. A theme there sat in a layer under names a host also
- * uses, so a host's unlayered `--tracking-wider: 2px` won and widened the
- * "Recommended" badge past its fixed width, and a Tailwind host's own theme
- * could be overwritten by this one in the shared `theme` layer.
+ * written on `:root`. A theme there would sit in a layer under names a host
+ * also uses: a host's unlayered `--tracking-wider` would win over the widget's,
+ * and a Tailwind host's own theme could be overwritten by this one in the
+ * shared `theme` layer.
  *
  * What inlining cannot cover is a name the CSS reads by `var()` itself: the
- * arbitrary values in `button.tsx`, `select.tsx`, `drawer.tsx` and
- * `ActivityTokenTile.tsx`, `tw-animate-css`'s slide offsets (`--spacing`), and
- * the font settings in `widget-base.css`. Those are declared here, where the
- * widget's own value is the nearest one. The two font settings resolve to
- * `initial`, which leaves `widget-base.css` on its `normal` fallback rather
- * than on a host's value. A new `var(--…)` of a theme name belongs in this
+ * arbitrary values in `button.tsx`, `select.tsx`, `drawer.tsx`,
+ * `ActivityTokenTile.tsx` and `BridgeTokenPicker.tsx`, `tw-animate-css`'s slide
+ * offsets (`--spacing`), and the font settings in `widget-base.css`. Those are
+ * declared here, where the widget's own value is the nearest one. The two font
+ * settings resolve to `initial`, which leaves `widget-base.css` on its `normal`
+ * fallback rather than on a host's value. A new `var(--…)` of a theme name belongs in this
  * list; `test/themeIsolation.node.test.ts` fails until it is.
  */
 .fluent-root {
+  /* biome-ignore-start lint/correctness/noMissingVarFunction: Tailwind's --theme() function reads these names, which Biome takes for bare custom properties */
   --spacing: --theme(--spacing inline);
   --radius-md: --theme(--radius-md inline);
   --radius-4xl: --theme(--radius-4xl inline);
@@ -181,4 +240,5 @@
   --default-font-family: --theme(--default-font-family inline);
   --default-font-feature-settings: --theme(--default-font-feature-settings inline);
   --default-font-variation-settings: --theme(--default-font-variation-settings inline);
+  /* biome-ignore-end lint/correctness/noMissingVarFunction: the --theme() declarations end here */
 }

@@ -1,35 +1,30 @@
 /**
  * @vitest-environment jsdom
  *
- * How a Sponsorship refusal is classified, and the error a send rejects with when both
- * Sponsorship and the own-gas fallback failed.
+ * How a Sponsorship refusal is classified, and what a send rejects with when Sponsorship and
+ * the own-gas fallback both fail: a `FluentSponsorshipFallbackError` whose `code` is its
+ * `sponsorshipReason`, and whose `message`, `cause` and `fallbackError` hold no URL, request
+ * body, `0x` address, hash, bearer token or `did:` id from the vendor errors under it.
+ * `getSponsorshipFailure` and the error's constructor are called directly; the other cases send
+ * through `sendCalls` of `useFluentZeroDevAccount` as the widget renders it
+ * (`test/fakes/smartAccountSend.ts`).
  *
- * `getSponsorshipFailure` is called directly with the errors viem raises for the sponsorship
- * paymaster's answers; it needs no fake. So is the `FluentSponsorshipFallbackError` constructor in
- * the `cause` and `fallbackError` cases (FLU-1637), with hand-built vendor errors.
- *
- * The fallback cases (FLU-1622, criterion 4.2) check standard A3's shape: a `name` and a string
- * `code`, the `FluentSponsorshipReason`, beside the `sponsorshipReason` it already carried. Each
- * sends through `sendCalls` of `useFluentZeroDevAccount` with the App's Sponsorship configured,
- * rendered as the widget renders it (`test/fakes/smartAccountSend.ts`): the sponsorship
- * paymaster refuses the operation in one of the ways it can, and the bundler then rejects the
- * own-gas submission, so the rejection is the one a host's `execute()` receives.
- * `core/sponsoredClient.ts` and `core/sponsorshipFailure.ts` classify the refusal for real.
- *
- * The FLU-1637 cases take the same route to what a host that logs the error reads: its `message`,
- * its `cause` and its `fallbackError` hold no URL, request body, `0x` address, hash, bearer token
- * or `did:` id from the vendor errors under them, on both paths that wrap (the forced token
- * refresh after a 401 fails, or a sponsored submission fails). The sponsorship paymaster and the
- * bundler echo identifiers back in their refusals (`vendorDetail`), and the bundler's URL holds
- * the ZeroDev project id, so the raw errors viem and ZeroDev build carry all of them.
- *
- * Fakes, and nothing else, for the cases that send (`test/fakes/fluentId.ts` says what each
- * mirrors): Privy 2.25.0 with a signed-in user and one Signer; the smart account `@zerodev/sdk`
- * 5.5.10 derives and its `@zerodev/ecdsa-validator` 5.4.9 validator; and `fetch`, answering as
- * the widget chain, the ZeroDev bundler, the sponsorship paymaster and fluent-connect-service.
+ * Fakes, for the cases that send (`test/fakes/fluentId.ts`):
+ * - Privy, `@privy-io/react-auth@2.25.0`, with a signed-in user and one Signer;
+ * - the smart account `@zerodev/sdk@5.5.10` derives, and its `@zerodev/ecdsa-validator@5.4.9`
+ *   validator;
+ * - `fetch`, answering as the widget chain, the ZeroDev bundler, the sponsorship paymaster and
+ *   fluent-connect-service.
  */
 import { cleanup, waitFor } from "@testing-library/react";
-import { BaseError, HttpRequestError, RpcRequestError, encodeErrorResult, parseAbi } from "viem";
+import {
+  BaseError,
+  HttpRequestError,
+  RpcRequestError,
+  TimeoutError,
+  encodeErrorResult,
+  parseAbi,
+} from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -46,6 +41,8 @@ import {
 import { renderSmartAccount } from "../../test/fakes/smartAccountSend";
 import { resetAuthTokenSessions } from "../widget/hooks/useAuthToken";
 import { getFluentZeroDevProjectId } from "./config";
+import { setDebugLogging } from "./debugLogger";
+import { FLUENT_RPC_TIMEOUT_MS } from "./rpc";
 import {
   FluentSponsorshipFallbackError,
   type FluentSponsorshipReason,
@@ -83,7 +80,7 @@ describe("getSponsorshipFailure", () => {
     });
   });
 
-  it("keeps sponsorship on for a 401: one fresh Fluent token and one retry answer it", () => {
+  it("keeps sponsorship on for a 401: one fresh Auth token and one retry answer it", () => {
     expect(getSponsorshipFailure(httpError(401))).toEqual({
       reason: "unauthorized",
       disableSponsorship: false,
@@ -96,16 +93,28 @@ describe("getSponsorshipFailure", () => {
       disableSponsorship: false,
     });
   });
+
+  it("treats a request that timed out as transient, wherever it sits in the chain", () => {
+    const timeout = new TimeoutError({
+      body: { method: "eth_sendUserOperation" },
+      url: "https://bundler.example/rpc",
+    });
+
+    expect(getSponsorshipFailure(new BaseError("send failed", { cause: timeout }))).toEqual({
+      reason: "unreachable",
+      disableSponsorship: false,
+    });
+  });
 });
 
 const CALLS = [{ to: "0x3333333333333333333333333333333333333333" as const, data: "0x" as const }];
 
-/** Read past the type: `code` is the field this criterion adds. */
+/** Reads `code` without relying on the class's declared field. */
 function codeOf(error: Error): unknown {
   return (error as Error & { code?: unknown }).code;
 }
 
-describe("criterion 4.2: a sponsored send whose own-gas fallback failed too", () => {
+describe("a sponsored send whose own-gas fallback failed too", () => {
   beforeEach(() => {
     resetAuthTokenSessions();
     stubNetwork();
@@ -125,14 +134,15 @@ describe("criterion 4.2: a sponsored send whose own-gas fallback failed too", ()
       { sponsorship: 401, exchanges: ["token", 401] },
       "no_token",
     ],
-  ])("rejects with code %s → %s beside the same sponsorshipReason", async (_, script, reason) => {
+  ])("rejects with a code equal to its sponsorshipReason when %s", async (_, script, reason) => {
     resetBoundary({ ...script, submissions: ["reject"] });
     const account = renderSmartAccount({ sponsored: true });
     await waitFor(() => expect(account.current.privyAuthenticated).toBe(true));
 
-    const error = await account.current
-      .sendCalls(CALLS, { confirmation: "prompt" })
-      .then(() => undefined, (caught: unknown) => caught);
+    const error = await account.current.sendCalls(CALLS, { confirmation: "prompt" }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
 
     expect(methodsAt("sponsorship")[0]).toBe("zd_sponsorUserOperation");
     expect(methodsAt("bundler")).toContain("eth_sendUserOperation");
@@ -227,30 +237,42 @@ describe("FluentSponsorshipFallbackError's cause and fallbackError", () => {
   });
 
   it.each<[string, () => unknown]>([
-    ["a name getter that throws", () => {
-      const thrown = new Error("AA21");
-      Object.defineProperty(thrown, "name", {
-        get() {
-          throw new Error(`name getter leaked ${"0x" + "12".repeat(20)}`);
-        },
-      });
-      return thrown;
-    }],
-    ["a message getter that throws", () => ({
-      get message(): string {
-        throw new Error("message getter leaked did:privy:secret-person");
+    [
+      "a name getter that throws",
+      () => {
+        const thrown = new Error("AA21");
+        Object.defineProperty(thrown, "name", {
+          get() {
+            throw new Error(`name getter leaked 0x${"12".repeat(20)}`);
+          },
+        });
+        return thrown;
       },
-    })],
+    ],
+    [
+      "a message getter that throws",
+      () => ({
+        get message(): string {
+          throw new Error("message getter leaked did:privy:secret-person");
+        },
+      }),
+    ],
     ["an object without a prototype", () => Object.create(null)],
-    ["a proxy whose every trap throws", () =>
-      new Proxy({}, {
-        get() {
-          throw new Error("proxy leaked did:privy:secret-person");
-        },
-        getPrototypeOf() {
-          throw new Error("proxy leaked did:privy:secret-person");
-        },
-      })],
+    [
+      "a proxy whose every trap throws",
+      () =>
+        new Proxy(
+          {},
+          {
+            get() {
+              throw new Error("proxy leaked did:privy:secret-person");
+            },
+            getPrototypeOf() {
+              throw new Error("proxy leaked did:privy:secret-person");
+            },
+          },
+        ),
+    ],
   ])("never throws and never lets a vendor error out for %s", (_, hostile) => {
     const error = fallbackOf(hostile(), hostile());
 
@@ -300,9 +322,7 @@ function textsOf(value: unknown, seen = new Set<unknown>()): string[] {
   if (typeof value === "number" || typeof value === "bigint") return [String(value)];
   if (!value || typeof value !== "object" || seen.has(value)) return [];
   seen.add(value);
-  return Object.getOwnPropertyNames(value).flatMap((key) =>
-    textsOf(Reflect.get(value, key), seen),
-  );
+  return Object.getOwnPropertyNames(value).flatMap((key) => textsOf(Reflect.get(value, key), seen));
 }
 
 /** Every identifier this file plants or the real request carries, as a host would grep. */
@@ -327,9 +347,10 @@ async function sendAndFail(
   const account = renderSmartAccount({ sponsored: true });
   await waitFor(() => expect(account.current.privyAuthenticated).toBe(true));
 
-  const error = await account.current
-    .sendCalls(CALLS, { confirmation: "prompt" })
-    .then(() => undefined, (caught: unknown) => caught);
+  const error = await account.current.sendCalls(CALLS, { confirmation: "prompt" }).then(
+    () => undefined,
+    (caught: unknown) => caught,
+  );
 
   expect(methodsAt("sponsorship")[0]).toBe("zd_sponsorUserOperation");
   // A refused signature ends the own-gas submission before it reaches the bundler.
@@ -362,12 +383,116 @@ function expectNoIdentifier(error: FluentSponsorshipFallbackError, leaks = LEAKS
 }
 
 /** The bundler's own sentence survives, and the five-error chain under it is one object. */
+const UNREACHABLE_MESSAGE = "Fluent could not be reached. Check your connection and try again.";
+
+describe("a sponsored send the network did not answer", () => {
+  beforeEach(() => {
+    resetAuthTokenSessions();
+    stubNetwork();
+    // The debug logs of a send are not asserted on; the warning is read off this spy.
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    setDebugLogging(true);
+  });
+
+  afterEach(() => {
+    setDebugLogging(false);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  /** The smart account, with the timers faked once Privy has a signed-in user. */
+  async function renderAccount(script: Partial<Boundary>) {
+    resetBoundary(script);
+    const account = renderSmartAccount({ sponsored: true });
+    await waitFor(() => expect(account.current.privyAuthenticated).toBe(true));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    return account;
+  }
+
+  /** One send to its end, each step taking the clock past one timeout of viem's `http()`. */
+  async function send(account: Awaited<ReturnType<typeof renderAccount>>) {
+    let pending = true;
+    const outcome = account.current.sendCalls(CALLS, { confirmation: "prompt" }).then(
+      (result) => ({ result, error: undefined }),
+      (error: unknown) => ({ result: undefined, error }),
+    );
+    void outcome.then(() => {
+      pending = false;
+    });
+    for (let step = 0; step < 20 && pending; step += 1) {
+      await vi.advanceTimersByTimeAsync(FLUENT_RPC_TIMEOUT_MS);
+    }
+    return outcome;
+  }
+
+  const submissionsAt = () =>
+    methodsAt("bundler").filter((method) => method === "eth_sendUserOperation");
+
+  it.each<[string, Partial<Boundary>, number, Record<string, unknown>]>([
+    [
+      "the sponsorship paymaster's request times out and the account lacks the ETH to pay",
+      { sponsorship: "times_out", submissions: ["reject"] },
+      1,
+      { name: "UserOperationExecutionError", message: "AA21 didn't pay prefund" },
+    ],
+    [
+      "the paymaster answers and the bundler's request times out",
+      { submissions: ["times_out", "reject"] },
+      2,
+      { name: "UserOperationExecutionError", message: "AA21 didn't pay prefund" },
+    ],
+    [
+      "the paymaster answers and the bundler's request gets no HTTP response",
+      { submissions: ["no_response"] },
+      2,
+      { name: "UserOperationExecutionError", message: "Failed to fetch" },
+    ],
+  ])("rejects with unreachable and asks to try again when %s", async (_, script, sent, ownGas) => {
+    const { error } = await send(await renderAccount(script));
+
+    expect(methodsAt("sponsorship")).toEqual(["zd_sponsorUserOperation"]);
+    expect(submissionsAt()).toHaveLength(sent);
+    expect(error).toBeInstanceOf(FluentSponsorshipFallbackError);
+    const fallback = error as FluentSponsorshipFallbackError;
+    expect(fallback.sponsorshipReason).toBe("unreachable");
+    expect(codeOf(fallback)).toBe("unreachable");
+    expect(fallback.message).toBe(UNREACHABLE_MESSAGE);
+    expect(fallback.fallbackError).toStrictEqual(ownGas);
+  });
+
+  it("pays its own gas after a timeout, and warns that Fluent was unreachable", async () => {
+    const { result } = await send(await renderAccount({ sponsorship: "times_out" }));
+
+    expect(result).toMatchObject({ sponsored: false, sponsorshipReason: "unreachable" });
+    expect(console.warn).toHaveBeenCalledWith(
+      "[fluent zerodev] sponsorship unavailable, paying own gas",
+      { reason: "unreachable" },
+    );
+  });
+
+  it("asks for Sponsorship again on the send after a timeout", async () => {
+    const account = await renderAccount({ sponsorship: "times_out" });
+    await send(account);
+
+    await send(account);
+
+    expect(methodsAt("sponsorship")).toEqual([
+      "zd_sponsorUserOperation",
+      "zd_sponsorUserOperation",
+    ]);
+  });
+});
+
 const FALLBACK = {
   name: "UserOperationExecutionError",
   message: expect.stringMatching(/^AA21 didn't pay prefund for userOp \[hash\]/),
 };
 
-describe("FLU-1637: what a host that logs a FluentSponsorshipFallbackError reads", () => {
+describe("what a host that logs a FluentSponsorshipFallbackError reads", () => {
   beforeEach(() => {
     resetAuthTokenSessions();
     stubNetwork();

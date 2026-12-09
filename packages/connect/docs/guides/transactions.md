@@ -6,6 +6,11 @@ single transfer or a single contract call. This guide builds calls, executes the
 gas is paid, reads the result and handles rejections. The terms are defined in
 [concepts.md](../concepts.md); every type named here is in [api.md](../api.md#fluentbatchapi).
 
+With the experimental `sessionKeys` opt-in on, `execute()` rejects for the App account with
+`FluentAuthError` `consent_required`, or `unsupported_host` in a browser that cannot keep its
+Session key, before any Review, estimate or request: its execution is not available yet
+([session-keys-stage-2a.md](../session-keys-stage-2a.md)). An External wallet executes as this guide describes.
+
 How an operation lands depends on the account kind:
 
 | Widget account | How the calls land | Review | Gas |
@@ -70,8 +75,8 @@ Before offering the action, read the Widget account from `widget.account`:
 - `executionReady` is `true` when the account can send now.
 - `executionStatus` says why it cannot: `"disconnected"` when no Widget account can send, which
   includes a Fluent ID still being prepared or whose account failed; `"unavailable"` or
-  `"error"` (with a reason in `executionError`) only for a connected External wallet whose client
-  is not ready. Keep a `default` branch in any `switch` over it.
+  `"error"` (with a reason in `executionError`) only for an External wallet that is the Widget
+  account and whose client is not ready. Keep a `default` branch in any `switch` over it.
 - The operation's own `canExecute` is read once, when the operation is built, and is not
   updated afterwards; read `widget.account.executionReady` for the live value.
 
@@ -84,6 +89,25 @@ A call that reverts rejects `execute()`. For a Fluent ID nothing of the operatio
 Sponsorship the rejection can be a `FluentSponsorshipFallbackError`
 ([sponsorship.md](sponsorship.md)). For an External wallet the calls that landed before the
 reverted one stay applied, and the calls after it are not sent.
+
+### A Safe signs with several owners
+
+For an External wallet that is a Safe, `execute()` resolves after the Safe executes the transaction
+of each call, with the on-chain hash of each in `hashes`. This holds for a Safe connected through
+WalletConnect. The Safe proposes the transaction to its owners first, so `execute()` stays pending
+for as long as their signatures take: the widget sets no time limit, and the next call is proposed
+only once the one before it is executed. Show the person that the operation is waiting, and keep
+the page open: a reload ends the wait, not the transaction in the Safe.
+
+Meanwhile the widget says that the transaction was sent to the Safe and offers `Stop tracking`. When
+the person presses it, `execute()` rejects with the error of a refusal in the wallet, but the Safe
+may still execute the transaction: ask the person to check Safe{Wallet} before you send it again.
+When the Safe executes the transaction and it fails, `execute()` rejects too. `receipt.from` is the
+account that executed the transaction, not the Safe.
+
+The widget follows the Safe on the chain itself. If it cannot read the chain when the transaction is
+sent, it does not wait for the owners' signatures: `execute()` rejects when no receipt arrives in two
+minutes, while the Safe may still execute the transaction.
 
 ## Example: approve and deposit in one Batch operation
 
@@ -167,9 +191,27 @@ Every Sponsorship outcome, the fallback and `FluentSponsorshipFallbackError` are
 [sponsorship.md](sponsorship.md).
 
 `widget.gasPayment` is the Gas payment chosen in the widget, which `execute()` uses when given
-no `gasPayment`; pass a `FluentGasPayment` to `execute()` to decide for one operation. With a
-Gas token, `includeApproval: true` and an `approveAmount` (in the token's smallest unit) add an
-approval of that amount for the Gas token's payment at the start of the operation.
+no `gasPayment`; pass a `FluentGasPayment` to `execute()` to decide for one operation.
+
+A Gas token is charged by its paymaster only up to the account's allowance to it, so an operation
+paid in a Gas token can start with an approval of that paymaster. Without `includeApproval`, the
+widget adds the approval automatically when the allowance is short: 1 USDnr when the USDnr
+allowance is below 0.1 USDnr, and 10 BLEND when the BLEND allowance is below 1 BLEND. An
+allowance the widget cannot read counts as none, and when ZeroDev cannot name the paymaster,
+`execute()` rejects before anything is signed, with an error whose `name` is
+`FluentGasPaymentError` and whose `code` is `paymaster_unavailable`. With `includeApproval: true` and an
+`approveAmount` (in the token's smallest unit), the operation starts with an approval of that
+amount instead, whatever the allowance. The Review lists the operation's own calls, not the
+approval, and an operation paid in ETH or sent by an External wallet gets none.
+
+The widget does not read the account's balance of the Gas token before sending: an operation may
+acquire the fee itself, such as a swap into the Gas token from a balance of 0, and the paymaster's
+simulation of the operation decides. When that simulation cannot charge the fee in the token,
+`execute()` rejects with a `FluentGasPaymentError` whose `code` is `insufficient_gas_token` and
+whose `message` names the token; any other refusal by the paymaster rejects with `code`
+`paymaster_rejected`. Nothing has been signed or sent in either case: offer the person the fee in
+ETH (`gasPayment: { symbol: "ETH" }`) or ask them to add more of the token. The full list is in
+[errors.md](../errors.md#fluentgaspaymenterror).
 
 Gas limits can be fixed by hand with the experimental `userOperationGas` option
 ([experimental.md](../experimental.md#useroperationgas)); leaving it out lets the widget
@@ -205,7 +247,8 @@ Branch on the error's class with `instanceof`, then on its `code`, never on its 
 | `FluentUserOperationGasError` | see [errors.md](../errors.md#fluentuseroperationgaserror) | Experimental, with the `userOperationGas` option ([experimental.md](../experimental.md#useroperationgas)). |
 
 An External wallet shows no widget Review: when the person refuses in the wallet's own prompt,
-`execute()` rejects with the wallet's error, not with a `FluentReviewRejectedError`. Which
+`execute()` rejects with the wallet's error, not with a `FluentReviewRejectedError`. `Stop tracking`
+rejects the same way for [a Safe](#a-safe-signs-with-several-owners). Which
 failures under Sponsorship become a `FluentSponsorshipFallbackError` and which arrive as they were
 thrown: [sponsorship.md](sponsorship.md).
 Keep a `default` branch in every `switch` over a `code`: a later release may add one.
@@ -235,7 +278,7 @@ export async function executeOrExplain(
     if (error instanceof FluentSponsorshipFallbackError) {
       switch (error.code) {
         case "unreachable":
-          return "Sponsorship did not answer, and paying with your own ETH failed too.";
+          return "Fluent could not be reached. Check your connection and try again.";
         case "denied":
           return "The sponsored attempt failed, and paying with your own ETH failed too.";
         default:

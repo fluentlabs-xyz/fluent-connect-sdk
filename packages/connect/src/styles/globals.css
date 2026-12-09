@@ -1,22 +1,27 @@
 /*
  * Tailwind is imported layer by layer rather than as `@import "tailwindcss"`,
  * which would pull in its global reset — `widget-base.css` replaces it, scoped.
- * The theme is `theme(inline)` so utilities carry its values instead of reading
+ * The theme is `theme(reference inline)` so utilities carry its values instead of reading
  * them from `:root`, where a host's token of the same name wins (`theme.css`).
  */
-@layer theme, base, components, utilities;
+/*
+ * `fluent-font` comes first so its `!important` outranks every later layer and
+ * every unlayered rule, a host's `!important` included (`widget-base.css`).
+ * The utilities are in no layer at all: see the end of this file.
+ */
+@layer fluent-font, theme, base, components;
 
 @import "tailwindcss/theme.css" layer(theme) theme(reference inline);
-@import "tailwindcss/utilities.css" layer(utilities);
 @import "tw-animate-css";
 @import "./theme.css";
+@import "./fonts.css";
 @import "./privy-theme.css";
 @import "./widget-base.css";
 
 /*
  * The bridge wallet picker's RainbowKit styles. Imported here, not in the
  * component: a CSS specifier in `dist/index.js` makes the package entry
- * unimportable in plain Node and Jest (FLU-1559). Unlayered on purpose — that
+ * unimportable in plain Node and Jest. Unlayered on purpose — that
  * is how a bundler would load RainbowKit's own import — and inert for hosts
  * without the bridge: every rule is scoped under `[data-rk]`.
  */
@@ -37,20 +42,22 @@
    * Fluent drawer is on screen: on iOS Safari the drawer backdrop falls back to
    * `position: absolute` (see `drawer.tsx`) and needs a positioned ancestor to
    * still cover a scrolled viewport. Where `:has()` is unsupported the rule does
-   * not match, leaving the old iOS behaviour rather than a new failure.
+   * not match: the backdrop may fall short of a scrolled viewport, and nothing
+   * else changes.
    */
   body:has([data-fluent-portal-root] [data-slot="drawer-overlay"]) {
     position: relative;
   }
 
   /*
-   * The top-layer host for the widget's modal overlays (`portalContainer.tsx`).
-   * `showModal()` puts it above a host app's own modal dialog; these rules strip
-   * the UA dialog chrome down to an invisible full-viewport pass-through, with
-   * each overlay inside re-enabling its own pointer events. Kept in the `base`
-   * layer so an overlay's own utilities still win.
+   * The top-layer host for the widget's modal overlays (`portalContainer.tsx`)
+   * and the home of Reown AppKit's `<w3m-modal>` (`walletModalHost.ts`).
+   * `showModal()` puts them above a host app's own modal dialog; these rules
+   * strip the UA dialog chrome down to an invisible full-viewport dialog. Kept in
+   * the `base` layer so an overlay's own utilities still win.
    */
-  dialog[data-fluent-top-layer] {
+  dialog[data-fluent-top-layer],
+  dialog[data-fluent-wallet-modal] {
     position: fixed;
     inset: 0;
     width: auto;
@@ -62,14 +69,23 @@
     border: none;
     background: transparent;
     overflow: visible;
-    pointer-events: none;
   }
 
-  dialog[data-fluent-top-layer]::backdrop {
+  dialog[data-fluent-top-layer]::backdrop,
+  dialog[data-fluent-wallet-modal]::backdrop {
     background: transparent;
   }
 
-  dialog[data-fluent-top-layer] > * {
+  /* The host is a pass-through; each overlay inside re-enables its own pointer events. */
+  dialog[data-fluent-top-layer] {
+    pointer-events: none;
+  }
+
+  /*
+   * The toast layer moves in here while the host is open (`portalContainer.tsx`)
+   * and must stay a pass-through: it covers the whole viewport above the overlays.
+   */
+  dialog[data-fluent-top-layer] > :not([data-fluent-toast-layer]) {
     pointer-events: auto;
   }
 
@@ -95,4 +111,32 @@
     overflow: visible;
     pointer-events: none;
   }
+}
+
+/*
+ * The utilities, unlayered and nested under `.fluent-root`. A host's own rules are
+ * unlayered, and an unlayered rule beats every layered one whatever its specificity:
+ * in a layer, a host's `button { color: inherit }` turned the primary button's text
+ * white on its white fill, and a `:focus-visible { outline }` drew over `outline-none`.
+ * Unlayered, `.fluent-root .text-primary-foreground` (0,2,0) outranks the element and
+ * pseudo-class selectors such resets use, and no utility reaches an element of the
+ * host's that happens to share a class name. The base layer still sits under them.
+ */
+.fluent-root {
+  /* biome-ignore lint/suspicious/noUnknownAtRules: Tailwind v4's own directive; unlike `@import "tailwindcss/utilities.css"` it can be nested */
+  @tailwind utilities;
+}
+
+/*
+ * The nesting above reaches a scope root's descendants, not the root itself, so the
+ * utilities the roots carry (`WIDGET_STYLE_SCOPE` and `TOP_LAYER_STYLE_SCOPE` in
+ * `portalContainer.tsx`) are restated for it. `themeIsolation.node.test.ts` fails on a
+ * root class without a rule here.
+ */
+.fluent-root.contents {
+  display: contents;
+}
+
+.fluent-root.text-foreground {
+  color: var(--foreground);
 }

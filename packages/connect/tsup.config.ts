@@ -1,12 +1,8 @@
 import { defineConfig, type Options } from "tsup";
 import { fileURLToPath } from "node:url";
 
-const connectSdkEntry = fileURLToPath(
-  new URL("../connect-sdk/src/index.ts", import.meta.url),
-);
-const registryEntry = fileURLToPath(
-  new URL("../registry/src/index.ts", import.meta.url),
-);
+const connectSdkEntry = fileURLToPath(new URL("../connect-sdk/src/index.ts", import.meta.url));
+const registryEntry = fileURLToPath(new URL("../registry/src/index.ts", import.meta.url));
 
 const external = [
   "react",
@@ -39,7 +35,8 @@ const POLYFILL_DIST_SPECIFIER = "./polyfills/buffer.js";
  *
  * Inlined, the top-level `globalThis.Buffer` assignment sits inside a bundle the package
  * declares side-effect-free, and a consumer's production tree-shaking is free to drop it —
- * which is the bug the polyfill exists to fix (FLU-1524). Marking the import external keeps
+ * which is the bug the polyfill exists to fix: a host app with no `Buffer` polyfill of its own
+ * cannot sign with a Privy embedded wallet. Marking the import external keeps
  * it a live `import "./polyfills/buffer.js"` in the output; the second entry below builds
  * the file it resolves to, and `sideEffects` in `package.json` protects that file.
  */
@@ -53,12 +50,45 @@ const livePolyfillImport: NonNullable<Options["esbuildPlugins"]>[number] = {
   },
 };
 
-const isWatch =
-  process.env.npm_lifecycle_event === "dev" || process.argv.includes("--watch");
+/** The source specifier of the Recovery tool's page, and the dist file it must point at. */
+const RECOVERY_TOOL_SPECIFIER = /\/recovery\/tool\.generated$/;
+const RECOVERY_TOOL_DIST_SPECIFIER = "./recovery/tool.generated.js";
+
+/**
+ * Keeps the Recovery tool's page a separate dist file behind a live `import()`: with
+ * `splitting` off, esbuild would inline its 380 KB into both entries, and every App would load a
+ * page a person asks for once. The fourth entry below builds the file the import resolves to.
+ */
+const lazyRecoveryToolImport: NonNullable<Options["esbuildPlugins"]>[number] = {
+  name: "fluent-lazy-recovery-tool-import",
+  setup(build) {
+    build.onResolve({ filter: RECOVERY_TOOL_SPECIFIER }, (args) =>
+      // The entry itself resolves normally; only the import of it stays live.
+      args.kind === "entry-point"
+        ? undefined
+        : { path: RECOVERY_TOOL_DIST_SPECIFIER, external: true },
+    );
+  },
+};
+
+const isWatch = process.env.npm_lifecycle_event === "dev" || process.argv.includes("--watch");
 
 export default defineConfig({
-  entry: ["src/index.ts", "src/polyfills/buffer.ts"],
+  // Two entries and no shared chunk: `dist/internal.js` carries its own copy of what it shares
+  // with `dist/index.js` (ADR 0008). Nothing the Internal entry reaches keeps mutable module
+  // state, so the copies cannot disagree, and the polyfill import stays the first statement of
+  // `dist/index.js`.
+  entry: [
+    "src/index.ts",
+    "src/internal.ts",
+    "src/polyfills/buffer.ts",
+    "src/recovery/tool.generated.ts",
+  ],
   format: ["esm"],
+  // Marks the public entries as client modules for React Server Components. A script
+  // rather than tsup's `banner`: the tree-shaking pass below re-emits every chunk through
+  // Rollup, which strips module-level directives — see the script's header.
+  onSuccess: "node ./scripts/add-use-client.mjs",
   dts: !isWatch,
   clean: !isWatch,
   sourcemap: true,
@@ -66,7 +96,7 @@ export default defineConfig({
   splitting: false,
   external,
   noExternal: ["@fluent.xyz/connect-sdk", "@fluent.xyz/registry"],
-  esbuildPlugins: [livePolyfillImport],
+  esbuildPlugins: [livePolyfillImport, lazyRecoveryToolImport],
   esbuildOptions(options) {
     options.alias = {
       ...(options.alias ?? {}),

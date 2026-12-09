@@ -1,3 +1,9 @@
+/**
+ * The loader behind the User token list: it publishes each settled list and the busy flag,
+ * keeps the last list when a load or write fails, and ignores loads that land late.
+ *
+ * Fakes: the User token store, a `UserTokenStore` each test builds.
+ */
 import type { FluentTokenDefinition } from "@fluent.xyz/connect-sdk";
 import { describe, expect, it, vi } from "vitest";
 
@@ -35,6 +41,68 @@ function harness(store: UserTokenStore) {
 }
 
 describe("createUserTokenListLoader", () => {
+  it("refreshes mounted readers of the same store and chain after a write", async () => {
+    let current: FluentTokenDefinition[] = [];
+    const store: UserTokenStore = {
+      list: async (chainId) => current.filter((token) => token.chainId === chainId),
+      add: async (token) => {
+        current = [token];
+        return { status: "added" };
+      },
+      remove: async () => {
+        current = [];
+      },
+    };
+    const writer = harness(store);
+    const observer = harness(store);
+    const disposed = harness(store);
+    const otherStore = harness({ ...store });
+    const otherChainChanged = vi.fn();
+    const otherChain = createUserTokenListLoader({
+      store,
+      chainId: 25363,
+      onTokens: otherChainChanged,
+    });
+    await Promise.all([
+      writer.loader.load(),
+      observer.loader.load(),
+      disposed.loader.load(),
+      otherStore.loader.load(),
+      otherChain.load(),
+    ]);
+    disposed.loader.dispose();
+
+    await writer.loader.add(TOKEN);
+    expect(observer.tokens).toEqual([[], [TOKEN]]);
+    await writer.loader.remove(TOKEN);
+    expect(observer.tokens).toEqual([[], [TOKEN], []]);
+    expect(disposed.tokens).toEqual([[]]);
+    expect(otherStore.tokens).toEqual([[]]);
+    expect(otherChainChanged).toHaveBeenCalledOnce();
+  });
+
+  it("refreshes a mounted reader when a write finishes after its writer is disposed", async () => {
+    const write = deferred<FluentUserTokenAddResult>();
+    let current: FluentTokenDefinition[] = [];
+    const store: UserTokenStore = {
+      list: async () => current,
+      add: () => write.promise,
+      remove: async () => {},
+    };
+    const writer = harness(store);
+    const observer = harness(store);
+    await Promise.all([writer.loader.load(), observer.loader.load()]);
+
+    const adding = writer.loader.add(TOKEN);
+    writer.loader.dispose();
+    current = [TOKEN];
+    write.resolve({ status: "added" });
+    await adding;
+
+    expect(writer.tokens).toEqual([[]]);
+    expect(observer.tokens).toEqual([[], [TOKEN]]);
+  });
+
   it("publishes the list and clears busy", async () => {
     const { loader, tokens, busy } = harness({
       list: vi.fn(async () => [TOKEN]),
@@ -129,7 +197,9 @@ describe("createUserTokenListLoader", () => {
       }),
     });
 
-    await expect(loader.remove({ chainId: 20994, address: TOKEN.address })).resolves.toBeUndefined();
+    await expect(
+      loader.remove({ chainId: 20994, address: TOKEN.address }),
+    ).resolves.toBeUndefined();
     expect(list).toHaveBeenCalledTimes(1);
   });
 
@@ -175,7 +245,9 @@ describe("createUserTokenListLoader", () => {
     expect(tokens).toEqual([[TOKEN]]);
     await expect(loader.add(TOKEN)).resolves.toEqual({ status: "added" });
     expect(store.add).toHaveBeenCalledTimes(1);
-    await expect(loader.remove({ chainId: 20994, address: TOKEN.address })).resolves.toBeUndefined();
+    await expect(
+      loader.remove({ chainId: 20994, address: TOKEN.address }),
+    ).resolves.toBeUndefined();
     expect(store.remove).toHaveBeenCalledTimes(1);
   });
 

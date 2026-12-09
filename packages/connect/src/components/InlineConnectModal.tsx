@@ -22,15 +22,12 @@ import {
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { buttonVariants } from "./ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "./ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Label } from "./ui/label";
+import { toast } from "./ui/toast";
 import { Icon } from "./Icon";
+import fluentConnectLogo from "../assets/brand/fluent-logo.svg";
+import { version as SDK_VERSION } from "../../package.json";
 import {
   BranchDivider,
   connectDescription,
@@ -45,6 +42,7 @@ import {
   type FluentWidgetConfig,
 } from "../core/config";
 import type { FluentExternalWalletState, FluentWalletChoice } from "../core/types";
+import type { FluentWalletLoginMethod } from "../core/sessionLogin";
 import {
   clearInlineOAuth,
   getPendingInlineOAuth,
@@ -54,9 +52,7 @@ import {
 } from "../utils/inlineOAuth";
 const buttonIcons = {
   x: (props: React.SVGProps<SVGSVGElement>) => <Icon {...props} name="x" />,
-  google: (props: React.SVGProps<SVGSVGElement>) => (
-    <Icon {...props} name="google" />
-  ),
+  google: (props: React.SVGProps<SVGSVGElement>) => <Icon {...props} name="google" />,
   wallet: Wallet,
   email: Mail,
   passkey: KeyRound,
@@ -67,13 +63,8 @@ const buttonIcons = {
   close: X,
   spinner: Loader2,
 };
-type Step =
-  | "choice"
-  | "wallet"
-  | "email"
-  | "code"
-  | "oauth"
-  | "connecting";
+type Step = "choice" | "wallet" | "email" | "code" | "oauth" | "connecting";
+type SignerCreationAttempt = { userId: string; failed: boolean };
 type ButtonOptions = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: keyof typeof buttonIcons;
   primary?: boolean;
@@ -92,25 +83,23 @@ const message = (error: unknown) => {
     typeof (error as Record<string, unknown>)[key] === "string"
       ? ((error as Record<string, string>)[key] ?? "")
       : "";
-  return (
-    text("shortMessage") || text("message") || "Could not sign in. Please try again."
-  );
+  return text("shortMessage") || text("message") || "Could not sign in. Please try again.";
 };
 export type InlineConnectModalProps = {
   track: FluentAnalyticsTrack;
-  /** The user committed to the external-wallet branch — the connect funnel's other arm. */
+  /** The user committed to the External wallet branch, the connect funnel's other arm. */
   onExternalWalletSelected: () => void;
   open: boolean;
   wallet: FluentExternalWalletState | null;
   onClose: () => void;
   /**
-   * The user chose the Fluent branch. A promise answers with work the host has to finish
-   * before any Fluent sign-in method may run — the widget signs a wallet user's Privy session
-   * out first — and the dialog runs no method until it resolves; its rejection runs none
-   * and is shown as the dialog's error. A host with nothing to wait for returns nothing.
+   * The user chose the Fluent branch. A promise answers with work the caller has to finish
+   * before any Fluent Auth method may run (the widget signs an External wallet's Privy session
+   * out first), and the dialog runs no method until it resolves; its rejection runs none and is
+   * shown as the dialog's error. A caller with nothing to wait for returns nothing.
    */
   onFluentLogin: () => void | Promise<void>;
-  /** A SIWE session must never acquire an embedded wallet through the connect modal. */
+  /** Whether the page's Privy session is an External wallet's, which gets no Signer here. */
   walletUserPrivySession?: boolean;
   /**
    * Why the sign-in this dialog is waiting on cannot be completed on the Privy session the page
@@ -123,6 +112,14 @@ export type InlineConnectModalProps = {
   /** The last login failure the widget reported, shown while the dialog waits. */
   loginError?: string | null;
   onRetry?: () => void;
+  /** Show a failed Signer preparation even when the OAuth return did not reopen this dialog. */
+  onSignerCreationError?: () => void;
+  /**
+   * With the session key opt-in, starts a Wallet login for the method picked: X, Google and
+   * email each leave for the wallet, and a passkey is not offered. A rejection is shown as the
+   * dialog's error. Absent, the Fluent methods run Direct login.
+   */
+  onWalletLogin?: (method: FluentWalletLoginMethod) => Promise<void>;
 };
 
 export function InlineConnectModal(props: InlineConnectModalProps) {
@@ -131,6 +128,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     onClose,
     onFluentLogin,
     onRetry,
+    onSignerCreationError,
     loginError,
     wallet,
     track,
@@ -138,15 +136,16 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     config,
     walletUserPrivySession = false,
     signInRefusal = null,
+    onWalletLogin,
   } = props;
-  // X is unconditional; the host config only decides what stands beside it.
+  // X is unconditional; the App's config only decides what stands beside it.
   const authMethods = React.useMemo(
     () => resolveFluentWidgetAuthMethods(config?.enabledAuthMethods),
     [config?.enabledAuthMethods],
   );
   const { ready, authenticated, user } = usePrivy();
   const { isOpen: securityPromptOpen } = useModalStatus();
-  const { wallets, ready: walletsReady } = useWallets();
+  const { wallets } = useWallets();
   const { createWallet } = useCreateWallet();
   const { sendCode, loginWithCode } = useLoginWithEmail();
   // Always mounted, including on the OAuth return URL: this hook finishes login.
@@ -160,8 +159,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
   );
   const oauthName = oauthProvider === "google" ? "Google" : "X";
   const [showWallets, setShowWallets] = React.useState(false);
-  const [walletChoice, setWalletChoice] =
-    React.useState<FluentWalletChoice | null>(null);
+  const [walletChoice, setWalletChoice] = React.useState<FluentWalletChoice | null>(null);
   const [email, setEmail] = React.useState("");
   const [code, setCode] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -173,23 +171,48 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
   const [slow, setSlow] = React.useState(false);
   const operation = React.useRef<object | null>(null);
   const generation = React.useRef(0);
-  const attemptedWallet = React.useRef<string | null>(null);
-  const walletFailed = React.useRef(false);
+  const attemptedWallet = React.useRef<SignerCreationAttempt | null>(null);
+  const [signerError, setSignerError] = React.useState<{
+    attempt: SignerCreationAttempt;
+    message: string;
+  } | null>(null);
+  const signerUserId = authenticated && !walletUserPrivySession ? user?.id : undefined;
+  // A late failure belongs to the attempt that started it, including across logout and re-login
+  // to the same Fluent ID. Neither its retry state nor its error belongs to the next user.
+  if (attemptedWallet.current?.userId !== signerUserId) attemptedWallet.current = null;
+  const mounted = React.useRef(false);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const fluentChosen = React.useRef(false);
-  // What `onFluentLogin` answered: `undefined` until asked, `null` when the host has nothing to
-  // wait for, else the work every Fluent method waits on before it runs.
+  // What `onFluentLogin` answered: `undefined` until asked, `null` when the caller has nothing
+  // to wait for, else the work every Fluent method waits on before it runs.
   const fluentGate = React.useRef<Promise<void> | null | undefined>(undefined);
   const heading = React.useRef<HTMLDivElement>(null);
   const input = React.useRef<HTMLInputElement>(null);
-  const walletList = React.useRef<HTMLDivElement>(null);
+  const walletList = React.useRef<HTMLFieldSetElement>(null);
   const active = React.useRef(open);
   active.current = open;
-  const connecting = step !== "choice" && authenticated;
+  const connecting = authenticated && (step !== "choice" || !walletUserPrivySession);
   const screen = connecting ? "connecting" : step;
-  // A refusal comes before the host's error: it names the one thing in the way, and the error
-  // beside it is whatever the wait had already reported.
+  // A refusal comes before `loginError`: it names the one thing in the way, and the error beside
+  // it is whatever the wait had already reported.
   const shownError =
-    error || captchaError || (connecting ? signInRefusal || loginError : "");
+    error ||
+    captchaError ||
+    (signerError?.attempt === attemptedWallet.current ? signerError?.message : "") ||
+    (connecting ? signInRefusal || loginError : "");
+  // Every error the dialog has is raised as a toast from the dialog's own bottom edge, rather
+  // than written under its buttons. The toast lives as long as the error does: a retry, a step
+  // change or the dialog closing clears both, so a stale failure does not outlive its attempt.
+  React.useEffect(() => {
+    if (!open || !shownError) return;
+    const id = toast.add({ type: "error", title: shownError });
+    return () => toast.close(id);
+  }, [open, shownError]);
   React.useEffect(() => {
     if (!open) {
       generation.current++;
@@ -209,6 +232,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       generation.current++;
     };
   }, [open]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each screen mounts its own input or heading behind the refs, so a new screen is focused again
   React.useEffect(() => {
     if (open) (input.current ?? heading.current)?.focus();
   }, [open, screen]);
@@ -221,10 +245,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
   }, [open, screen, showWallets]);
   React.useEffect(() => {
     if (resendSeconds <= 0) return;
-    const timer = setTimeout(
-      () => setResendSeconds((value) => Math.max(0, value - 1)),
-      1000,
-    );
+    const timer = setTimeout(() => setResendSeconds((value) => Math.max(0, value - 1)), 1000);
     return () => clearTimeout(timer);
   }, [resendSeconds]);
   React.useEffect(() => {
@@ -234,6 +255,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     setStep("choice");
     setError(message(oauthState.error));
   }, [oauthState, step]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a Signer retry bumps walletAttempt, and the slow notice counts from the retry
   React.useEffect(() => {
     if (!open || (!connecting && step !== "oauth")) {
       setSlow(false);
@@ -242,47 +264,43 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     const timer = setTimeout(() => setSlow(true), 20000);
     return () => clearTimeout(timer);
   }, [open, connecting, step, walletAttempt]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a Signer retry bumps walletAttempt after clearing the attempt, which asks for a new Signer
   React.useEffect(() => {
-    if (!open || !connecting || !walletsReady || !user?.id || walletUserPrivySession) return;
+    if (!ready || !authenticated || !user?.id || walletUserPrivySession) return;
     clearInlineOAuth();
-    const embedded = (account: {
-      walletClientType?: string;
-      chainType?: string;
-    }) =>
+    const embedded = (account: { walletClientType?: string; chainType?: string }) =>
       account.walletClientType === "privy" &&
       (!account.chainType || account.chainType === "ethereum");
     if (
       wallets.some(embedded) ||
-      user.linkedAccounts?.some(
-        (account) => account.type === "wallet" && embedded(account),
-      )
+      user.linkedAccounts?.some((account) => account.type === "wallet" && embedded(account))
     )
       return;
-    // Headless login does not run Privy's createOnLogin behavior. Create once
-    // per user; hydration/rerenders must never create duplicate wallets.
-    if (attemptedWallet.current === user.id) return;
-    attemptedWallet.current = user.id;
-    walletFailed.current = false;
-    const current = generation.current;
+    // The wallet list can stay unready before the first Signer exists. Waiting for that list
+    // would block creation itself; the authenticated user's linked accounts identify an existing
+    // Signer above. Keep one attempt until explicit retry or a change of user.
+    if (attemptedWallet.current?.userId === user.id) return;
+    const attempt = { userId: user.id, failed: false };
+    attemptedWallet.current = attempt;
+    setSignerError(null);
     void createWallet().catch((failure) => {
-      if (attemptedWallet.current === user.id) walletFailed.current = true;
-      if (active.current && current === generation.current)
-        setError(message(failure));
+      if (!mounted.current || attemptedWallet.current !== attempt) return;
+      attempt.failed = true;
+      const detail = message(failure);
+      setSignerError({ attempt, message: detail });
+      onSignerCreationError?.();
     });
   }, [
-    open,
-    connecting,
-    walletsReady,
+    ready,
+    authenticated,
     wallets,
     user,
     createWallet,
     walletAttempt,
     walletUserPrivySession,
+    onSignerCreationError,
   ]);
-  const run = async (
-    action: (isCurrent: () => boolean) => Promise<unknown>,
-    needsPrivy = true,
-  ) => {
+  const run = async (action: (isCurrent: () => boolean) => Promise<unknown>, needsPrivy = true) => {
     if (operation.current || (needsPrivy && !ready)) return;
     const token = {};
     const current = generation.current;
@@ -292,8 +310,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     try {
       await action(() => active.current && current === generation.current);
     } catch (failure) {
-      if (active.current && current === generation.current)
-        setError(message(failure));
+      if (active.current && current === generation.current) setError(message(failure));
     } finally {
       if (operation.current === token) operation.current = null;
       if (active.current && current === generation.current) setBusy(false);
@@ -309,14 +326,9 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     setCode("");
     setStep(next);
   };
-  // Every Fluent method is the Fluent branch of the connect funnel; the host
-  // hears about it once per dialog, however many retries follow. The host may
-  // answer with work that has to finish before any Fluent method runs — the
-  // widget signs a wallet user's Privy session out first — so each method
-  // awaits what this returns before it reaches Privy; a host with nothing to
-  // wait for gates nothing, and the method runs at once. Work that failed is
-  // not remembered: the next click asks the host again, after its error has
-  // been shown in the dialog.
+  // The caller hears of the Fluent branch once per dialog, however many retries follow, and
+  // each Fluent method awaits the returned gate before it reaches Privy. A gate that failed is
+  // dropped, so the next click asks the caller again after its error has been shown.
   const chooseFluent = (): Promise<void> | null => {
     if (fluentGate.current !== undefined) return fluentGate.current;
     if (!fluentChosen.current) {
@@ -414,7 +426,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
         await gate;
         if (!current()) return;
       }
-      // This SDK version redirects for OAuth. Save only a short-lived UI marker.
+      // Privy's OAuth leaves the page; only a short-lived UI marker is saved to resume on return.
       window.sessionStorage.setItem(
         inlineOAuthKey,
         JSON.stringify({ started: Date.now(), provider }),
@@ -453,22 +465,39 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     setError("");
     setSlow(false);
     // Nothing about this wait can be retried: the session the page holds is not this sign-in's,
-    // and asking the host to authorize it again would be refused for the same reason. What is
-    // left is to start over, at the methods, with the resume marker dropped.
+    // and authorizing it again would be refused for the same reason. What is left is to start
+    // over, at the methods, with the resume marker dropped.
     if (signInRefusal) {
       clearInlineOAuth();
       setStep("choice");
       return;
     }
-    if (walletFailed.current) attemptedWallet.current = null;
+    if (attemptedWallet.current?.failed) attemptedWallet.current = null;
     setWalletAttempt((value) => value + 1);
     onRetry?.();
   };
   let title: React.ReactNode = "Sign in";
   let description = connectDescription(config?.appName);
   let content: React.ReactNode;
-  // Sits above the title; only the wallet wait uses it so far.
+  // Sits above the title: the spinner of a wait.
   let headerIcon: React.ReactNode = null;
+  const walletLogin = (method: FluentWalletLoginMethod) =>
+    run(async () => {
+      track("connect_method_selected", { method: "fluent" });
+      await onWalletLogin?.(method);
+    }, false);
+  const walletLoginButton = (method: FluentWalletLoginMethod) => {
+    const label = {
+      x: "Continue with X",
+      google: "Continue with Google",
+      email: "Continue with email",
+    };
+    return button(label[method], () => walletLogin(method), {
+      icon: method,
+      primary: method === "x",
+      disabled: busy,
+    });
+  };
   const authMethodButton = (method: FluentWidgetAuthMethod) => {
     if (method === "google")
       return button("Continue with Google", () => oauth("google"), {
@@ -500,93 +529,107 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
   if (screen === "choice") {
     // The brand lockup stands in for the heading; the text stays for assistive tech.
     title = (
-      <span className="my-3 flex items-center justify-center gap-1.5">
-        <Icon name="fluentLogomark" className="h-5 w-auto" />
-        <Icon name="fluentLogotype" className="h-5 w-auto" />
+      <span className="my-3 flex items-center justify-center">
+        <img src={fluentConnectLogo} alt="" className="h-[17px] w-auto" />
         <span className="sr-only">Sign in</span>
       </span>
     );
     content = (
       <React.Fragment>
         <FluentBranch>
-          {button("Continue with X", () => oauth("twitter"), {
-            icon: "x",
-            primary: true,
-          })}
-          {authMethods.map((method) => (
-            <React.Fragment key={method}>
-              {authMethodButton(method)}
+          {onWalletLogin ? (
+            <React.Fragment>
+              {walletLoginButton("x")}
+              {authMethods
+                .filter((method): method is "google" | "email" => method !== "passkey")
+                .map((method) => (
+                  <React.Fragment key={method}>{walletLoginButton(method)}</React.Fragment>
+                ))}
             </React.Fragment>
-          ))}
-        </FluentBranch>
-        <BranchDivider />
-        {/* Inset to the panel's button width, so the wallet row lines up with the methods above it. */}
-        <div className="flex flex-col gap-2 px-5">
-          {/* The row gives way to the list: once expanded it stays open until the dialog closes. */}
-          {showWallets ? (
-            <div
-              className="flex flex-col gap-2 animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
-              ref={walletList}
-              role="group"
-              aria-label="Connect with other wallets"
-            >
-              {wallet?.choices?.length ? (
-                wallet.choices.map((choice) => (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    className={cn(
-                      buttonVariants({ variant: "secondary" }),
-                      "w-full",
-                    )}
-                    disabled={busy}
-                    onClick={() => connectWallet(choice)}
-                  >
-                    {choice.icon ? (
-                      <img
-                        className="size-4 shrink-0 rounded-sm object-contain"
-                        src={choice.icon}
-                        alt=""
-                      />
-                    ) : (
-                      icon("wallet")
-                    )}
-                    {choice.name}
-                  </button>
-                ))
-              ) : (
-                <p className="px-2.5 text-center text-sm text-muted-foreground">
-                  {"No wallet connections available."}
-                </p>
-              )}
-              <WalletBranchNote />
-            </div>
           ) : (
             <React.Fragment>
-              {button(
-                "Connect with other wallets",
-                () => {
-                  if (!wallet?.connectChoice || !wallet.choices) {
-                    track("connect_method_selected", {
-                      method: "external",
-                    });
-                    onExternalWalletSelected();
-                    wallet?.open();
-                    close();
-                    return;
-                  }
-                  setShowWallets(true);
-                },
-                {
-                  icon: "wallet",
-                  disabled: busy || !wallet?.configured,
-                  className: walletRowClassName,
-                },
-              )}
-              <WalletBranchNote />
+              {button("Continue with X", () => oauth("twitter"), {
+                icon: "x",
+                primary: true,
+              })}
+              {authMethods.map((method) => (
+                <React.Fragment key={method}>{authMethodButton(method)}</React.Fragment>
+              ))}
             </React.Fragment>
           )}
-        </div>
+        </FluentBranch>
+        {/* A connected External wallet leaves the wallet branch nothing to connect: what the
+            dialog still offers is a Fluent ID beside it, which the Bridge page asks for. */}
+        {wallet?.connected ? null : (
+          <React.Fragment>
+            <BranchDivider />
+            {/* Inset to the panel's button width, so the wallet row lines up with the methods
+                above it. */}
+            <div className="flex flex-col gap-2 px-5">
+              {/* The row gives way to the list: once expanded, it stays open until the dialog
+                  closes. */}
+              {showWallets ? (
+                <fieldset
+                  className="m-0 flex min-w-auto flex-col gap-2 border-0 p-0 animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
+                  ref={walletList}
+                  aria-label="Connect with other wallets"
+                >
+                  {wallet?.choices?.length ? (
+                    wallet.choices.map((choice) => (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        className={cn(buttonVariants({ variant: "secondary" }), "w-full")}
+                        disabled={busy}
+                        onClick={() => connectWallet(choice)}
+                      >
+                        {choice.icon ? (
+                          <img
+                            className="size-4 shrink-0 rounded-sm object-contain"
+                            src={choice.icon}
+                            alt=""
+                          />
+                        ) : (
+                          icon("wallet")
+                        )}
+                        {choice.name}
+                      </button>
+                    ))
+                  ) : (
+                    <p className="px-2.5 text-center text-sm text-muted-foreground">
+                      {"No wallet connections available."}
+                    </p>
+                  )}
+                  <WalletBranchNote />
+                </fieldset>
+              ) : (
+                <React.Fragment>
+                  {button(
+                    "Connect with other wallets",
+                    () => {
+                      if (!wallet?.connectChoice || !wallet.choices) {
+                        track("connect_method_selected", {
+                          method: "external",
+                        });
+                        onExternalWalletSelected();
+                        wallet?.open();
+                        close();
+                        return;
+                      }
+                      setShowWallets(true);
+                    },
+                    {
+                      icon: "wallet",
+                      disabled: busy || !wallet?.configured,
+                      className: walletRowClassName,
+                    },
+                  )}
+                  <WalletBranchNote />
+                </React.Fragment>
+              )}
+            </div>
+          </React.Fragment>
+        )}
       </React.Fragment>
     );
   } else if (screen === "wallet") {
@@ -692,30 +735,19 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
           )}
         </form>
         {verifying &&
-          button(
-            resendSeconds ? `Resend code in ${resendSeconds}s` : "Resend code",
-            send,
-            {
-              icon: "retry",
-              link: true,
-              disabled: busy || resendSeconds > 0,
-            },
-          )}
-        {button(
-          verifying ? "Change email" : "Back",
-          () => go(verifying ? "email" : "choice"),
-          {
-            icon: verifying ? "email" : "back",
+          button(resendSeconds ? `Resend code in ${resendSeconds}s` : "Resend code", send, {
+            icon: "retry",
             link: true,
-          },
-        )}
+            disabled: busy || resendSeconds > 0,
+          })}
+        {button(verifying ? "Change email" : "Back", () => go(verifying ? "email" : "choice"), {
+          icon: verifying ? "email" : "back",
+          link: true,
+        })}
       </React.Fragment>
     );
   } else {
-    title =
-      screen === "oauth"
-        ? `Continue with ${oauthName}`
-        : "Connecting to Fluent";
+    title = screen === "oauth" ? `Continue with ${oauthName}` : "Connecting to Fluent";
     description =
       screen === "oauth"
         ? `Complete sign-in with ${oauthName} to return here.`
@@ -768,10 +800,10 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       <DialogContent
         aria-describedby={undefined}
         initialFocus={heading}
-        className="dark flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden text-white antialiased"
+        className="dark flex max-h-[calc(100dvh-32px)] flex-col overflow-visible text-white antialiased"
       >
         {/* The scroll viewport sits above the gradient; its clip edge meets the popup edge. */}
-        <div className="relative z-20 -m-4 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4">
+        <div className="relative z-20 -m-4 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] p-4">
           <div
             key={screen}
             data-auth-screen={screen}
@@ -794,11 +826,6 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
             </DialogHeader>
             <div className="flex flex-col gap-2 p-2.5">
               {content}
-              {shownError && (
-                <p className="px-2.5 text-xs text-[#ff8fda]" role="alert">
-                  {shownError}
-                </p>
-              )}
               {captchaError &&
                 button(
                   "Retry verification",
@@ -819,13 +846,9 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
             open && !authenticated && (
               <Captcha
                 key={captchaEpoch}
-                onError={() =>
-                  setCaptchaError("Verification could not load. Please retry.")
-                }
+                onError={() => setCaptchaError("Verification could not load. Please retry.")}
                 onUnsupported={() =>
-                  setCaptchaError(
-                    "Verification is unavailable in this browser.",
-                  )
+                  setCaptchaError("Verification is unavailable in this browser.")
                 }
                 onSuccess={() => setCaptchaError("")}
               />
@@ -835,13 +858,17 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
         <div
           className="absolute inset-1.5 z-[1] rounded-[18px]"
           style={{
-            background:
-              "radial-gradient(152.48% 152.48% at 50% 84.8%, #000 25.21%, #5011FF 53.1%)",
+            background: "radial-gradient(152.48% 152.48% at 50% 84.8%, #000 25.21%, #5011FF 53.1%)",
             backgroundSize: "150% auto",
             backgroundPosition: "center center",
             backgroundRepeat: "no-repeat",
           }}
         />
+        {/* The popup does not clip, so the badge can hang below its bottom edge; the scroll
+            viewport clips to the rounded corners instead. */}
+        <span className="pointer-events-none absolute top-full left-1/2 mt-2.5 -translate-x-1/2 rounded-full bg-white/5 px-1.5 text-[9px] font-medium leading-[14px] text-white/35 backdrop-blur-md select-none">
+          v{SDK_VERSION}
+        </span>
       </DialogContent>
     </Dialog>
   );

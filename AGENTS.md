@@ -15,13 +15,21 @@ term wins over any other word for its concept.
 
 ## Done means green
 
-`.github/workflows/ci.yml` runs these three, on Node 22 and 24:
+`.github/workflows/ci.yml` runs the first three on Node 22 and 24, and `pnpm run lint` on
+Node 24:
 
 ```bash
 pnpm exec turbo run build
 pnpm exec turbo run typecheck
 pnpm exec turbo run test
+pnpm run lint
 ```
+
+`pnpm run lint` runs `biome ci --error-on-warnings .`: it checks formatting and lint and writes no
+file, and a Biome warning fails it as an error does. A `biome-ignore` comment names its rule and a
+reason specific to the line it covers.
+`pnpm run lint:fix` formats the repository and applies the lint fixes Biome marks safe; it never
+applies an unsafe one.
 
 CI also runs the widget's browser tests in a job of its own, on Node 22
 (`apps/e2e-harness/README.md`):
@@ -36,19 +44,24 @@ One test file, once a `build` has produced the workspace packages' `dist/`:
 pnpm --filter @fluent.xyz/connect exec vitest run src/core/config.test.ts
 ```
 
-A change to `packages/connect/package.json` also runs
-`pnpm --filter @fluent.xyz/connect lint:pack` (publint and are-the-types-wrong), which CI runs
-only at release. Report the commands you ran and what they printed.
+On Node 24, CI also runs `pnpm --filter @fluent.xyz/connect run lint:pack` (publint and
+are-the-types-wrong) and `pnpm run test:release` (the release workflow and helper tests in
+`scripts/release/`). A change to `packages/connect/package.json` runs the first, and a change to
+`.github/workflows/` or `scripts/release/` the second. Report the commands you ran and what they
+printed.
 
 ## Layout
 
 - `packages/connect` is the only published package, `@fluent.xyz/connect`: the widget, its hooks
-  and the public entry `src/index.ts`.
+  and the public entry `src/index.ts`. `src/internal.ts` is the Internal entry,
+  `@fluent.xyz/connect/internal`, which promises nothing (ADR 0008).
 - `packages/connect-sdk` and `packages/registry` are private and bundled into it. A package
   reaches another by its package name, never through its `src` path.
 - `apps/*` are demos: they import packages, and no package imports a demo.
 - `config/*.env` holds non-secret demo config, loaded by `scripts/with-config.mjs`.
 - `docs/adr/` holds the decisions, `docs/standards/` the coding rules the next section points to.
+- `scripts/release/` holds the release helper that `.github/workflows/release.yml` runs, and its
+  tests; `RELEASING.md` is the maintainers' procedure for versions and releases.
 - `packages/connect/docs/` holds the builder guides, shipped in the package; the old one-file
   guide beside it is a stub that maps its sections there. `docs/api.md` is generated from the TSDoc by
   `pnpm --filter @fluent.xyz/connect docs:api`, and a test fails when it is stale.
@@ -93,7 +106,11 @@ repo-wide change. The types are `feat`, `fix`, `docs`, `refactor`, `test` and `c
 lowercase, imperative and carries no trailing period; a breaking public change marks its type
 with `!`.
 
-A pull request targets `devel`, and its body follows `.github/pull_request_template.md`.
+`main` is the only active long-lived integration branch (ADR 0007). A pull request targets `main`:
+it starts from `main` and stays small and coherent, and its body follows
+`.github/pull_request_template.md`. Merging publishes nothing: a version reaches npm only when a
+maintainer dispatches the release workflow for it, as `RELEASING.md` describes. A red `main` is
+fixed or reverted before further feature work. `devel` is a retired, read-only reference.
 
 ## Reviewing
 
@@ -110,4 +127,4 @@ for example:
 packages/connect/src/widget/session.ts:88 | R2 | the token cache survives a new Fluent ID
 ```
 
-What the three commands above already catch is not a review finding.
+What the four commands above already catch is not a review finding.

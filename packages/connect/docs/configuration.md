@@ -41,7 +41,8 @@ export const config: FluentWidgetConfig = {
 };
 ```
 
-Only `appId`, `privyClientId` and `network` are required; every other option may be left out.
+Only `appId`, `privyClientId` and `network` are required by default, and `privyClientId` may be
+left out with the experimental `sessionKeys` opt-in on; every other option may be left out.
 
 ## `FluentWidgetConfig`
 
@@ -55,9 +56,10 @@ Sponsorship, Auth tokens and analytics are all decided for this id.
 - `invalid_option` when it is not a string, when it holds a `client-…` value (the login client,
   which belongs in `privyClientId`), or when it has any other shape.
 
-**`privyClientId`** (required). The login client Fluent issues for the App, a `client-…` value.
-The option is required, and it is also experimental: see
-[experimental.md](experimental.md#privyclientid). Direct login works only on an origin Fluent has
+**`privyClientId`** (required unless `sessionKeys` is on). The login client Fluent issues for the
+App, a `client-…` value. The option is required by default, and it is also experimental: see
+[experimental.md](experimental.md#privyclientid). With the experimental `sessionKeys: true` it is
+not read and may be left out ([session-keys-stage-2a.md](session-keys-stage-2a.md)). Direct login works only on an origin Fluent has
 allow-listed for the App beforehand, so ask Fluent to register each origin your App runs on.
 
 - `missing_option` when it is absent or empty after trimming.
@@ -85,9 +87,10 @@ The two chains are exported as [`fluentTestnet`](api.md#fluenttestnet) and
 
 **`enabledAuthMethods`**. The Auth methods the connect dialog offers beside X, in the order
 given: any of `"google"`, `"email"` and `"passkey"`. X is always offered and is not a value here.
-The default is `["google", "email", "passkey"]`; a shorter list drops the rest, and `[]` leaves X
-alone. Unknown values and duplicates are dropped. An Auth method also has to be enabled for the
-App by Fluent: listing it here only decides whether its button is drawn.
+The default is `["google", "email"]`: a passkey is offered only when the list names it, a shorter
+list drops the rest, and `[]` leaves X alone. Unknown values and duplicates are dropped. An Auth
+method also has to be enabled for the App by Fluent: listing it here only decides whether its
+button is drawn.
 
 - `invalid_option` when it is not a list or another iterable. `null` counts as unset and gives
   the default; a non-empty string is read character by character, so every value is dropped and
@@ -135,8 +138,8 @@ counts as unset.
 - `invalid_option` when it is not a string.
 
 **`avatar.forceDefault`**. `true` shows `defaultLogoUrl` even for a person with a linked X
-picture. Default `false`. It does not hide the render context's `userXDisplayName` and
-`userGoogleName` ([Account name](getting-started.md#account-name)).
+picture. Default `false`. It does not hide the render context's `userXDisplayName`,
+`userXHandle` and `userGoogleName` ([Account name](getting-started.md#account-name)).
 
 **`assets`**. Images for the widget, each a URL or a data URI
 ([`FluentWidgetAssets`](api.md#fluentwidgetassets)). Today the widget reads only `fluentLogo`,
@@ -145,9 +148,8 @@ drawer and the External wallet choices of the connect dialog keep their own imag
 
 ### Account drawer
 
-**`reputationEnabled`**. `false` drops the Reputation tab from the account drawer, and with it the
-tab strip, since Home is then the only tab; the widget then makes no reputation request. Default
-`true`.
+**`reputationEnabled`**. `false` drops the Reputation tab that follows Tokens and Activity in the
+account drawer; the widget then makes no reputation request. Default `true`.
 
 **`swapper`** is experimental: see [experimental.md](experimental.md#swapper).
 
@@ -183,7 +185,9 @@ find it; what it does is in [experimental.md](experimental.md):
 - `gasPayment.ethValueByToken`: [experimental.md](experimental.md#gaspaymentethvaluebytoken)
 - `execution`: [experimental.md](experimental.md#execution)
 - `sponsorshipUrl`: [experimental.md](experimental.md#sponsorshipurl)
-- `privyClientId`, which is required: [experimental.md](experimental.md#privyclientid)
+- `orderDepositUrl`: [experimental.md](experimental.md#orderdepositurl)
+- `privyClientId`, which is required unless `sessionKeys` is on: [experimental.md](experimental.md#privyclientid)
+- `sessionKeys`, `redirectUri` and `walletLoginUrl`: [experimental.md](experimental.md#sessionkeys)
 
 ### Removed options
 
@@ -235,6 +239,12 @@ never becomes a Gas token.
 
 **`debugLogging`**. `true` prints the widget's diagnostics to the console, and shows the debug
 panel in `mode="home"`. Off by default; turn it on only while debugging an integration.
+
+**`onBalancesChange`**. Receives the Widget account, chain id and changed raw token balances,
+including their first successful read. Opts into ten-second balance reads even with the drawer
+closed, and reads after confirmed Batch operations or `refreshBalances()`. Scheduled reads pause
+in hidden pages. Unchanged or failed reads emit nothing. See [Balance changes](guides/balances.md)
+for token identity, account changes and cache invalidation.
 
 **`onSessionChange`**. Called with the new Widget session when a Fluent ID connects by Direct
 login, and with `null` on a disconnect through the widget. It is not called for a Widget session

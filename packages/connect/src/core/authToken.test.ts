@@ -16,7 +16,7 @@ const API = "https://api.example/api/v1";
 const APP_ID = "app_8908941315934a06b738c6804ce26132";
 const ADDRESS = "0x1111111111111111111111111111111111111111" as const;
 const ORIGIN = "http://localhost:5173";
-/** Unix seconds, as the service sends it: the family's fixed expiry, thirty days out. */
+/** Unix seconds, as the service sends it: the Service session's fixed expiry, thirty days out. */
 const FAMILY_EXPIRY = 1_790_000_000;
 const PAIR_BODY = {
   token: "jwt",
@@ -54,13 +54,18 @@ function challenge(nonce: string, origin = ORIGIN) {
 }
 
 function fakeWallet() {
-  return { signTypedData: vi.fn(async () => "0xsig") } as unknown as WalletClient & {
+  // The wallet boundary supplies the active chain and the accounts authorized for this App.
+  return {
+    getChainId: vi.fn(async () => 20994),
+    getAddresses: vi.fn(async () => [ADDRESS]),
+    signTypedData: vi.fn(async () => "0xsig"),
+  } as unknown as WalletClient & {
     signTypedData: ReturnType<typeof vi.fn>;
   };
 }
 
 function requestBody(call: unknown[] | undefined) {
-  return JSON.parse((call?.[1] as RequestInit).body as string);
+  return JSON.parse((call![1] as RequestInit).body as string);
 }
 
 afterEach(() => {
@@ -68,7 +73,7 @@ afterEach(() => {
 });
 
 describe("exchangePrivyAuthToken", () => {
-  it("posts both Privy tokens and returns the Fluent token", async () => {
+  it("posts both Privy tokens and returns the Auth token", async () => {
     const fetch = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) =>
       Promise.resolve(jsonResponse(200, PAIR_BODY)),
     );
@@ -116,7 +121,10 @@ describe("exchangePrivyAuthToken", () => {
     ["app_not_auth_enabled", 403],
     ["app_mismatch", 400],
   ])("surfaces the service's %s as FluentAuthError.code", async (code, status) => {
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(status, { code, message: "no" })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(status, { code, message: "no" })),
+    );
 
     const err = await exchangePrivyAuthToken({
       publicApiUrl: API,
@@ -263,7 +271,7 @@ describe("refreshAuthToken", () => {
     expect(requestBody(fetch.mock.calls[0])).toEqual({ refreshToken: "opaque-refresh" });
   });
 
-  it("keeps the family's expiry exactly as the service gave it", async () => {
+  it("keeps the Service session's expiry exactly as the service gave it", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -288,7 +296,10 @@ describe("refreshAuthToken", () => {
     ["rate_limited", 429],
     ["bad_request", 400],
   ])("surfaces %s as a FluentAuthError carrying its status", async (code, status) => {
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(status, { code, message: "no" })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(status, { code, message: "no" })),
+    );
 
     const err = await refreshAuthToken({
       publicApiUrl: API,
@@ -317,8 +328,11 @@ describe("refreshAuthToken", () => {
     expect((err as FluentAuthError).status).toBeUndefined();
   });
 
-  it("refuses an answer with no Fluent token in it", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, { refreshToken: "only-half" })));
+  it("refuses an answer with no Auth token in it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(200, { refreshToken: "only-half" })),
+    );
 
     const err = await refreshAuthToken({
       publicApiUrl: API,
@@ -345,7 +359,10 @@ describe("revokeAuthToken", () => {
   it("treats the idempotent 200 for an unknown credential as success", async () => {
     // RFC 7009 §2.2: the route says nothing about which credentials exist, so a caller never
     // has to ask whether it was already too late.
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, {})));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(200, {})),
+    );
 
     await expect(
       revokeAuthToken({ publicApiUrl: API, refreshToken: "already-revoked" }),

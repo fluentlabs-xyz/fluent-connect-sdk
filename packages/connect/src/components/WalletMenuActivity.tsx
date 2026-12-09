@@ -6,7 +6,11 @@ import { WagmiContext } from "wagmi";
 
 import { ActivityTokenTile } from "../bridge/ActivityTokenTile";
 import { activityTimeFormat, HistoryRow } from "../bridge/BridgeHistory";
-import type { BridgeActivitySelection, BridgeHistoryRow } from "../bridge/historyRows";
+import type {
+  BridgeActivitySelection,
+  BridgeHistoryRow,
+  SentBridgeDeposit,
+} from "../bridge/historyRows";
 import { getFluentBridgeRoute } from "../bridge/route";
 import { useBridgeHistoryRows, type BridgeHistoryState } from "../bridge/useBridgeHistoryRows";
 import type { FluentWidgetNetwork } from "../core/network";
@@ -19,7 +23,7 @@ import {
   type FluentTransactionMovementEntry,
 } from "../core/transactionHistory";
 import { cn } from "../lib/utils";
-import { formatAddress, formatFluentLocaleAmount } from "../utils";
+import { formatAddress } from "../utils";
 import type { FluentDepositSwapState } from "../widget/hooks/useFluentDepositSwap";
 import { attachFluentPendingTransfers, type FluentPendingTransfer } from "../widget/tokenTransfer";
 import { formatUsd } from "./AmountForm";
@@ -51,7 +55,10 @@ const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
  * that: a transfer still in flight, and a bridge deposit, whose token is the
  * same asset under the same name on either chain.
  */
-export type ActivityPriceLookup = (token: { identity?: string; symbol?: string }) => number | undefined;
+export type ActivityPriceLookup = (token: {
+  identity?: string;
+  symbol?: string;
+}) => number | undefined;
 
 export function useActivityPrices(
   usdPrices: Readonly<Record<string, number>> | undefined,
@@ -71,27 +78,63 @@ export function useActivityPrices(
   }, [usdPrices, tokens]);
 }
 
-/** An amount in USD, or nothing: an unpriced token gets no line rather than "$0". */
-export function formatActivityUsd(amount: string | number, usdPrice: number | undefined): string | undefined {
+/** Formats an amount in USD, or returns `undefined`: an unpriced token gets no line, not "$0". */
+export function formatActivityUsd(
+  amount: string | number,
+  usdPrice: number | undefined,
+): string | undefined {
   if (usdPrice === undefined) return undefined;
   const usd = Number(amount) * usdPrice;
   return Number.isFinite(usd) && usd > 0 ? formatUsd(usd) : undefined;
 }
 
-/** What a bridge row's amount was worth, for the line under it; nothing without an amount or a price. */
-export function formatBridgeRowUsd(row: BridgeHistoryRow, priceOf: ActivityPriceLookup): string | undefined {
+/**
+ * Formats what a bridge row's amount was worth, for the line under it; `undefined` without an
+ * amount or a price.
+ */
+export function formatBridgeRowUsd(
+  row: BridgeHistoryRow,
+  priceOf: ActivityPriceLookup,
+): string | undefined {
   if (row.amount === undefined || row.decimals === undefined) return undefined;
-  return formatActivityUsd(formatUnits(row.amount, row.decimals), priceOf({ symbol: row.tokenSymbol }));
+  return formatActivityUsd(
+    formatUnits(row.amount, row.decimals),
+    priceOf({ symbol: row.tokenSymbol }),
+  );
 }
 
-/** What some movements were worth, one figure each; nothing where none of them has a price. */
+/** Formats what some movements were worth, one figure each; `undefined` where none has a price. */
 export function formatFluentMovementsUsd(
   movements: readonly Pick<FluentTransactionMovementEntry, "amount" | "symbol">[],
   priceOf: ActivityPriceLookup,
 ): string | undefined {
-  const figures = movements.map((movement) => formatActivityUsd(movement.amount, priceOf(movement)));
+  const figures = movements.map((movement) =>
+    formatActivityUsd(movement.amount, priceOf(movement)),
+  );
   if (figures.every((figure) => figure === undefined)) return undefined;
   return figures.map((figure) => figure ?? "—").join(", ");
+}
+
+/**
+ * Returns the one movement a row prints: the one worth the most, so a send that also paid its
+ * fee in tokens shows what was sent rather than the fee beside it. Unpriced movements count as
+ * nothing, and with no price at all the first listed stands.
+ */
+export function pickFluentHeadlineMovement<
+  T extends Pick<FluentTransactionMovementEntry, "amount" | "symbol">,
+>(movements: readonly T[], priceOf: ActivityPriceLookup): T | undefined {
+  let headline: T | undefined;
+  let headlineUsd = -1;
+  for (const movement of movements) {
+    const price = priceOf(movement);
+    const usd = price === undefined ? 0 : Number(movement.amount) * price;
+    const worth = Number.isFinite(usd) ? usd : 0;
+    if (worth > headlineUsd) {
+      headline = movement;
+      headlineUsd = worth;
+    }
+  }
+  return headline;
 }
 
 /** The line under an amount: what it was worth, muted, struck through with a failed amount. */
@@ -111,13 +154,13 @@ function ActivityUsd({ usd, failed }: { usd: string | undefined; failed?: boolea
 
 type Item = { id: string; at: number; node: ReactNode };
 
-/** The local calendar day `at` falls on, at midnight. */
+/** Returns the local calendar day `at` falls on, at midnight. */
 function dayOf(at: number): Date {
   const date = new Date(at);
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-/** Runs of consecutive items on the same local calendar day, for a sorted list. */
+/** Splits a sorted list into runs of consecutive items on the same local calendar day. */
 function groupByDay(items: Item[]): { day: Date; items: Item[] }[] {
   const groups: { day: Date; items: Item[] }[] = [];
   for (const item of items) {
@@ -129,8 +172,11 @@ function groupByDay(items: Item[]): { day: Date; items: Item[] }[] {
   return groups;
 }
 
-/** The items the widget holds itself — a send or a Two-step deposit in flight — by their ids. */
-const LIVE_ITEM = /^(pending:|deposit-swap$)/;
+/**
+ * The ids of the items the widget holds itself: a send, a Deposit or a Two-step deposit in
+ * flight.
+ */
+const LIVE_ITEM = /^(pending:|bridge:widget:|deposit-swap$)/;
 
 /** A sorted list's items under one heading per local day. */
 function DayGroups({ items }: { items: Item[] }) {
@@ -158,8 +204,8 @@ type ListShape = { groups: number[]; hasMore: boolean };
 
 /**
  * The last loaded list's shape per account, which the next load's ghost is drawn in. Kept
- * outside the component: a transaction's review closes the drawer and unmounts this list, and
- * the reload that follows the transaction is the one that most needs the shape.
+ * outside the component: a Review takes the drawer's page and unmounts this list, and the reload
+ * that follows the transaction is the one that most needs the shape.
  */
 const lastShapes = new Map<string, ListShape>();
 
@@ -195,13 +241,16 @@ function ActivityGhost({ shape, live }: { shape: ListShape | null; live: Item[] 
         const liveHere = index === 0 ? live : [];
         return (
           <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: a ghost day group is a row count with no identity, drawn in the last list's order
             key={index}
             className="flex flex-col gap-2.5"
-            role={index === 0 ? "status" : undefined}
+            role="status"
             aria-label={index === 0 ? "Loading activity" : undefined}
           >
             {index === 0 && firstLiveDay ? (
-              <span className="text-sm text-muted-foreground">{dayFormat.format(firstLiveDay)}</span>
+              <span className="text-sm text-muted-foreground">
+                {dayFormat.format(firstLiveDay)}
+              </span>
             ) : (
               // The heading's own line height (`text-sm` is 20px), with the bar inside it.
               <span className="flex h-5 items-center">
@@ -213,6 +262,7 @@ function ActivityGhost({ shape, live }: { shape: ListShape | null; live: Item[] 
                 <Fragment key={item.id}>{item.node}</Fragment>
               ))}
               {Array.from({ length: Math.max(count - liveHere.length, 0) }, (_, row) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: ghost rows are identical placeholders that never reorder
                 <li key={row} aria-hidden>
                   <GhostRow />
                 </li>
@@ -241,13 +291,7 @@ function Notice({ title, description }: { title: string; description: string }) 
  * A transfer still in flight. Not a button: there is nothing to open yet, and
  * no hash to open it with — the explorer has never heard of this transfer.
  */
-function PendingActivityRow({
-  transfer,
-  usd,
-}: {
-  transfer: FluentPendingTransfer;
-  usd?: string;
-}) {
+function PendingActivityRow({ transfer, usd }: { transfer: FluentPendingTransfer; usd?: string }) {
   return (
     <li>
       <div className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left">
@@ -262,8 +306,11 @@ function PendingActivityRow({
           </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
-          <span className="text-sm font-medium leading-4 tabular-nums opacity-70">
-            −{formatFluentLocaleAmount(transfer.amount, 6)} {transfer.symbol}
+          <span
+            className="text-sm font-medium leading-4 tabular-nums opacity-70"
+            title={`${transfer.amount} ${transfer.symbol}`}
+          >
+            {formatFluentTransactionAmount({ ...transfer, direction: "sent" })}
           </span>
           <ActivityUsd usd={usd} />
         </span>
@@ -313,8 +360,8 @@ function DepositSwapActivityRow({
 }) {
   const leg = "leg" in state ? state.leg : undefined;
   const deposit = "deposit" in state ? state.deposit : undefined;
-  const from = leg?.from ?? deposit!.from;
-  const to = leg?.to ?? deposit!.to;
+  // Every phase past `idle` carries the swap leg or, before it, the deposit.
+  const { from, to } = "leg" in state ? state.leg : state.deposit;
   const startedAt = deposit?.startedAt ?? leg?.deposit?.startedAt;
   const { title, busy } = depositSwapRowTitle(state);
   const failed = state.phase === "bridge_failed" || state.phase === "error";
@@ -322,7 +369,10 @@ function DepositSwapActivityRow({
   // What it is expected to receive once the swap is priced; before that, what it put in.
   const received =
     leg?.to.amount === undefined ? undefined : formatUnits(leg.to.amount, leg.to.decimals);
-  const paid = formatUnits(leg ? leg.from.amount : deposit!.expected, from.decimals);
+  const paid = formatUnits(
+    "leg" in state ? state.leg.from.amount : state.deposit.expected,
+    from.decimals,
+  );
   const usd = received
     ? formatActivityUsd(received, priceOf({ symbol: to.symbol }))
     : formatActivityUsd(paid, priceOf({ symbol: from.symbol }));
@@ -380,6 +430,7 @@ function ActivityAmount({
 }) {
   return (
     <span
+      title={`${movement.amount} ${movement.symbol}`}
       className={cn(
         "text-sm leading-4 tabular-nums",
         !secondary && "font-medium",
@@ -398,15 +449,15 @@ function ActivityAmount({
 }
 
 /**
- * One of the Fluent account's transactions, laid out like a bridge transfer:
- * token tile badged with the chain, what happened, when and with whom, and
- * the amounts. An operation reads as what it did — a send is "Sent" to its
- * recipient with the amount on the right, not an "Operation" with the amount
- * buried in the detail line. One that moved nothing names itself instead.
+ * One of the account's Fluent transactions, laid out like a bridge transfer: token tile badged
+ * with the chain, what happened, when and with whom, and the amounts. An operation reads as what
+ * it did: a send is "Sent" to its recipient with the amount on the right. One that moved nothing
+ * names itself instead.
  *
- * A swap reads as its pair: the tile shows what it received, the detail line `ETH → BLEND`,
- * and the amount column what came in over what was paid for it. Its USD lines are left to the
- * detail screen, where they do not double the row's height to say the same figure twice.
+ * A swap reads as its pair: the tile shows what it received, the detail line `ETH → BLEND`, and
+ * the amount column what came in over what was paid for it; its USD lines are left to the detail
+ * screen. Any other row prints one amount and its USD, the movement worth the most (so a send
+ * whose gas was paid in a Gas token shows what was sent); the detail screen lists the rest.
  */
 function FluentActivityRow({
   entry,
@@ -420,7 +471,7 @@ function FluentActivityRow({
   const movements = entry.kind === "movement" ? [entry] : entry.movements;
   const summary = describeFluentTransaction(entry);
   const swap = splitFluentSwap(movements);
-  const movement = swap ? swap.received[0] : movements[0];
+  const movement = swap ? swap.received[0] : pickFluentHeadlineMovement(movements, priceOf);
   const statusLabel = FLUENT_TRANSACTION_STATUS_LABELS[entry.status];
   const detail = swap
     ? formatFluentSwapPair(swap)
@@ -457,22 +508,24 @@ function FluentActivityRow({
           </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
-          {swap ? [...swap.received, ...swap.paid].map((item) => (
-            <ActivityAmount
-              key={item.id}
-              movement={item}
-              status={entry.status}
-              secondary={item.direction === "sent"}
-            />
-          )) : movements.map((item) => (
-            <Fragment key={item.id}>
-              <ActivityAmount movement={item} status={entry.status} />
+          {swap ? (
+            [...swap.received, ...swap.paid].map((item) => (
+              <ActivityAmount
+                key={item.id}
+                movement={item}
+                status={entry.status}
+                secondary={item.direction === "sent"}
+              />
+            ))
+          ) : movement ? (
+            <>
+              <ActivityAmount movement={movement} status={entry.status} />
               <ActivityUsd
-                usd={formatActivityUsd(item.amount, priceOf(item))}
+                usd={formatActivityUsd(movement.amount, priceOf(movement))}
                 failed={entry.status === "failed"}
               />
-            </Fragment>
-          ))}
+            </>
+          ) : null}
         </span>
       </button>
     </li>
@@ -484,7 +537,7 @@ function symbols(movements: readonly { symbol: string }[]): string {
   return [...new Set(movements.map((item) => item.symbol))].join(" + ");
 }
 
-/** `ETH → BLEND`: what a swap paid, then what it received. */
+/** Formats a swap as `ETH → BLEND`: what it paid, then what it received. */
 export function formatFluentSwapPair(swap: {
   received: readonly { symbol: string }[];
   paid: readonly { symbol: string }[];
@@ -498,7 +551,7 @@ export type WalletMenuActivityProps = {
   externalWalletAddress?: string;
   /** USD per token, keyed by identity, for the line under each amount. */
   usdPrices?: Readonly<Record<string, number>>;
-  /** The Display tokens the prices are for, so a row that knows only a symbol can still find one. */
+  /** The Display tokens the prices are for, so a row that knows only a symbol finds its price. */
   tokens?: readonly FluentDisplayToken[];
   /**
    * The Two-step deposit in flight, listed as one row until the history lists its swap. Its
@@ -507,6 +560,8 @@ export type WalletMenuActivityProps = {
   depositSwap?: FluentDepositSwapState;
   /** Opens the Two-step deposit's Transfer page. */
   onOpenDepositSwap?: () => void;
+  /** Deposits signed on the Bridge page, listed as pending until the indexer lists them. */
+  sentDeposits?: readonly SentBridgeDeposit[];
   onOpenBridgeRow: (selection: BridgeActivitySelection) => void;
   onOpenFluentEntry: (entry: FluentTransactionHistoryEntry) => void;
 };
@@ -553,8 +608,7 @@ export function WalletMenuActivityList({
     const list: Item[] = (fluent.pending ?? [])
       .filter(
         (transfer) =>
-          !transfer.expired &&
-          (!transfer.hash || !listedHashes.has(transfer.hash.toLowerCase())),
+          !transfer.expired && (!transfer.hash || !listedHashes.has(transfer.hash.toLowerCase())),
       )
       .map((transfer) => ({
         id: `pending:${transfer.id}`,
@@ -567,17 +621,19 @@ export function WalletMenuActivityList({
           />
         ),
       }));
-    list.push(...entries.map((entry) => ({
-      id: `fluent:${entry.id}`,
-      at: entry.timestamp,
-      node: (
-        <FluentActivityRow
-          entry={entry}
-          priceOf={priceOf}
-          onOpen={() => onOpenFluentEntry(entry)}
-        />
-      ),
-    })));
+    list.push(
+      ...entries.map((entry) => ({
+        id: `fluent:${entry.id}`,
+        at: entry.timestamp,
+        node: (
+          <FluentActivityRow
+            entry={entry}
+            priceOf={priceOf}
+            onOpen={() => onOpenFluentEntry(entry)}
+          />
+        ),
+      })),
+    );
     // Listed until the history lists the swap it ended in: a settled one goes once its
     // hash is there, and any other stays, since it is still the person's to look at.
     const swapInFlight =
@@ -625,7 +681,18 @@ export function WalletMenuActivityList({
       }
     }
     return list.sort((a, b) => b.at - a.at);
-  }, [bridge?.address, bridge?.rows, depositSwap, entries, fluent.pending, listedHashes, onOpenBridgeRow, onOpenDepositSwap, onOpenFluentEntry, priceOf]);
+  }, [
+    bridge?.address,
+    bridge?.rows,
+    depositSwap,
+    entries,
+    fluent.pending,
+    listedHashes,
+    onOpenBridgeRow,
+    onOpenDepositSwap,
+    onOpenFluentEntry,
+    priceOf,
+  ]);
 
   const loading = fluent.busy || Boolean(bridge?.pending);
   const hasMore = fluent.hasMore || Boolean(bridge?.hasNextPage);
@@ -642,10 +709,8 @@ export function WalletMenuActivityList({
     return <Notice title="Not connected" description="Connect an account to see its activity." />;
   }
 
-  // Wait for every source's first page — on the first load, and on a reload,
-  // which starts the account's history over — or the list would draw what one
-  // source has and shuffle rows in around it as the other lands. Ghost rows
-  // hold the place meanwhile. What the widget itself has in flight stays above
+  // Every source's first page is awaited, on a reload too, or rows would shuffle in as the
+  // slower source lands; ghost rows hold the place. What the widget has in flight stays above
   // them: it is what the person just did, and no source is needed to show it.
   if (loading) {
     return (
@@ -712,15 +777,18 @@ function ActivityWithBridge({
   route,
   network,
   ...props
-}: WalletMenuActivityProps & { route: NonNullable<ReturnType<typeof getFluentBridgeRoute>>; network: FluentWidgetNetwork }) {
-  const bridge = useBridgeHistoryRows({ route, network });
+}: WalletMenuActivityProps & {
+  route: NonNullable<ReturnType<typeof getFluentBridgeRoute>>;
+  network: FluentWidgetNetwork;
+}) {
+  const bridge = useBridgeHistoryRows({ route, network, sent: props.sentDeposits });
   return <WalletMenuActivityList {...props} bridge={bridge} />;
 }
 
 /**
- * The wallet menu's Activity panel: one list, newest first, of everything the
- * person's accounts did — the Fluent account's transactions from FluentScan
- * and the External wallet's bridge transfers.
+ * The wallet menu's Activity panel: one list, newest first, of everything the person's accounts
+ * did: the account's Fluent transactions from FluentScan and the External wallet's bridge
+ * transfers.
  *
  * The bridge rows read that wallet through wagmi, so they only join the list
  * where wagmi exists. `ReownProvider` renders its children bare without a
@@ -729,9 +797,17 @@ function ActivityWithBridge({
  */
 export function WalletMenuActivity({
   network,
+  orderDepositUrl,
   ...props
-}: WalletMenuActivityProps & { network: FluentWidgetNetwork }) {
-  const route = useMemo(() => getFluentBridgeRoute(network), [network]);
+}: WalletMenuActivityProps & {
+  network: FluentWidgetNetwork;
+  /** The widget's resolved `orderDepositUrl`; the network default without it. */
+  orderDepositUrl?: string;
+}) {
+  const route = useMemo(
+    () => getFluentBridgeRoute(network, orderDepositUrl),
+    [network, orderDepositUrl],
+  );
   const hasWagmi = useContext(WagmiContext) !== undefined;
   if (route && hasWagmi) return <ActivityWithBridge route={route} network={network} {...props} />;
   return <WalletMenuActivityList {...props} bridge={null} />;

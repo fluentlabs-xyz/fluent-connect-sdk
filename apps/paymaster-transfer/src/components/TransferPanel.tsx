@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FluentBatchApi, FluentWidgetSession } from "@fluent.xyz/connect";
 import { encodeFunctionData, formatUnits, parseUnits, type Address, type Hash } from "viem";
 import { blendAbi } from "../contracts";
@@ -23,10 +23,10 @@ export function TransferPanel({
 
   const txUrl = useMemo(() => (txHash ? `${EXPLORER_BASE_URL}/tx/${txHash}` : null), [txHash]);
 
-  function appendLog(message: string) {
+  const appendLog = useCallback((message: string) => {
     const timestamp = new Date().toISOString().slice(11, 19);
     setLogs((current) => [...current.slice(-19), `${timestamp}  ${message}`]);
-  }
+  }, []);
 
   useEffect(() => {
     const originalConsole = {
@@ -35,10 +35,7 @@ export function TransferPanel({
       error: console.error,
     };
     const shouldMirror = (args: unknown[]) =>
-      args.some(
-        (arg) =>
-          typeof arg === "string" && /\[(fluent|privy|zerodev)/i.test(arg),
-      );
+      args.some((arg) => typeof arg === "string" && /\[(fluent|privy|zerodev)/i.test(arg));
     const mirror = (level: "log" | "warn" | "error", args: unknown[]) => {
       if (!shouldMirror(args)) return;
       appendLog(`${level}: ${args.map(formatLogArg).join(" ")}`);
@@ -63,7 +60,7 @@ export function TransferPanel({
       console.warn = originalConsole.warn;
       console.error = originalConsole.error;
     };
-  }, []);
+  }, [appendLog]);
 
   useEffect(() => {
     appendLog(
@@ -74,7 +71,7 @@ export function TransferPanel({
         `issuedAt=${session?.issuedAt ?? "none"}`,
       ].join(" | "),
     );
-  }, [session]);
+  }, [appendLog, session]);
 
   useEffect(() => {
     appendLog(
@@ -88,6 +85,7 @@ export function TransferPanel({
         .join(" | "),
     );
   }, [
+    appendLog,
     account,
     widget.account.connected,
     widget.account.executionError,
@@ -109,7 +107,7 @@ export function TransferPanel({
 
     window.addEventListener("fluent:signer:log", onSignerLog);
     return () => window.removeEventListener("fluent:signer:log", onSignerLog);
-  }, []);
+  }, [appendLog]);
 
   async function sendOneBlendToSelf() {
     if (!account) {
@@ -166,8 +164,8 @@ export function TransferPanel({
       <div className="eyebrow">Fluent Connect SDK</div>
       <h1>BLEND paymaster transfer</h1>
       <p>
-        Sends {formatUnits(ONE_BLEND, BLEND_TOKEN.decimals)} BLEND from the ZeroDev smart
-        account back to itself. Gas is charged through the selected ERC20 paymaster route.
+        Sends {formatUnits(ONE_BLEND, BLEND_TOKEN.decimals)} BLEND from the ZeroDev smart account
+        back to itself. Gas is charged through the selected ERC20 paymaster route.
       </p>
 
       <dl className="account-grid">

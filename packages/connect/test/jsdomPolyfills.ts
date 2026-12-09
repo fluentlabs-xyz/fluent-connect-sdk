@@ -50,6 +50,26 @@ if (typeof window !== "undefined") {
     }
   }
 
+  // Node 24's `Request` refuses a jsdom `AbortSignal`, and viem's http transport passes one on
+  // every call; tests fake `fetch`, so nothing needs aborting. Dropped only on a Node that
+  // refuses it.
+  const NativeRequest = globalThis.Request;
+  const requestTakesJsdomSignal = (() => {
+    try {
+      new NativeRequest("http://localhost/", { signal: new AbortController().signal });
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  if (!requestTakesJsdomSignal) {
+    globalThis.Request = class extends NativeRequest {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        super(input, init?.signal ? { ...init, signal: undefined } : init);
+      }
+    };
+  }
+
   // jsdom parses `<dialog>` but implements none of its methods, which the
   // widget's top-layer host calls when a modal overlay opens. No top layer or
   // inertness here — just the `open` reflection, so open/close stays observable.

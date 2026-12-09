@@ -7,9 +7,9 @@ import { formatAddress } from "../utils";
 import { FluentTopLayerSlot, useFluentTopLayer } from "../widget/portalContainer";
 
 /**
- * The frame every Fluent review shares — transaction or signature: a blocking backdrop,
- * the eyebrow and title, the signing account, the review body, a footnote and the
- * cancel / confirm pair. Dismissing the backdrop counts as cancel.
+ * The frame of the signature Review: a blocking backdrop, the eyebrow and title, the signing
+ * account, the review body, a footnote and the cancel / confirm pair. Dismissing the backdrop
+ * counts as cancel.
  */
 export function ReviewDialog({
   eyebrow,
@@ -33,6 +33,7 @@ export function ReviewDialog({
   const topLayer = useFluentTopLayer();
 
   const overlay = (
+    // biome-ignore lint/a11y/noStaticElementInteractions: a backdrop click is a pointer shortcut for Cancel; the Close and Cancel buttons are the keyboard path
     <div
       className="fixed inset-0 z-[80] grid place-items-center bg-[#030213]/70 p-6 backdrop-blur-md"
       role="presentation"
@@ -51,7 +52,13 @@ export function ReviewDialog({
             <span className="text-xs font-black uppercase text-[#49eded]">{eyebrow}</span>
             <h2 className="mt-1 text-2xl leading-[30px] font-medium">{title}</h2>
           </div>
-          <Button type="button" variant="secondary" size="icon" aria-label="Close" onClick={onCancel}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="icon"
+            aria-label="Close"
+            onClick={onCancel}
+          >
             <X className="size-4" aria-hidden />
           </Button>
         </div>
@@ -75,9 +82,9 @@ export function ReviewDialog({
     </div>
   );
 
-  // Reviews are modal: they belong in the widget's top-layer host, or a host
-  // app's `showModal()` dialog covers them and makes them inert. Rendered
-  // inline only outside `<FluentWidget>`, where no host exists.
+  // A Review is modal: it belongs in the widget's top-layer host, or an App's own `showModal()`
+  // dialog covers it and makes it inert. Rendered inline only outside `<FluentWidget>`, where
+  // there is no top-layer host.
   if (!topLayer) return overlay;
   return createPortal(<FluentTopLayerSlot>{overlay}</FluentTopLayerSlot>, topLayer.element);
 }

@@ -1,7 +1,7 @@
 // The declarations the census fixture entry (./index.ts) reaches without exporting them: each
 // one is reachable from an export of the entry only through an inferred type, a `typeof`, an
-// un-annotated const, an import type or a module augmentation, the shapes the census once missed
-// (FLU-1622 audit findings S7 and S8). The seam case at the end is the exception: the entry
+// un-annotated const, an import type or a module augmentation, the shapes a census that reads
+// only annotations misses. The seam case at the end is the exception: the entry
 // exports `SeamAdapter` and `SeamHost` by name. The helpers are `declare`d because the census
 // reads types only; nothing runs this file.
 import type { Register, UseQueryResult } from "@tanstack/react-query";
@@ -70,9 +70,7 @@ export declare function vendorHelper(): UseQueryResult<Chain>;
 export declare function conditionalHelper<T>(
   value: T,
 ): T extends ConditionalExtends ? ConditionalTrue : ConditionalFalse;
-export declare function indexedHelper<K extends string>(
-  key: K,
-): IndexedHost[K & keyof IndexedHost];
+export declare function indexedHelper<K extends string>(key: K): IndexedHost[K & keyof IndexedHost];
 export declare function keyofHelper<T>(value: T): keyof (T extends string ? KeyofHost : never);
 export declare function templateHelper<T extends string>(value: T): `${T & TemplateBrand}`;
 export declare function constraintHelper<C>(seed: C): <T extends C>(value: T) => T;
