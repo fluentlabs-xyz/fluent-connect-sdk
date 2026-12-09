@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>connect-ui consumer</title>
+    <script>
+      // Runs before the bundle: records every network, credential or window call made after
+      // load, which the presentation package must never make on its own.
+      (() => {
+        const effects = [];
+        window.__fluentSideEffects = effects;
+        const wrap = (owner, key, label) => {
+          const original = owner?.[key];
+          if (typeof original !== "function") return;
+          owner[key] = function (...args) {
+            effects.push(label);
+            return original.apply(this, args);
+          };
+        };
+        wrap(window, "fetch", "fetch");
+        wrap(XMLHttpRequest.prototype, "open", "XMLHttpRequest");
+        wrap(window, "open", "window.open");
+        wrap(navigator, "sendBeacon", "sendBeacon");
+        wrap(navigator.credentials, "get", "credentials.get");
+        wrap(navigator.credentials, "create", "credentials.create");
+        window.WebSocket = class extends window.WebSocket {
+          constructor(...args) {
+            super(...args);
+            effects.push("WebSocket");
+          }
+        };
+        window.EventSource = class extends window.EventSource {
+          constructor(...args) {
+            super(...args);
+            effects.push("EventSource");
+          }
+        };
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

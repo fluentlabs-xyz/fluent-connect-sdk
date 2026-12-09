@@ -26,6 +26,10 @@ A receipt (`receipt.json` in the run's artifacts) records the run ID, the source
 the dist-tag and the archive's SHA-512 integrity. A publishing job publishes that archive and
 nothing else, after checking its digest against the receipt and the registry again.
 
+`.github/workflows/release.yml` publishes `@fluent.xyz/connect` only. The Presentation package,
+`@fluent.xyz/connect-ui`, is published by a user from a tarball verified against its pin manifest,
+as `docs/connect-ui.md` describes under "Publication handoff".
+
 ## Version PR
 
 A version PR is an ordinary pull request into `main` that changes only `"version"` in

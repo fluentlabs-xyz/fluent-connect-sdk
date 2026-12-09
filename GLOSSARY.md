@@ -130,6 +130,10 @@ _Avoid_: multisig confirmation, pending signature, Safe timeout
 The widget's own screen that shows what a Batch operation or a signature will do and waits for the person to confirm or dismiss it. Shown in Prompt mode, skipped in Silent mode.
 _Avoid_: confirmation, confirmation popup, approval screen, signature request
 
+**Presentation package**:
+`@fluent.xyz/connect-ui`, the published package of the wallet's presentation components, their stylesheet and fonts, with no auth, wallet or network code: the caller owns every state it shows. Versioned apart from the SDK, with no compatibility promise.
+_Avoid_: UI kit, headless widget, design package
+
 **Widget API**:
 What the widget gives an App's code to act for the Widget account: its state, Batch operations, signatures and the current Gas payment. Reached as `widget` in the render context or from `useFluentWidget()`.
 _Avoid_: batch API, wallet API, SDK

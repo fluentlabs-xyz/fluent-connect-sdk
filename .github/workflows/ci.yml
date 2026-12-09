@@ -76,6 +76,21 @@ jobs:
         if: matrix.node == 24
         run: pnpm --filter @fluent.xyz/connect run test:session-keys-browser
 
+      # The wallet presentation package as its consumers get it (docs/connect-ui.md): the packed
+      # tarball, its pin and dependency graph, and an external App that installs the tarball and
+      # runs it in the Chromium installed above.
+      - name: connect-ui lint:pack
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect-ui run lint:pack
+
+      - name: connect-ui test:artifact
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect-ui run test:artifact
+
+      - name: connect-ui test:consumer-browser
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser
+
       - name: test:release
         if: matrix.node == 24
         run: pnpm run test:release
