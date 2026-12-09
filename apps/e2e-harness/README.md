@@ -19,8 +19,8 @@ pnpm --filter app-e2e-harness test:e2e
 ```
 
 `pnpm --filter app-e2e-harness test:e2e --ui` opens Playwright's UI mode, and
-`--headed` shows the browser. CI runs `pnpm exec turbo run test:e2e` against the production
-build, and uploads the HTML report with a trace of every failed test.
+`--headed` shows the browser. CI runs `pnpm exec turbo run test:e2e --filter=app-e2e-harness`
+against the production build, and uploads the HTML report with a trace of every failed test.
 
 ## Starting state
 
