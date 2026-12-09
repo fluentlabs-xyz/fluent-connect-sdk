@@ -91,6 +91,9 @@ export type FluentSignApi = {
    * @throws `FluentAuthError` with `code` `not_connected` when no Widget account is connected or
    * the External wallet has no client, and `root_signer_required` when neither of the Fluent
    * ID's signing paths signs with its root Signer, a guard no widget configuration reaches.
+   * @throws `FluentAuthError` with `code` `consent_required` for the App account of the
+   * experimental `sessionKeys` opt-in, whose signing is not available yet, before any Review;
+   * `unsupported_host` instead when the browser cannot keep its session key durably.
    *
    * @example
    * ```ts
@@ -110,7 +113,8 @@ export type FluentSignApi = {
    * @throws `FluentReviewRejectedError` with `code` `signature_review_rejected` when the person
    * dismisses the Review, as for `signMessage`.
    * @throws `FluentAuthError` with `code` `not_connected` or `root_signer_required`, as for
-   * `signMessage`.
+   * `signMessage`, and `consent_required` or `unsupported_host` for the App account of the
+   * experimental `sessionKeys` opt-in, as for `signMessage`.
    *
    * @example
    * ```ts

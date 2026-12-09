@@ -109,6 +109,8 @@ the Widget account's Display token balances change, including while the account 
 - [docs/errors.md](docs/errors.md): every error class and `code`, and how to branch on them.
 - [docs/experimental.md](docs/experimental.md): what may change or be removed in a minor
   release.
+- [docs/session-keys-stage-2a.md](docs/session-keys-stage-2a.md): the wallet login with a
+  session key, an experimental opt-in on testnet.
 - [docs/api.md](docs/api.md): the reference of every export.
 - [docs/internal.md](docs/internal.md): the Internal entry, `@fluent.xyz/connect/internal`, the
   helpers the widget is built from, promised nothing.

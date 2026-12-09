@@ -47,6 +47,11 @@ export function useWidgetExecution(params: {
   confirmSignature: (review: FluentSignatureReview) => Promise<void>;
   refreshBalances: () => void;
   track: FluentAnalyticsTrack;
+  /**
+   * With the session key opt-in, the error every signature and Batch operation rejects with
+   * unless the Widget account is an External wallet; `null` with it off.
+   */
+  appAccountRefusal?: (() => Promise<Error>) | null;
 }): FluentBatchApi {
   const {
     chain,
@@ -62,6 +67,7 @@ export function useWidgetExecution(params: {
     confirmSignature,
     refreshBalances,
     track,
+    appAccountRefusal = null,
   } = params;
 
   // Waits for the receipts of an External wallet's transactions.
@@ -174,14 +180,33 @@ export function useWidgetExecution(params: {
     ],
   );
 
-  return useMemo<FluentBatchApi>(
-    () => ({
+  // Decided when the API is built, so an operation captured now keeps refusing after the account
+  // changes: nothing it started on the App account reaches a Review, a Signer or a send.
+  const refuseAppAccount = widgetAccount.type === "eoa" ? null : appAccountRefusal;
+  return useMemo<FluentBatchApi>(() => {
+    const api: FluentBatchApi = {
       account: widgetAccount,
       signingMode: defaultSigningMode,
       gasPayment: selectedGasPaymentToken,
       createBatchOp,
       ...signApi,
-    }),
-    [widgetAccount, defaultSigningMode, selectedGasPaymentToken, createBatchOp, signApi],
-  );
+    };
+    if (!refuseAppAccount) return api;
+    const refuse = async (): Promise<never> => {
+      throw await refuseAppAccount();
+    };
+    return {
+      ...api,
+      createBatchOp: (input) => ({ ...createBatchOp(input), execute: refuse }),
+      signMessage: refuse,
+      signTypedData: refuse,
+    };
+  }, [
+    widgetAccount,
+    defaultSigningMode,
+    selectedGasPaymentToken,
+    createBatchOp,
+    signApi,
+    refuseAppAccount,
+  ]);
 }

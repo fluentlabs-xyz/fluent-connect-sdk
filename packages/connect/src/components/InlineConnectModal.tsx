@@ -42,6 +42,7 @@ import {
   type FluentWidgetConfig,
 } from "../core/config";
 import type { FluentExternalWalletState, FluentWalletChoice } from "../core/types";
+import type { FluentWalletLoginMethod } from "../core/sessionLogin";
 import {
   clearInlineOAuth,
   getPendingInlineOAuth,
@@ -113,6 +114,12 @@ export type InlineConnectModalProps = {
   onRetry?: () => void;
   /** Show a failed Signer preparation even when the OAuth return did not reopen this dialog. */
   onSignerCreationError?: () => void;
+  /**
+   * With the session key opt-in, starts a Wallet login for the method picked: X, Google and
+   * email each leave for the wallet, and a passkey is not offered. A rejection is shown as the
+   * dialog's error. Absent, the Fluent methods run Direct login.
+   */
+  onWalletLogin?: (method: FluentWalletLoginMethod) => Promise<void>;
 };
 
 export function InlineConnectModal(props: InlineConnectModalProps) {
@@ -129,6 +136,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     config,
     walletUserPrivySession = false,
     signInRefusal = null,
+    onWalletLogin,
   } = props;
   // X is unconditional; the App's config only decides what stands beside it.
   const authMethods = React.useMemo(
@@ -473,6 +481,23 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
   let content: React.ReactNode;
   // Sits above the title: the spinner of a wait.
   let headerIcon: React.ReactNode = null;
+  const walletLogin = (method: FluentWalletLoginMethod) =>
+    run(async () => {
+      track("connect_method_selected", { method: "fluent" });
+      await onWalletLogin?.(method);
+    }, false);
+  const walletLoginButton = (method: FluentWalletLoginMethod) => {
+    const label = {
+      x: "Continue with X",
+      google: "Continue with Google",
+      email: "Continue with email",
+    };
+    return button(label[method], () => walletLogin(method), {
+      icon: method,
+      primary: method === "x",
+      disabled: busy,
+    });
+  };
   const authMethodButton = (method: FluentWidgetAuthMethod) => {
     if (method === "google")
       return button("Continue with Google", () => oauth("google"), {
@@ -512,13 +537,26 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     content = (
       <React.Fragment>
         <FluentBranch>
-          {button("Continue with X", () => oauth("twitter"), {
-            icon: "x",
-            primary: true,
-          })}
-          {authMethods.map((method) => (
-            <React.Fragment key={method}>{authMethodButton(method)}</React.Fragment>
-          ))}
+          {onWalletLogin ? (
+            <React.Fragment>
+              {walletLoginButton("x")}
+              {authMethods
+                .filter((method): method is "google" | "email" => method !== "passkey")
+                .map((method) => (
+                  <React.Fragment key={method}>{walletLoginButton(method)}</React.Fragment>
+                ))}
+            </React.Fragment>
+          ) : (
+            <React.Fragment>
+              {button("Continue with X", () => oauth("twitter"), {
+                icon: "x",
+                primary: true,
+              })}
+              {authMethods.map((method) => (
+                <React.Fragment key={method}>{authMethodButton(method)}</React.Fragment>
+              ))}
+            </React.Fragment>
+          )}
         </FluentBranch>
         {/* A connected External wallet leaves the wallet branch nothing to connect: what the
             dialog still offers is a Fluent ID beside it, which the Bridge page asks for. */}

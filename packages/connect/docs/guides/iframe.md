@@ -5,6 +5,10 @@ bridge answers the embedded page's wallet requests with the widget: the same Wid
 same Review and the same Batch operations as the App's own requests. The terms used here are
 defined in [concepts.md](../concepts.md).
 
+With the experimental `sessionKeys` opt-in on, the embedded page's signing and transaction
+requests for the App account are refused as the Widget API's are, with `FluentAuthError`
+`consent_required` ([session-keys-stage-2a.md](../session-keys-stage-2a.md)).
+
 ## Set it up
 
 Call `useFluentIframeBridge(iframeRef, { allowedOrigin })` in a component rendered inside

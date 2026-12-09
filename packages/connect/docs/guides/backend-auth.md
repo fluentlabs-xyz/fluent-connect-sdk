@@ -6,6 +6,10 @@ it. The Widget session the render context carries (`session`) is not a credentia
 put an address in a request. Only an Auth token proves who the person is. The terms used here are
 defined in [concepts.md](../concepts.md).
 
+With the experimental `sessionKeys` opt-in on, `getAuthToken()` returns the App account's Auth
+token, verified the same way; it rejects with `unsupported_host` in a browser that cannot keep
+the Session key ([session-keys-stage-2a.md](../session-keys-stage-2a.md)).
+
 ## Get an Auth token
 
 `getAuthToken()` is on the render context that `renderHome` and `renderPage` receive, and on the

@@ -10,6 +10,9 @@ import {
 import { useIsomorphicLayoutEffect } from "../hooks/useIsomorphicLayoutEffect";
 import { QueryClientContext } from "@tanstack/react-query";
 import { FluentPrivyProvider, type FluentPrivyAdapter } from "./privyAdapter";
+import { SessionKeyAuthProvider, sessionAuthAdapter } from "./sessionAuthAdapter";
+import type { SessionKeySettings } from "./hooks/useSessionKeyAuth";
+import { getFluentChainForNetwork } from "../core/network";
 import {
   FLUENT_CONNECT_DEFAULT_ASSETS,
   FLUENT_CONNECT_DEFAULT_SILENT_SIGNING,
@@ -174,7 +177,12 @@ export type FluentWidgetRenderContext = {
    *   `origin_not_allowed`, `origin_missing`, `bad_request`, `challenge_unknown`,
    *   `challenge_used`, `challenge_expired`, `app_mismatch`, `invalid_signature`,
    *   `signature_prefix_rejected`, `address_already_linked`, `invalid_login_credential`,
-   *   `no_signer`, `rate_limited` or `internal`.
+   *   `no_signer`, `rate_limited` or `internal`;
+   * - with the experimental `sessionKeys` opt-in on, for its App account:
+   *   `unsupported_host` when the browser cannot keep the session key durably (a private tab or
+   *   refused IndexedDB), `not_connected` once its session has ended, and `invalid_refresh_token`
+   *   or `refresh_token_reused` when the service refuses its renewal, which ends the session
+   *   ([session-keys-stage-2a.md](session-keys-stage-2a.md)).
    *
    * A refused refresh credential is not among them: the call forgets it and signs in again
    * within the same call, which can prompt the External wallet. Keep a `default` branch.
@@ -360,6 +368,21 @@ export function FluentWidget(props: FluentWidgetProps) {
   const appQueryClient = useContext(QueryClientContext);
 
   const resolvedConfig = useMemo(() => resolveFluentWidgetConfig(props.config), [props.config]);
+  // With the session key opt-in, the App's own session takes the place of Direct login.
+  const sessionKeySettings = useMemo<SessionKeySettings | null>(
+    () =>
+      resolvedConfig.sessionKeys
+        ? {
+            appId: resolvedConfig.appId,
+            publicApiUrl: resolvedConfig.publicApiUrl,
+            renewalOffsetSeconds: resolvedConfig.authTokenRenewalOffsetSeconds,
+            chainId: getFluentChainForNetwork(resolvedConfig.network).id,
+            redirectUri: resolvedConfig.sessionKeys.redirectUri,
+            walletLoginUrl: resolvedConfig.sessionKeys.walletLoginUrl,
+          }
+        : null,
+    [resolvedConfig],
+  );
 
   const [silentSigningEnabled, setSilentSigningEnabled] = useState(
     FLUENT_CONNECT_DEFAULT_SILENT_SIGNING,
@@ -585,7 +608,7 @@ export function FluentWidget(props: FluentWidgetProps) {
     };
   }, []);
 
-  return (
+  const widget = (
     <FluentWidgetNetworkProvider network={resolvedNetwork}>
       {/* Keeps the External wallet connection and the query cache above a Privy rebuild. */}
       <ReownProvider
@@ -599,7 +622,7 @@ export function FluentWidget(props: FluentWidgetProps) {
            * part of the key; each signing call is given its mode.
            */
           key={resolvedNetwork}
-          adapter={props.privyAdapter}
+          adapter={sessionKeySettings ? sessionAuthAdapter : props.privyAdapter}
           appId={privyAppId}
           clientId={privyClientId}
           config={privyConfig}
@@ -630,5 +653,10 @@ export function FluentWidget(props: FluentWidgetProps) {
         </FluentPrivyProvider>
       </ReownProvider>
     </FluentWidgetNetworkProvider>
+  );
+  return sessionKeySettings ? (
+    <SessionKeyAuthProvider settings={sessionKeySettings}>{widget}</SessionKeyAuthProvider>
+  ) : (
+    widget
   );
 }

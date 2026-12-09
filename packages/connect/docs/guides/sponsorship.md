@@ -8,6 +8,9 @@ the result and a checklist for an operation that was not sponsored. Building and
 Batch operation is in [transactions.md](transactions.md); the terms are defined in
 [concepts.md](../concepts.md).
 
+With the experimental `sessionKeys` opt-in on, the App account executes nothing yet, so no
+Sponsorship is asked for it ([session-keys-stage-2a.md](../session-keys-stage-2a.md)).
+
 ## Before you start
 
 - **A Fluent ID.** Sponsorship applies to a Fluent ID's operations only. An External wallet is

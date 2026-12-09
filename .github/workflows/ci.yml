@@ -69,6 +69,13 @@ jobs:
         if: matrix.node == 24
         run: pnpm --filter app-storybook run test:stories -- --coverage
 
+      # The session key scenarios (packages/connect/docs/session-keys-stage-2a.md) in the same
+      # headless Chromium against the built package: real IndexedDB, CryptoKey and storage faults
+      # that jsdom cannot give. A failed or skipped required scenario fails the step.
+      - name: test:session-keys-browser
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect run test:session-keys-browser
+
       - name: test:release
         if: matrix.node == 24
         run: pnpm run test:release

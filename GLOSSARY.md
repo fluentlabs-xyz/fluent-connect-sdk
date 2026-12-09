@@ -71,8 +71,20 @@ The builder whose app embeds the widget, named by the AppId the widget is config
 _Avoid_: partner, client, tenant
 
 **Direct login**:
-The one way to log in to a Fluent ID: it happens inside the App's own page. Requires the App's origin to be allow-listed beforehand.
+The default way to log in to a Fluent ID: it happens inside the App's own page. Requires the App's origin to be allow-listed beforehand.
 _Avoid_: in-app login, embedded login, direct auth, native login
+
+**Wallet login**:
+The login of the experimental session key opt-in: the tab leaves for Fluent's wallet login page, which returns it to the App's registered redirect URI with a one-time code that the widget redeems for an App account's Auth token.
+_Avoid_: OAuth login, hosted login
+
+**App account**:
+The account a Wallet login connects for one App, held in the App's page as an Auth token, a refresh credential and a Session key. It cannot execute or sign until its Session key is granted.
+_Avoid_: app session, wallet account, session account
+
+**Session key**:
+A non-extractable key pair the widget creates in the App's browser storage for one App account; the private key never leaves the browser. Lost with the storage, and replaced by a new one, never restored.
+_Avoid_: session signer, ephemeral key, local key, delegated key
 
 **Sign-in challenge**:
 A message the service mints for one origin and one address, which a user signs with an External wallet to prove control of it. Single-use.
@@ -199,6 +211,7 @@ _Avoid_: bridge and swap, combined deposit, auto swap, one-click swap
 ## Relationships
 
 - An **Auth token** names its user by a **Client subject** and its App by that App's AppId.
+- A **Wallet login** produces an **Auth token** for an **App account** without **Direct login**, and its **App account** holds one **Session key** at a time.
 - **Direct login** is what produces an **Auth token** for a **Fluent ID**: it leaves the login's credentials in the App's page, which is where the widget exchanges them for one.
 - An **External wallet** signs a **Sign-in challenge** to reach an **Auth token**; a **Fluent ID** does not, because its login already proves the same thing.
 - **User settings** are keyed by the person an **Auth token** names, not by the **App**: the same person sees one set of them in every App they sign in to.

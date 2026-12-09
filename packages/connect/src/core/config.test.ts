@@ -792,3 +792,70 @@ describe("the requests a mainnet widget sends", () => {
     );
   });
 });
+
+describe("the session key opt-in URLs", () => {
+  const optIn = (urls: { redirectUri?: string; walletLoginUrl?: string }) =>
+    resolveFluentWidgetConfig({
+      appId: APP_ID,
+      network: "testnet",
+      sessionKeys: true,
+      redirectUri: "https://app.example/",
+      walletLoginUrl: "https://wallet.example/login",
+      ...urls,
+    }).sessionKeys;
+
+  it.each(["redirectUri", "walletLoginUrl"] as const)(
+    "keeps an HTTPS %s exactly as written",
+    (option) => {
+      const url =
+        option === "redirectUri"
+          ? "https://App.example/Back/%63b"
+          : "https://wallet.example/login?x=1";
+      expect(optIn({ [option]: `  ${url}  ` })?.[option]).toBe(url);
+    },
+  );
+
+  it.each([
+    ["redirectUri", "http://localhost:5173/"],
+    ["redirectUri", "http://127.0.0.1:4173/callback"],
+    ["redirectUri", "http://[::1]:3000/"],
+    ["walletLoginUrl", "http://localhost:8080/login"],
+    ["walletLoginUrl", "http://127.0.0.1/login"],
+    ["walletLoginUrl", "http://[::1]/login"],
+  ] as const)("accepts a plain-http %s on a loopback host (%s)", (option, url) => {
+    expect(optIn({ [option]: url })?.[option]).toBe(url);
+  });
+
+  it.each([
+    ["redirectUri", "http://app.example/"],
+    ["redirectUri", "http://localhost.evil.example/"],
+    ["redirectUri", "http://evil.localhost/"],
+    ["redirectUri", "http://192.168.1.10/"],
+    ["walletLoginUrl", "http://wallet.example/login"],
+    ["walletLoginUrl", "http://localhost.evil.example/login"],
+    ["walletLoginUrl", "http://10.0.0.1/login"],
+  ] as const)("rejects a plain-http %s off the loopback (%s)", (option, url) => {
+    expect(() => optIn({ [option]: url })).toThrow(
+      expect.objectContaining({
+        name: "FluentWidgetConfigError",
+        code: "invalid_option",
+        message: expect.stringContaining(option),
+      }),
+    );
+  });
+
+  it.each([
+    ["redirectUri", "http://localhost:5173/?next=1"],
+    ["redirectUri", "http://localhost:5173/#done"],
+    ["redirectUri", "http://user:pass@localhost:5173/"],
+    ["walletLoginUrl", "http://localhost:8080/login#x"],
+    ["walletLoginUrl", "http://user@127.0.0.1/login"],
+  ] as const)(
+    "still rejects a loopback %s with a query, fragment or credentials (%s)",
+    (option, url) => {
+      expect(() => optIn({ [option]: url })).toThrow(
+        expect.objectContaining({ name: "FluentWidgetConfigError", code: "invalid_option" }),
+      );
+    },
+  );
+});

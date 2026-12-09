@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 /**
  * The tests of the `Buffer` polyfill (`src/polyfills/buffer.test.ts`) delete
@@ -15,6 +15,9 @@ export default defineConfig({
      * `MessagePort` and leaves the global alone.
      */
     pool: "threads",
+    // The session key browser scenarios run in real Chromium through their own runner
+    // (`test/browser/sessionKeys.runner.mjs`); they are not Vitest files.
+    exclude: [...configDefaults.exclude, "test/browser/**"],
     setupFiles: ["./test/jsdomPolyfills.ts"],
     server: {
       deps: {

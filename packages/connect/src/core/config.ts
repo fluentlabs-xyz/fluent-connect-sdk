@@ -528,12 +528,14 @@ export type FluentWidgetConfig = {
   /**
    * The Privy app client issued by Fluent for this App. Login configuration, not
    * identity: it carries the allowed origins for Privy login, while `appId` is what
-   * sponsorship, auth and analytics speak. Required while login runs on Privy.
+   * sponsorship, auth and analytics speak. Required while login runs on Privy; it may be left
+   * out only with `sessionKeys: true`, which does not read it. A config without it and without
+   * `sessionKeys: true` is refused with `missing_option`.
    *
    * @experimental May change or be removed in a minor release: it exists while login runs on
    * Privy, and goes when Fluent's own login replaces it.
    */
-  privyClientId: string;
+  privyClientId?: string;
   /** Not an option: typed so that a config passing it is refused with a message naming `appId`. */
   clientId?: never;
   /** Not an option: typed so that a config passing it is refused with a message naming `appId`. */
@@ -554,6 +556,36 @@ export type FluentWidgetConfig = {
    * the login provider the widget runs on.
    */
   customOAuthRedirectUrl?: string;
+  /**
+   * Turns on the Wallet login with a session key in place of Direct login: X, Google and email
+   * send the person to `walletLoginUrl` and back to `redirectUri`, the App holds its own Service
+   * session, and a non-extractable session key is kept in the browser's IndexedDB. Testnet only;
+   * defaults to `false`. With it on, the login client option is not read, and signatures and Batch
+   * operations of the App account reject with `FluentAuthError` `consent_required`, or
+   * `unsupported_host` in a browser that cannot keep the key. See
+   * [session-keys-stage-2a.md](session-keys-stage-2a.md).
+   *
+   * @experimental May change or be removed in a minor release: the session key login is a
+   * 0.9.x opt-in on testnet.
+   */
+  sessionKeys?: boolean;
+  /**
+   * The absolute HTTPS URL, without a query or a fragment, the wallet returns the person to
+   * after a Wallet login, exactly as it is registered for the App; required with `sessionKeys`.
+   * `http:` is accepted only on `localhost`, `127.0.0.1` and `[::1]`, for local development.
+   *
+   * @experimental May change or be removed in a minor release: the session key login is a
+   * 0.9.x opt-in on testnet.
+   */
+  redirectUri?: string;
+  /**
+   * The absolute HTTPS URL of the wallet's login page a Wallet login starts at; required with
+   * `sessionKeys`. `http:` is accepted only on `localhost`, `127.0.0.1` and `[::1]`.
+   *
+   * @experimental May change or be removed in a minor release: the session key login is a
+   * 0.9.x opt-in on testnet.
+   */
+  walletLoginUrl?: string;
   /**
    * The Auth methods the connect dialog offers beside X, in the order given: any of `"google"`,
    * `"email"` and `"passkey"`. Defaults to `["google", "email"]`; name `"passkey"` to offer it, a
@@ -687,9 +719,20 @@ export type FluentWidgetConfig = {
   };
 };
 
+/** The session key opt-in, resolved: present only with `sessionKeys: true`. Internal. */
+export type ResolvedFluentSessionKeys = {
+  /** `FluentWidgetConfig.redirectUri`, trimmed, otherwise as the App spelled it. */
+  redirectUri: string;
+  /** `FluentWidgetConfig.walletLoginUrl`, trimmed. */
+  walletLoginUrl: string;
+};
+
 export type ResolvedFluentWidgetConfig = {
   appId: string;
+  /** Empty with `sessionKeys` on, which reads no client. */
   privyClientId: string;
+  /** The session key opt-in, or `null` with `sessionKeys` off. */
+  sessionKeys: ResolvedFluentSessionKeys | null;
   network: FluentWidgetNetwork;
   appName: string;
   customOAuthRedirectUrl: string | undefined;
@@ -739,6 +782,86 @@ const APP_ID_PATTERN = /^app_[0-9a-f]{32}$/;
 const APP_ID_HINT = "Pass the app_<32 hex> id from the Fluent Dashboard as appId.";
 const NETWORK_HINT =
   'Pass "testnet" or "mainnet" as network; the widget reads no environment variable for it.';
+
+/** The hosts a session key opt-in URL may reach over plain `http:`: this machine's loopback. */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Returns an absolute HTTPS URL option of the session key opt-in, or an `http:` one on a loopback
+ * host, trimmed and otherwise as written: the wallet compares `redirectUri` with its registration
+ * character for character.
+ */
+function resolveSessionKeysUrl(
+  value: unknown,
+  option: "redirectUri" | "walletLoginUrl",
+  { allowQuery }: { allowQuery: boolean },
+): string {
+  const hint =
+    option === "redirectUri"
+      ? "Pass the absolute https URL the wallet returns to, without a query or a fragment, exactly as it is registered for the App; http only on localhost, 127.0.0.1 or [::1]."
+      : "Pass the absolute https URL of the wallet's login page; http only on localhost, 127.0.0.1 or [::1].";
+  const text = readStringOption(value, option, hint);
+  if (!text) {
+    throw new FluentWidgetConfigError(
+      "missing_option",
+      `FluentWidgetConfig.${option} is required with sessionKeys. ${hint}`,
+    );
+  }
+  let url: URL | undefined;
+  try {
+    url = new URL(text);
+  } catch {
+    url = undefined;
+  }
+  if (
+    !url ||
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))) ||
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    text.includes("#") ||
+    (!allowQuery && text.includes("?"))
+  ) {
+    throw new FluentWidgetConfigError(
+      "invalid_option",
+      `FluentWidgetConfig.${option} ${describeRejectedValue(text)} is not usable. ${hint}`,
+    );
+  }
+  return text;
+}
+
+/**
+ * Returns the session key opt-in, or `null` when `sessionKeys` is off. It runs on testnet only,
+ * so `network` is checked here, with the option named.
+ */
+function resolveSessionKeys(
+  config: FluentWidgetConfig,
+  network: FluentWidgetNetwork,
+): ResolvedFluentSessionKeys | null {
+  const enabled: unknown = config.sessionKeys;
+  if (enabled === undefined || enabled === false) return null;
+  if (enabled !== true) {
+    throw new FluentWidgetConfigError(
+      "invalid_option",
+      `FluentWidgetConfig.sessionKeys ${describeRejectedValue(enabled)} is not a boolean. ` +
+        "Pass true to turn the session key login on, or leave it unset.",
+    );
+  }
+  if (network !== "testnet") {
+    throw new FluentWidgetConfigError(
+      "invalid_option",
+      `FluentWidgetConfig.sessionKeys is not available on ${network}: the session key login ` +
+        'runs on "testnet" only. Leave sessionKeys unset on mainnet.',
+    );
+  }
+  return {
+    redirectUri: resolveSessionKeysUrl(config.redirectUri, "redirectUri", { allowQuery: false }),
+    walletLoginUrl: resolveSessionKeysUrl(config.walletLoginUrl, "walletLoginUrl", {
+      allowQuery: true,
+    }),
+  };
+}
 
 function resolveCustomOAuthRedirectUrl(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -983,6 +1106,32 @@ function checkRemovedAuthMode(config: FluentWidgetConfig): void {
   );
 }
 
+/** Refuses an empty or malformed `privyClientId`, naming it. */
+function checkPrivyClientId(privyClientId: string): void {
+  if (!privyClientId) {
+    throw new FluentWidgetConfigError(
+      "missing_option",
+      "FluentWidgetConfig.privyClientId is required. Pass the Privy app client issued by Fluent for this App.",
+    );
+  }
+  if (privyClientId.startsWith("app_")) {
+    throw new FluentWidgetConfigError(
+      "invalid_option",
+      `FluentWidgetConfig.privyClientId "${privyClientId}" is an app id, not a Privy app client. ` +
+        "Swap the two: appId takes the app_<32 hex> id, privyClientId the client-… value.",
+    );
+  }
+  // Privy rejects an unknown client with a silent invalid_origin no-op on the login
+  // button, so a malformed value has to die here, where it can say why.
+  if (!privyClientId.startsWith("client-")) {
+    throw new FluentWidgetConfigError(
+      "invalid_option",
+      `FluentWidgetConfig.privyClientId "${privyClientId}" does not look like a Privy app client — ` +
+        "expected the client-… value issued by Fluent.",
+    );
+  }
+}
+
 export function resolveFluentWidgetConfig(config: FluentWidgetConfig): ResolvedFluentWidgetConfig {
   // A JavaScript host is not held to the type, and every check below reads a field off the
   // config: a missing config is refused here, with the error a host's boundary branches on,
@@ -1034,33 +1183,16 @@ export function resolveFluentWidgetConfig(config: FluentWidgetConfig): ResolvedF
         "Expected app_<32 hex> (lowercase), the id the Fluent Dashboard shows for the App.",
     );
   }
-  const privyClientId = readStringOption(
-    config.privyClientId,
-    "privyClientId",
-    "Pass the Privy app client issued by Fluent for this App.",
-  );
-  if (!privyClientId) {
-    throw new FluentWidgetConfigError(
-      "missing_option",
-      "FluentWidgetConfig.privyClientId is required. Pass the Privy app client issued by Fluent for this App.",
-    );
-  }
-  if (privyClientId.startsWith("app_")) {
-    throw new FluentWidgetConfigError(
-      "invalid_option",
-      `FluentWidgetConfig.privyClientId "${privyClientId}" is an app id, not a Privy app client. ` +
-        "Swap the two: appId takes the app_<32 hex> id, privyClientId the client-… value.",
-    );
-  }
-  // Privy rejects an unknown client with a silent invalid_origin no-op on the login
-  // button, so a malformed value has to die here, where it can say why.
-  if (!privyClientId.startsWith("client-")) {
-    throw new FluentWidgetConfigError(
-      "invalid_option",
-      `FluentWidgetConfig.privyClientId "${privyClientId}" does not look like a Privy app client — ` +
-        "expected the client-… value issued by Fluent.",
-    );
-  }
+  // The session key login reads no client, so its config may leave the client out.
+  const sessionKeysOn = config.sessionKeys === true;
+  const privyClientId = sessionKeysOn
+    ? ""
+    : readStringOption(
+        config.privyClientId,
+        "privyClientId",
+        "Pass the Privy app client issued by Fluent for this App.",
+      );
+  if (!sessionKeysOn) checkPrivyClientId(privyClientId);
 
   // A JavaScript host can omit the field or pass any value; the type promises neither.
   const network: unknown = config.network;
@@ -1084,6 +1216,7 @@ export function resolveFluentWidgetConfig(config: FluentWidgetConfig): ResolvedF
     appName: config.appName ?? "Fluent Connect Demo",
     appId,
     privyClientId,
+    sessionKeys: resolveSessionKeys(config, network),
     customOAuthRedirectUrl: resolveCustomOAuthRedirectUrl(config.customOAuthRedirectUrl),
     authMethods: resolveFluentWidgetAuthMethods(config.enabledAuthMethods),
     faucetEndpoint: endpoints.faucetEndpoint,
