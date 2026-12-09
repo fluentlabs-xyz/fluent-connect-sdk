@@ -22,26 +22,35 @@ pnpm --filter app-e2e-harness test:e2e
 `--headed` shows the browser. CI runs `pnpm exec turbo run test:e2e` against the production
 build, and uploads the HTML report with a trace of every failed test.
 
-## Scenarios
+## Starting state
 
-The query string picks the starting state:
+The query string picks the state the page starts in, and a `Given` step picks the query string:
 
-- `/` — signed out.
+- `/` — signed out (`Given the person is signed out`).
 - `/?signedInAs=<email>` — that person is already signed in and their Signer exists, as after a
-  page reload.
+  page reload (`Given the person is signed in`).
 
-A test changes what the fake network answers before it navigates, for example
-`network.settings.quick_sign = false`, and reads back what the widget sent with
+A step changes what the fake network answers before the step that navigates, for example
+`network.settings.quick_sign = false`, and a later step reads back what the widget sent with
 `network.callsTo("PATCH", "/me/settings")`.
 
 ## Writing a test
 
-- Name it `<flow>.spec.ts` in `e2e/`. Vitest never runs these files, and Playwright never runs
-  a `.test.ts` file.
-- Import `test` and `expect` from `./fixtures`, not from `@playwright/test`: the fixture is what
-  installs the fake network and checks for unfaked hosts.
+A test is a Gherkin scenario. `playwright-bdd` turns every feature file into a Playwright spec
+under `.features-gen/`, which is not committed, and Playwright runs those; `test:e2e` does both.
+
+- Add the scenario to `e2e/features/<flow>.feature`. It says what a person does and sees, in the
+  terms of `GLOSSARY.md`, and names no selector: `When they turn Quick sign off`, not a click on a
+  switch.
+- A step that no file in `e2e/steps/` defines stops `bddgen`, which prints the definition to
+  paste. Reuse an existing step before writing a new one; a step takes its values as `{string}`
+  arguments, a table or a doc string.
+- Import `Given`, `When`, `Then` and `expect` from `e2e/fixtures.ts`, not from `playwright-bdd`
+  or `@playwright/test`: they carry the fixture that installs the fake network and fails the
+  scenario on an unfaked host.
 - Find elements the way a person does: by role and accessible name, then by label. The drawer and
   the sign-in dialog rename themselves per step, so `fixtures.ts` finds them by `data-slot`.
+- Vitest never runs these files, and Playwright never runs a `.test.ts` file.
 
 ## Opening it by hand
 

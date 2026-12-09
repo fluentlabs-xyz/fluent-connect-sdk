@@ -139,6 +139,7 @@ function noop() {}
 async function asyncNoop() {}
 
 const PrivyProvider = ({ children }: { children?: ReactNode }) => <>{children}</>;
+const Captcha = () => null;
 
 export function createFakePrivyAdapter(options: FakePrivyOptions): FluentPrivyAdapter {
   walletChainId = options.chainId;
@@ -154,7 +155,7 @@ export function createFakePrivyAdapter(options: FakePrivyOptions): FluentPrivyAd
 
   const adapter = {
     PrivyProvider,
-    Captcha: () => null,
+    Captcha,
     usePrivy: () => {
       const current = useFakeState();
       return {
@@ -223,8 +224,10 @@ export function createFakePrivyAdapter(options: FakePrivyOptions): FluentPrivyAd
   };
   // The fake implements the parts of each hook's result the widget reads, not Privy's whole
   // surface, so it is checked against the adapter's keys rather than its full types.
-  return (adapter satisfies Record<keyof FluentPrivyAdapter, unknown>) as unknown as
-    FluentPrivyAdapter;
+  return adapter satisfies Record<
+    keyof FluentPrivyAdapter,
+    unknown
+  > as unknown as FluentPrivyAdapter;
 }
 
 export const FAKE_SIGNER_ADDRESS = signer.address;

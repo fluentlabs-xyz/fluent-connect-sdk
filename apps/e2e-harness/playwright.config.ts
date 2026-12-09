@@ -1,10 +1,16 @@
 import { defineConfig, devices } from "@playwright/test";
+import { defineBddConfig } from "playwright-bdd";
 
 const PORT = 5190;
 
+// `bddgen` writes one Playwright spec per feature file into the directory this returns.
+const testDir = defineBddConfig({
+  features: "e2e/features/*.feature",
+  steps: ["e2e/fixtures.ts", "e2e/steps/*.steps.ts"],
+});
+
 export default defineConfig({
-  testDir: "./e2e",
-  testMatch: "**/*.spec.ts",
+  testDir,
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,

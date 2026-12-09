@@ -108,6 +108,15 @@ export class FakeNetwork {
     await this.page.route("https://api.coingecko.com/**", (route) =>
       route.fulfill({ status: 404, json: {} }),
     );
+    // CoinGecko's 404 sends the widget to DefiLlama for the price of a day ago; the same
+    // figures as Coinbase's spot prices make the 24-hour change exactly zero.
+    await this.page.route("https://coins.llama.fi/prices/**", (route) => {
+      const keys = new URL(route.request().url()).pathname.split("/").pop()?.split(",") ?? [];
+      const coins = Object.fromEntries(
+        keys.map((key) => [key, { price: key === "coingecko:ethereum" ? 3000 : 0.05 }]),
+      );
+      return route.fulfill({ json: { coins } });
+    });
     await this.page.route("https://testnet.fluentscan.xyz/api/v2/**", (route) =>
       route.fulfill({ json: { items: [], next_page_params: null } }),
     );
