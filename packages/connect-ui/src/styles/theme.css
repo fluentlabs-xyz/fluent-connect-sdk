@@ -45,7 +45,7 @@
   /*
    * Component tokens, overridable apart from the base palette and derived from it
    * by default: secondary buttons are `--primary` at 10%, tabs `--foreground` at
-   * 10%. Redeclared in `.dark` because var() inside a custom property resolves
+   * 10%. Redeclared in `.fluent-root.dark` because var() inside a custom property resolves
    * where it's declared.
    */
   --button: color-mix(in oklab, var(--primary) 10%, transparent);
@@ -65,7 +65,12 @@
   --link-hover: color-mix(in oklab, #ffffff 80%, transparent);
 }
 
-.dark {
+/*
+ * Compound, not a bare `.dark`: an App's own dark theme puts `.dark` on `html` or `body`, and a
+ * bare rule of the same specificity would repaint the App's tokens when this stylesheet loads
+ * after its own. The provider puts `fluent-root dark` on its root and portal containers.
+ */
+.fluent-root.dark {
   /* Pure black: widget surfaces (connect button, drawer) render on black. */
   --background: oklch(0 0 0);
   --foreground: oklch(0.985 0 0);

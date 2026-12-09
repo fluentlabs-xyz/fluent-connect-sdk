@@ -118,6 +118,16 @@ identity is not the repository's: a commit other than `HEAD`, or a tree, dirty s
 other than the ones Git gives now. A pin therefore verifies only in the working directory state it
 was packed from.
 
+Before it writes anything, `pack:pin` refuses an `--out-dir` whose output would land in the source
+it records: Git metadata, the work tree's root or any directory of it that Git does not ignore
+itself, an output name Git does not ignore, or a directory where Git tracks a file of an output's
+name. It judges the directory and each output file both where they are named and where they really
+are, every existing symlink followed, so neither a link into the source nor a tracked link out of
+it is written through. Write the artifact to an OS temp directory, such as
+`--out-dir "$(mktemp -d)"`, or to a Git-ignored directory of the work tree, such as
+`--out-dir tmp/pack`, which is `packages/connect-ui/tmp/pack`. Either way the work tree stays as it
+was, so the pin's commit, tree and dirty state describe the source alone.
+
 `scripts/check-dependency-graph.ts <packageDir>` follows every file the package's exports name
 through its imports and refuses any import outside the allowlist (`react`, `react-dom`,
 `@base-ui/react`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`), a source
