@@ -14,6 +14,14 @@ _Avoid_: smart wallet, kernel account, AA account, Fluent wallet
 The key that authorizes actions for a Fluent ID. Not shown in the widget's everyday screens; a person may export it, and an App's backend may see its address.
 _Avoid_: embedded wallet, Privy wallet, owner, EOA
 
+**Recovery data**:
+A file naming a Fluent ID, its Signer, the chain and the account's configuration, saved from the widget's Private key page. Public details only: it never holds a key.
+_Avoid_: backup, recovery backup, recovery metadata, recovery file
+
+**Recovery tool**:
+A self-contained page a person saves and opens from disk to move a Fluent ID's funds with its Recovery data and the Signer's exported key, with no Fluent service involved.
+_Avoid_: recovery page, recovery app, AA recovery
+
 **External wallet**:
 A third-party wallet a user connects themselves. Acts both as a Signer and as an independent holder of balances.
 _Avoid_: injected wallet, browser wallet, connected wallet

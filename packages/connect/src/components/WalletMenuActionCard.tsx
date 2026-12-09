@@ -27,6 +27,7 @@ import {
   type FluentWidgetConfig,
   type FluentStoredSession,
 } from "../core/config";
+import type { FluentRecoveryData } from "../core/recoveryData";
 import {
   deriveFluentGasEthRates,
   FLUENT_WIDGET_DEFAULT_GAS_TOKEN,
@@ -43,6 +44,7 @@ import type {
 import type { FluentUsdnrMinter } from "../widget/usdnrMint";
 import { explorerAddress, FLUENT_DECIMAL_SEPARATOR } from "../utils";
 import { cn } from "../lib/utils";
+import { PrivateKeyExportPage } from "./PrivateKeyExportPage";
 import { SendTokenForm } from "./SendTokenForm";
 import { SwapperOnRampDialog } from "./SwapperOnRampDialog";
 import { Button } from "./ui/button";
@@ -70,7 +72,7 @@ import {
 import { useFluentTokenUsdPrices } from "../hooks/useFluentTokenUsdPrices";
 import { useFluentTransactionHistory } from "../hooks/useFluentTransactionHistory";
 import type { FluentDepositSwap } from "../widget/hooks/useFluentDepositSwap";
-import { DEPOSIT_SWAP_TAB, SENT_TRANSFER_TAB } from "../widget/walletMenuSubPages";
+import { DEPOSIT_SWAP_TAB, PRIVATE_KEY_TAB, SENT_TRANSFER_TAB } from "../widget/walletMenuSubPages";
 import { Icon, type IconName } from "./Icon";
 import { WalletMenuTokenList } from "./WalletMenuTokenList";
 import { formatBridgeRowUsd, useActivityPrices, WalletMenuActivity } from "./WalletMenuActivity";
@@ -321,8 +323,9 @@ interface WalletMenuActionCardProps {
    * Registers a passkey on the signed-in Fluent ID, so the next sign-in is the
    * dialog's "Continue with passkey" instead of the X round trip. Absent where there is no
    * Privy session of a Fluent ID on this page to register it on (an External wallet, the
-   * preview harnesses), and Settings then has no Security section at all: an action that can
-   * only fail is not offered.
+   * preview harnesses), and Settings then has no passkey rows: an action that can only fail is
+   * not offered. Settings has no Security section at all when `onExportPrivateKey` is absent
+   * too.
    */
   onAddPasskey?: () => Promise<void>;
   /**
@@ -338,6 +341,15 @@ interface WalletMenuActionCardProps {
    * hides the per-row remove button, nothing else.
    */
   onRemovePasskey?: (credentialId: string) => Promise<void>;
+  /**
+   * Opens the export of the Signer's private key, which the Private key page calls once its
+   * warning is acknowledged. The key is shown by the Signer's provider and never passes through
+   * this card. Absent where the Signer is not one this page can export (an External wallet, the
+   * preview harnesses), and Settings then has no Export private key row.
+   */
+  onExportPrivateKey?: () => Promise<void>;
+  /** The Fluent ID's Recovery data, which the Private key page offers to save. */
+  recoveryData?: FluentRecoveryData;
 }
 
 /** One passkey of the signed-in user, as the Security section lists it. */
@@ -388,6 +400,8 @@ export function WalletMenuActionCard({
   onAddPasskey,
   passkeys = [],
   onRemovePasskey,
+  onExportPrivateKey,
+  recoveryData,
 }: WalletMenuActionCardProps) {
   const resolvedConfig = resolveFluentWidgetConfig(config);
   // Held by the caller, not here: the Review page and a closing drawer unmount this card, so a
@@ -625,6 +639,18 @@ export function WalletMenuActionCard({
     }
   };
 
+  // Back to Settings before the export opens, and nothing waits on it: Privy's promise stays
+  // pending when its dialog is closed while it connects. A refusal reaches the Settings status
+  // line.
+  const handleExportPrivateKey = (exportPrivateKey: () => Promise<void>) => {
+    setActionStatus(null);
+    track("wallet_private_key_export_opened");
+    onTabChange("settings");
+    exportPrivateKey().catch(() => {
+      setActionStatus("Unable to export your private key. Please try again.");
+    });
+  };
+
   const {
     balances,
     busy: balancesBusy,
@@ -794,50 +820,64 @@ export function WalletMenuActionCard({
           ) : null}
         </div>
 
-        {onAddPasskey ? (
+        {onAddPasskey || onExportPrivateKey ? (
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium opacity-50 uppercase">Security</span>
             <FieldGroup className="w-full gap-2">
-              {passkeys.map((passkey) => (
-                <div key={passkey.credentialId} className="rounded-xl bg-white/10">
-                  <Field orientation="horizontal" className="px-3.5 py-3">
-                    <FieldContent>
-                      <FieldTitle>{passkey.label}</FieldTitle>
-                      <FieldDescription>
-                        {removingPasskey === passkey.credentialId
-                          ? "Removing…"
-                          : passkey.addedOn
-                            ? `Added ${passkey.addedOn}`
-                            : "Signs you in on this account"}
-                      </FieldDescription>
-                    </FieldContent>
-                    {onRemovePasskey ? (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="shrink-0 rounded-full"
-                        aria-label={`Remove passkey: ${passkey.label}`}
-                        disabled={removingPasskey !== null || addingPasskey}
-                        onClick={() =>
-                          void handleRemovePasskey(onRemovePasskey, passkey.credentialId)
-                        }
-                      >
-                        <Trash2 className="size-4" aria-hidden />
-                      </Button>
-                    ) : null}
-                  </Field>
-                </div>
-              ))}
-              <SettingsActionField
-                title={addingPasskey ? "Waiting for your passkey" : "Add passkey"}
-                description={
-                  passkeys.length > 0
-                    ? "Add another for a different device"
-                    : "Sign in without X next time"
-                }
-                disabled={addingPasskey || removingPasskey !== null}
-                onClick={() => void handleAddPasskey(onAddPasskey)}
-              />
+              {onAddPasskey ? (
+                <>
+                  {passkeys.map((passkey) => (
+                    <div key={passkey.credentialId} className="rounded-xl bg-white/10">
+                      <Field orientation="horizontal" className="px-3.5 py-3">
+                        <FieldContent>
+                          <FieldTitle>{passkey.label}</FieldTitle>
+                          <FieldDescription>
+                            {removingPasskey === passkey.credentialId
+                              ? "Removing…"
+                              : passkey.addedOn
+                                ? `Added ${passkey.addedOn}`
+                                : "Signs you in on this account"}
+                          </FieldDescription>
+                        </FieldContent>
+                        {onRemovePasskey ? (
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="shrink-0 rounded-full"
+                            aria-label={`Remove passkey: ${passkey.label}`}
+                            disabled={removingPasskey !== null || addingPasskey}
+                            onClick={() =>
+                              void handleRemovePasskey(onRemovePasskey, passkey.credentialId)
+                            }
+                          >
+                            <Trash2 className="size-4" aria-hidden />
+                          </Button>
+                        ) : null}
+                      </Field>
+                    </div>
+                  ))}
+                  <SettingsActionField
+                    title={addingPasskey ? "Waiting for your passkey" : "Add passkey"}
+                    description={
+                      passkeys.length > 0
+                        ? "Add another for a different device"
+                        : "Sign in without X next time"
+                    }
+                    disabled={addingPasskey || removingPasskey !== null}
+                    onClick={() => void handleAddPasskey(onAddPasskey)}
+                  />
+                </>
+              ) : null}
+              {onExportPrivateKey ? (
+                <SettingsActionField
+                  title="Export private key"
+                  description="Reveal the key that signs for your Fluent ID"
+                  onClick={() => {
+                    setActionStatus(null);
+                    onTabChange(PRIVATE_KEY_TAB);
+                  }}
+                />
+              ) : null}
             </FieldGroup>
           </div>
         ) : null}
@@ -864,6 +904,18 @@ export function WalletMenuActionCard({
           </FieldGroup>
         </div>
       </div>
+    );
+  }
+
+  if (tab === PRIVATE_KEY_TAB) {
+    // Reached only through the Settings row, which is absent without an export, so this branch
+    // is for a `tab` restored from somewhere else.
+    if (!onExportPrivateKey) return null;
+    return (
+      <PrivateKeyExportPage
+        recoveryData={recoveryData}
+        onContinue={() => handleExportPrivateKey(onExportPrivateKey)}
+      />
     );
   }
 
