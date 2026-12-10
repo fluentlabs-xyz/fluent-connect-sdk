@@ -52,6 +52,27 @@ under `.features-gen/`, which is not committed, and Playwright runs those; `test
   the sign-in dialog rename themselves per step, so `fixtures.ts` finds them by `data-slot`.
 - Vitest never runs these files, and Playwright never runs a `.test.ts` file.
 
+## The installed SDK
+
+`e2e/features/presentation/installed-sdk.feature` drives a different page: an external App on the
+packed `@fluent.xyz/connect` tarball, installed with the SDK's public entry and stylesheet only.
+`playwright.presentation.config.ts` runs it, and `test:e2e` runs it after the scenarios above:
+
+```bash
+pnpm --filter app-e2e-harness exec bddgen -c playwright.presentation.config.ts
+pnpm --filter app-e2e-harness exec playwright test -c playwright.presentation.config.ts
+```
+
+Its global setup is `packages/connect/test/presentationArtifactHarness.ts`. It stages the working
+tree in the OS temp directory, packs the SDK there, installs the tarball into a copy of
+`packages/connect/test/fixtures/presentation-consumer`, builds it with Vite and serves it on a free
+port of 127.0.0.1; nothing builds or installs in the checkout, and the run fails if the checkout's
+`dist/` trees, manifests or lockfile change. It starts no dev server, so it does not need port
+5190. The App gets a copy of `src/fakePrivy.tsx`, and the scenarios fake the network with
+`e2e/fakeNetwork.ts` through `e2e/fixtures.ts`, with Quick sign off so every signature goes through
+the Review. Its steps are in `e2e/steps/presentation/`, and `bddgen` writes its specs into
+`.cache/features-gen-presentation/`, outside `.features-gen/`, so neither config runs the other's.
+
 ## Opening it by hand
 
 `pnpm --filter app-e2e-harness dev` serves it on http://localhost:5190. Without Playwright's

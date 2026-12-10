@@ -32,8 +32,8 @@ are disabled, and nothing is submitted.
 to close it. Close, Cancel and a click on the backdrop call `onCancel`. The confirm button's text
 is `confirmLabel`, "Confirm and sign" by default. `confirmDisabled` disables it natively, so it
 takes no focus and delivers no click. `onConfirm` receives the button's React click event: its
-`event.nativeEvent.isTrusted` is false for a click a script made with `element.click()`, and a
-signing caller refuses such a click. Inside a `FluentUiProvider` the Review renders into the
+`event.nativeEvent.isTrusted` is false for a click a script made with `element.click()`, so a
+signing caller can tell such a click apart. The package itself reads no activation. Inside a `FluentUiProvider` the Review renders into the
 provider's `dialog[data-fluent-top-layer]` and holds it open with `showModal()`, so an App's own
 modal dialog cannot cover it and Tab stays inside it.
 
@@ -206,8 +206,9 @@ The consumer and implementation map:
 
 Every caller keeps importing these modules by their old paths. The widget's own portal container,
 top layer, toast layer and nested overlays keep routing every overlay; the widget does not use
-`FluentUiProvider`. Settling a Review, trusted activation and every auth and session decision stay
-with the widget's controller.
+`FluentUiProvider`. Settling a Review and every auth and session decision stay with the widget's
+controller. The SDK's Review frame passes the confirm click event to its caller and reads nothing
+from it; the widget's signature Review does not read `isTrusted`.
 
 Deleted duplicates, each shipped by this package instead:
 
@@ -222,6 +223,21 @@ Kept, because an unrelated reader still needs them:
   (`packages/connect/scripts/build-recovery-tool.mjs`) inlines the Latin face into its page.
 - `packages/connect/src/assets/brand/fluent-logo.svg`: `packages/connect/src/assets/brandAssets.ts`
   imports it for the Account avatar.
+
+Checks of the adoption:
+
+- `packages/connect/test/presentationWiring.test.ts` reads this map, the build graph and the
+  boundary between the presentation and the controller's signing authority.
+- `packages/connect/test/presentationArtifact.test.ts` stages the working tree in the OS temp
+  directory, packs the SDK there and installs the tarball into an external App
+  (`packages/connect/test/fixtures/presentation-consumer`), which it typechecks and builds with
+  Vite. It uses Node and pnpm only, so `pnpm exec turbo run test` runs it on every Node version CI
+  uses, with no browser installed.
+- The same App runs in Chromium as the Gherkin scenarios of
+  `apps/e2e-harness/e2e/features/presentation/installed-sdk.feature`: Connect, the Review's
+  refusals and confirmations, the host's styles and fonts, nested overlays and an App inside its
+  own shadow root, at the reference widths. `test:e2e` of `apps/e2e-harness` runs them after the
+  harness's own scenarios (`apps/e2e-harness/README.md`).
 
 Release order: an SDK release carries the package's code inside its own `dist/`, so it needs no
 separate package publication first. The SDK's maintainers' procedure is `RELEASING.md`; this

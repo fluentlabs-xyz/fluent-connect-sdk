@@ -7,7 +7,8 @@ import { FluentTopLayerSlot, useFluentTopLayer } from "../widget/portalContainer
 /**
  * The frame of the signature Review: the Presentation package's `FluentReviewDialog`, named by
  * `ariaLabel` and showing `address` as the signing account. Dismissing the backdrop counts as
- * cancel; `onConfirm` receives the confirm click, whose `nativeEvent.isTrusted` the caller reads.
+ * cancel; `onConfirm` receives the confirm click event, which is available for the caller to
+ * inspect. This frame reads nothing from it.
  *
  * The frame renders in the widget's own top-layer host, not in the package's provider: the
  * widget's portal container, nested overlays and toast layer keep routing every overlay.

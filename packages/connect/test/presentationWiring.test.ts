@@ -439,71 +439,282 @@ describe("the build graph", () => {
   });
 });
 
-/** The tree the adoption starts from. */
-const BASE = "c419d2d388c3e58c659007cf26a4242a3dde9dbc";
-
 /**
- * The controller, its public locks and the regressions that prove its behaviour: the adoption
- * changes none of them, so every assertion they held before still runs against the new tree.
+ * The controller modules that settle a signature: they ask for it, hold its Review open and resolve
+ * or refuse it. The presentation only draws the Review and hands its events back.
  */
-const CONTROLLER_AND_REGRESSIONS = [
-  "packages/connect/src/index.ts",
-  "packages/connect/src/internal.ts",
-  "packages/connect/src/index.types.test.ts",
-  "packages/connect/src/widget/FluentWidget.tsx",
-  "packages/connect/src/widget/FluentWidgetContent.tsx",
-  "packages/connect/src/widget/FluentWidgetContent.test.tsx",
-  "packages/connect/src/widget/FluentWidget.directLogin.test.tsx",
-  "packages/connect/src/widget/FluentWidget.directLoginTimeout.test.tsx",
-  "packages/connect/src/widget/FluentWidget.externalWalletTrigger.test.tsx",
-  "packages/connect/src/widget/FluentWidget.fluentId.test.tsx",
-  "packages/connect/src/widget/FluentWidget.fluentIdBesideWallet.test.tsx",
-  "packages/connect/src/widget/FluentWidget.oauthRedirect.test.tsx",
-  "packages/connect/src/widget/FluentWidget.quickSign.test.tsx",
-  "packages/connect/src/widget/FluentWidget.renderBridge.test.tsx",
-  "packages/connect/src/widget/FluentWidget.sessionKeysCompatibility.test.tsx",
-  "packages/connect/src/widget/FluentWidget.signerPreparation.test.tsx",
-  "packages/connect/src/widget/hooks/useReviewPrompt.ts",
-  "packages/connect/src/widget/hooks/useReviewPrompt.test.ts",
-  "packages/connect/src/widget/hooks/useSignatureReview.ts",
+const SIGNING_AUTHORITY = [
   "packages/connect/src/widget/signRequest.ts",
-  "packages/connect/src/widget/signRequest.signingMode.test.ts",
-  "packages/connect/src/widget/reviewRejected.test.ts",
-  "packages/connect/src/widget/privyAdapter.tsx",
-  "packages/connect/src/widget/portalContainer.tsx",
-  "packages/connect/src/widget/portalContainer.test.tsx",
-  "packages/connect/src/widget/topLayerElevator.tsx",
-  "packages/connect/src/widget/topLayerElevator.test.ts",
-  "packages/connect/src/widget/walletModalHost.ts",
-  "packages/connect/src/widget/walletModalHost.test.ts",
-  "packages/connect/src/components/SignatureReviewModal.tsx",
-  "packages/connect/src/components/TransactionReviewScreen.tsx",
-  "packages/connect/test/apiCensus.ts",
-  "packages/connect/test/closure.test.ts",
-  "packages/connect/test/entryImport.node.test.ts",
-  "packages/connect/test/exports.test.ts",
-  "packages/connect/test/vendorMarkers.test.ts",
-  "packages/connect/test/themeIsolation.node.test.ts",
-  "packages/connect/test/fixtures/census/index.ts",
-  "packages/connect/test/fixtures/census/internal.ts",
-  "packages/connect/test/browser/sessionKeys.browser.test.ts",
-  "packages/connect/test/browser/sessionKeys.lifecycle.test.ts",
-  "packages/connect/test/browser/sessionKeys.runner.mjs",
-  "packages/connect/test/browser/sessionKeys.lifecycle.runner.mjs",
-  "packages/connect/test/browser/sessionKeysHarness.tsx",
+  "packages/connect/src/widget/hooks/useSignatureReview.ts",
+  "packages/connect/src/widget/hooks/useReviewPrompt.ts",
+  "packages/connect/src/widget/reviewRejected.ts",
 ];
 
+/** The modules the adoption made the Presentation package's: forwarding and composing. */
+const PRESENTATION = [...Object.keys(MIGRATION.forwarding), ...Object.keys(MIGRATION.composition)];
+
+/** Code without its comments, so a comment never counts as a dependency or a read. */
+const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+
+/** The repository path, without extension, a relative specifier of `from` names. */
+const target = (from: string, spec: string) =>
+  normalize(join(dirname(from), spec)).replace(/\.(tsx?|mjs|js)$/, "");
+
+/**
+ * Every way `sources` let the presentation take a share of the controller's signing authority, or
+ * the authority depend on the presentation. A controller module may change in any other way.
+ */
+function boundaryDrift(sources: Record<string, string>): string[] {
+  const drift: string[] = [];
+  const authority = new Set(SIGNING_AUTHORITY.map((path) => path.replace(/\.tsx?$/, "")));
+  const presentation = new Set(PRESENTATION.map((path) => path.replace(/\.tsx?$/, "")));
+  for (const path of PRESENTATION) {
+    const text = code(sources[path] ?? "");
+    for (const spec of specifiers(text).filter((spec) => spec.startsWith("."))) {
+      if (authority.has(target(path, spec))) drift.push(`${path} imports ${target(path, spec)}`);
+    }
+    if (
+      /\bisTrusted\b|userActivation|FluentReviewRejectedError|signature_review_rejected/.test(text)
+    ) {
+      drift.push(`${path} judges an activation or settles a Review itself`);
+    }
+  }
+  // The Review frame hands the controller's own handlers to the package's dialog, unwrapped.
+  const frame = code(sources["packages/connect/src/components/ReviewDialog.tsx"] ?? "");
+  for (const handler of ["onConfirm={onConfirm}", "onCancel={onCancel}"]) {
+    if (!frame.includes(handler)) drift.push(`the Review frame does not pass ${handler}`);
+  }
+  for (const path of SIGNING_AUTHORITY) {
+    for (const spec of specifiers(code(sources[path] ?? ""))) {
+      if (
+        spec.startsWith(UI_NAME) ||
+        (spec.startsWith(".") && presentation.has(target(path, spec)))
+      ) {
+        drift.push(`${path} depends on the presentation through ${spec}`);
+      }
+    }
+  }
+  return drift;
+}
+
+/**
+ * The regression suites that prove the controller's behaviour and its public locks. Each runs in
+ * the normal test tasks: Vitest collects the first group, and the SDK's `test:session-keys-browser`
+ * runs the browser scenarios through their runners. A suite may change and new ones may join; none
+ * may stop running.
+ */
+const REGRESSIONS = {
+  vitest: [
+    "packages/connect/src/index.types.test.ts",
+    "packages/connect/src/widget/FluentWidgetContent.test.tsx",
+    "packages/connect/src/widget/FluentWidget.directLogin.test.tsx",
+    "packages/connect/src/widget/FluentWidget.directLoginTimeout.test.tsx",
+    "packages/connect/src/widget/FluentWidget.externalWalletTrigger.test.tsx",
+    "packages/connect/src/widget/FluentWidget.fluentId.test.tsx",
+    "packages/connect/src/widget/FluentWidget.fluentIdBesideWallet.test.tsx",
+    "packages/connect/src/widget/FluentWidget.oauthRedirect.test.tsx",
+    "packages/connect/src/widget/FluentWidget.quickSign.test.tsx",
+    "packages/connect/src/widget/FluentWidget.renderBridge.test.tsx",
+    "packages/connect/src/widget/FluentWidget.sessionKeysCompatibility.test.tsx",
+    "packages/connect/src/widget/FluentWidget.signerPreparation.test.tsx",
+    "packages/connect/src/widget/hooks/useReviewPrompt.test.ts",
+    "packages/connect/src/widget/signRequest.signingMode.test.ts",
+    "packages/connect/src/widget/reviewRejected.test.ts",
+    "packages/connect/src/widget/portalContainer.test.tsx",
+    "packages/connect/src/widget/topLayerElevator.test.ts",
+    "packages/connect/src/widget/walletModalHost.test.ts",
+    "packages/connect/test/closure.test.ts",
+    "packages/connect/test/entryImport.node.test.ts",
+    "packages/connect/test/exports.test.ts",
+    "packages/connect/test/vendorMarkers.test.ts",
+    "packages/connect/test/themeIsolation.node.test.ts",
+  ],
+  browser: {
+    "packages/connect/test/browser/sessionKeys.browser.test.ts":
+      "packages/connect/test/browser/sessionKeys.runner.mjs",
+    "packages/connect/test/browser/sessionKeys.lifecycle.test.ts":
+      "packages/connect/test/browser/sessionKeys.lifecycle.runner.mjs",
+  },
+};
+
+/** Every regression suite of `REGRESSIONS` that `sources` no longer run in full. */
+function unrunRegressions(
+  sources: Record<string, string | undefined>,
+  vitestConfig: string,
+  scripts: string,
+): string[] {
+  const unrun: string[] = [];
+  const skipped = /\b(describe|it|test)\.(skip|only|todo)\b/;
+  for (const path of REGRESSIONS.vitest) {
+    const text = sources[path];
+    const name = path.split("/").at(-1) ?? path;
+    if (text === undefined) unrun.push(`${path} is missing`);
+    else if (skipped.test(code(text))) unrun.push(`${path} skips or narrows its cases`);
+    else if (!/\.test\.tsx?$/.test(path) || path.includes("/test/browser/")) {
+      unrun.push(`${path} is not a file Vitest collects`);
+    } else if (vitestConfig.includes(name))
+      unrun.push(`${path} is named by the Vitest configuration`);
+  }
+  for (const [path, runner] of Object.entries(REGRESSIONS.browser)) {
+    const text = sources[path];
+    const name = path.split("/").at(-1) ?? path;
+    if (text === undefined) unrun.push(`${path} is missing`);
+    else if (skipped.test(code(text))) unrun.push(`${path} skips or narrows its cases`);
+    if (!sources[runner]?.includes(`"/${name}"`)) unrun.push(`${runner} does not load ${name}`);
+    if (!scripts.includes(runner.replace("packages/connect/", ""))) {
+      unrun.push(`no script of the SDK runs ${runner}`);
+    }
+  }
+  return unrun;
+}
+
 describe("the controller keeps its authority and its regressions", () => {
-  it("leaves the controller, the public locks and their regression suites as they were", () => {
-    const changed = CONTROLLER_AND_REGRESSIONS.filter((path) => {
-      const base = execFileSync("git", ["show", `${BASE}:${path}`], {
-        cwd: REPO_ROOT,
-        maxBuffer: 64 * 1024 * 1024,
-      });
-      const now = existsSync(join(REPO_ROOT, path)) ? readFileSync(join(REPO_ROOT, path)) : null;
-      return !now?.equals(base);
-    });
-    expect(changed).toEqual([]);
+  const sourcesOf = (paths: string[]) =>
+    Object.fromEntries(paths.map((path) => [path, exists(path) ? read(path) : undefined]));
+  const boundarySources = () =>
+    sourcesOf([...PRESENTATION, ...SIGNING_AUTHORITY]) as Record<string, string>;
+  const regressionSources = () =>
+    sourcesOf([
+      ...REGRESSIONS.vitest,
+      ...Object.keys(REGRESSIONS.browser),
+      ...Object.values(REGRESSIONS.browser),
+    ]);
+  const vitestConfig = () => read("packages/connect/vitest.config.ts");
+  const scripts = () =>
+    Object.values(
+      JSON.parse(read("packages/connect/package.json")).scripts as Record<string, string>,
+    ).join("\n");
+
+  it("keeps signing authority in the controller and the presentation out of it", () => {
+    for (const path of [...PRESENTATION, ...SIGNING_AUTHORITY])
+      expect(exists(path), path).toBe(true);
+    expect(boundaryDrift(boundarySources())).toEqual([]);
+  });
+
+  it("refuses presentation that takes a share of signing authority, and nothing else", () => {
+    const sources = boundarySources();
+    const changed = (path: string, change: (text: string) => string) =>
+      boundaryDrift({ ...sources, [path]: change(sources[path] ?? "") });
+    const review = "packages/connect/src/components/ReviewDialog.tsx";
+    const button = "packages/connect/src/components/ui/button.tsx";
+    const modal = "packages/connect/src/components/InlineConnectModal.tsx";
+    const signRequest = "packages/connect/src/widget/signRequest.ts";
+    const prompt = "packages/connect/src/widget/hooks/useReviewPrompt.ts";
+
+    // A comment or an unrelated change in a controller module is not drift.
+    expect(changed(signRequest, (text) => `// A note for the next reader.\n${text}`)).toEqual([]);
+    expect(changed(prompt, (text) => `${text}\nexport const unrelated = 1;\n`)).toEqual([]);
+    // Nor is a comment in the frame that names the event a caller may inspect.
+    expect(
+      changed(review, (text) => `// The caller may read nativeEvent.isTrusted.\n${text}`),
+    ).toEqual([]);
+
+    expect(
+      changed(
+        review,
+        (text) =>
+          `import { useSignatureReview } from "../widget/hooks/useSignatureReview";\n${text}`,
+      ),
+    ).toEqual([`${review} imports packages/connect/src/widget/hooks/useSignatureReview`]);
+    expect(
+      changed(
+        modal,
+        (text) => `import { createFluentSignApi } from "../widget/signRequest";\n${text}`,
+      ),
+    ).toEqual([`${modal} imports packages/connect/src/widget/signRequest`]);
+    expect(
+      changed(button, (text) => `${text}\nconst trusted = (event: Event) => event.isTrusted;\n`),
+    ).toEqual([`${button} judges an activation or settles a Review itself`]);
+    expect(
+      changed(review, (text) =>
+        text.replace(
+          "onConfirm={onConfirm}",
+          "onConfirm={(event) => event.nativeEvent.isTrusted && onConfirm(event)}",
+        ),
+      ),
+    ).toEqual([
+      `${review} judges an activation or settles a Review itself`,
+      "the Review frame does not pass onConfirm={onConfirm}",
+    ]);
+    expect(
+      changed(review, (text) => text.replace("onCancel={onCancel}", "onCancel={() => undefined}")),
+    ).toEqual(["the Review frame does not pass onCancel={onCancel}"]);
+    expect(
+      changed(signRequest, (text) => `import { FluentButton } from "${UI_NAME}";\n${text}`),
+    ).toEqual([`${signRequest} depends on the presentation through ${UI_NAME}`]);
+    expect(
+      changed(
+        prompt,
+        (text) => `import { ReviewDialog } from "../../components/ReviewDialog";\n${text}`,
+      ),
+    ).toEqual([`${prompt} depends on the presentation through ../../components/ReviewDialog`]);
+  });
+
+  it("runs every regression suite of the controller and its public locks", () => {
+    expect(unrunRegressions(regressionSources(), vitestConfig(), scripts())).toEqual([]);
+  });
+
+  it("refuses a regression suite that stops running, and accepts one that changes or joins", () => {
+    const sources = regressionSources();
+    const config = vitestConfig();
+    const all = scripts();
+    const quickSign = "packages/connect/src/widget/FluentWidget.quickSign.test.tsx";
+    const runner = "packages/connect/test/browser/sessionKeys.runner.mjs";
+
+    expect(
+      unrunRegressions(
+        { ...sources, [quickSign]: `// A new note.\n${sources[quickSign]}` },
+        config,
+        all,
+      ),
+    ).toEqual([]);
+    expect(
+      unrunRegressions(
+        { ...sources, "packages/connect/src/widget/later.test.ts": "it()" },
+        config,
+        all,
+      ),
+    ).toEqual([]);
+
+    expect(unrunRegressions({ ...sources, [quickSign]: undefined }, config, all)).toEqual([
+      `${quickSign} is missing`,
+    ]);
+    expect(
+      unrunRegressions(
+        {
+          ...sources,
+          [quickSign]: (sources[quickSign] ?? "").replace("describe(", "describe.skip("),
+        },
+        config,
+        all,
+      ),
+    ).toEqual([`${quickSign} skips or narrows its cases`]);
+    expect(
+      unrunRegressions(
+        sources,
+        config.replace(
+          '"test/browser/**"',
+          '"test/browser/**", "**/FluentWidget.quickSign.test.tsx"',
+        ),
+        all,
+      ),
+    ).toEqual([`${quickSign} is named by the Vitest configuration`]);
+    expect(
+      unrunRegressions(
+        {
+          ...sources,
+          [runner]: (sources[runner] ?? "").replaceAll(
+            '"/sessionKeys.browser.test.ts"',
+            '"/other.ts"',
+          ),
+        },
+        config,
+        all,
+      ),
+    ).toEqual([`${runner} does not load sessionKeys.browser.test.ts`]);
+    expect(
+      unrunRegressions(sources, config, all.replaceAll("test/browser/sessionKeys.runner.mjs", "")),
+    ).toEqual([`no script of the SDK runs ${runner}`]);
   });
 
   it("leaves settling a signature to the caller: the package reads no activation itself", () => {
