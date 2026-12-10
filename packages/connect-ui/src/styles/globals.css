@@ -1,0 +1,81 @@
+/*
+ * The stylesheet of `@fluent.xyz/connect-ui`, derived from the SDK widget's `globals.css`
+ * without the Privy theme, the RainbowKit styles and the widget-only layers.
+ *
+ * Tailwind is imported layer by layer rather than as `@import "tailwindcss"`, which would pull
+ * in its global reset: `widget-base.css` replaces it, scoped under `.fluent-root`. The theme is
+ * `theme(reference inline)` so utilities carry its values instead of reading them from `:root`,
+ * where a host's token of the same name wins (`theme.css`).
+ *
+ * `fluent-font` comes first so its `!important` outranks every later layer and every unlayered
+ * rule (`widget-base.css`). The utilities are in no layer at all: see the end of this file.
+ */
+@layer fluent-font, theme, base, components;
+
+@import "tailwindcss/theme.css" layer(theme) theme(reference inline);
+@import "./theme.css";
+@import "./fonts.css";
+@import "./widget-base.css";
+
+/* A glob, not a bare directory: with Tailwind imported layer by layer the directory form scans
+   nothing and every utility silently vanishes. */
+@source "../**/*.{ts,tsx}";
+
+@layer base {
+  .fluent-root :where(*) {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+
+  /*
+   * The top-layer host of the modal overlays (`FluentUiProvider.tsx`). `showModal()` puts them
+   * above a host app's own modal dialog; these rules strip the UA dialog chrome down to an
+   * invisible full-viewport dialog. Kept in the `base` layer so an overlay's own utilities win.
+   */
+  dialog[data-fluent-top-layer] {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  dialog[data-fluent-top-layer]::backdrop {
+    background: transparent;
+  }
+
+  /* The host is a pass-through; each overlay inside re-enables its own pointer events. */
+  dialog[data-fluent-top-layer] > * {
+    pointer-events: auto;
+  }
+}
+
+/*
+ * The utilities, unlayered and nested under `.fluent-root`. A host's own rules are unlayered,
+ * and an unlayered rule beats every layered one whatever its specificity. Unlayered,
+ * `.fluent-root .text-primary-foreground` (0,2,0) outranks the element and pseudo-class
+ * selectors a host's reset uses, and no utility reaches a host element that shares a class name.
+ */
+.fluent-root {
+  /* biome-ignore lint/suspicious/noUnknownAtRules: Tailwind v4's own directive; unlike `@import "tailwindcss/utilities.css"` it can be nested */
+  @tailwind utilities;
+}
+
+/*
+ * The nesting above reaches a scope root's descendants, not the root itself, so the utilities
+ * the roots carry (the style scopes in `FluentUiProvider.tsx`) are restated for it.
+ */
+.fluent-root.contents {
+  display: contents;
+}
+
+.fluent-root.text-foreground {
+  color: var(--foreground);
+}

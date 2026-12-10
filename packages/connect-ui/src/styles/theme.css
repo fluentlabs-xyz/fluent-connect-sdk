@@ -1,0 +1,249 @@
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Scoped, not on `:root`: these are the shadcn/ui token names, so a host built
+ * on shadcn defines the same ones, and two definitions on the same element are
+ * decided by stylesheet order — which is how an unscoped package stylesheet
+ * repaints an integrator's app. Applied by `WIDGET_STYLE_SCOPE`, including on the
+ * portal container, or overlays would render outside the scope with no tokens.
+ */
+.fluent-root {
+  --radius: 10px;
+  /* Fluent brand accent — the connect button glow gradient. */
+  --brand: #5011ff;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+  /*
+   * Component tokens, overridable apart from the base palette and derived from it
+   * by default: secondary buttons are `--primary` at 10%, tabs `--foreground` at
+   * 10%. Redeclared in `.fluent-root.dark` because var() inside a custom property resolves
+   * where it's declared.
+   */
+  --button: color-mix(in oklab, var(--primary) 10%, transparent);
+  --button-hover: color-mix(in oklab, var(--button), var(--primary) 6%);
+  --button-foreground: var(--secondary-foreground);
+  --tabs: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --tabs-foreground: color-mix(in oklab, var(--foreground) 60%, transparent);
+  --tabs-active: var(--background);
+  --tabs-active-foreground: var(--foreground);
+  /*
+   * The consent links under the sign-in methods (`ConnectBranches.tsx`). Those
+   * links are `!` against a host's own `a` rule, which leaves these tokens as
+   * the one way to recolour them. White in both themes: they sit on the sign-in
+   * panel, which is dark in either.
+   */
+  --link: color-mix(in oklab, #ffffff 55%, transparent);
+  --link-hover: color-mix(in oklab, #ffffff 80%, transparent);
+}
+
+/*
+ * Compound, not a bare `.dark`: an App's own dark theme puts `.dark` on `html` or `body`, and a
+ * bare rule of the same specificity would repaint the App's tokens when this stylesheet loads
+ * after its own. The provider puts `fluent-root dark` on its root and portal containers.
+ */
+.fluent-root.dark {
+  /* Pure black: widget surfaces (connect button, drawer) render on black. */
+  --background: oklch(0 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: #ffffff;
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+  --button: color-mix(in oklab, var(--primary) 10%, transparent);
+  --button-hover: color-mix(in oklab, var(--button), var(--primary) 6%);
+  --button-foreground: var(--secondary-foreground);
+  --tabs: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --tabs-foreground: var(--muted-foreground);
+  --tabs-active: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --tabs-active-foreground: var(--foreground);
+}
+
+/*
+ * Tailwind's length scales, restated in px. A `rem` resolves against `html`,
+ * the one element the widget's scope cannot reach: a host's
+ * `html { font-size: 14px }` would shrink every rem length by an eighth while
+ * the px lengths beside them hold, and break layouts sized in both. Each value
+ * is the length the name has at a 16px root, so only the unit changes. The cost
+ * is that the widget does not follow a reader's own font size; it holds its
+ * layout instead.
+ *
+ * Breakpoints are here too, so a host's root font size cannot move `sm:`. The
+ * line heights Tailwind pairs with `--text-*` are ratios, not lengths, and are
+ * left alone. A rem anywhere in the built sheet fails
+ * `test/themeIsolation.node.test.ts`.
+ */
+@theme inline reference {
+  --spacing: 4px;
+
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+  --breakpoint-2xl: 1536px;
+
+  --container-3xs: 256px;
+  --container-2xs: 288px;
+  --container-xs: 320px;
+  --container-sm: 384px;
+  --container-md: 448px;
+  --container-lg: 512px;
+  --container-xl: 576px;
+  --container-2xl: 672px;
+  --container-3xl: 768px;
+  --container-4xl: 896px;
+  --container-5xl: 1024px;
+  --container-6xl: 1152px;
+  --container-7xl: 1280px;
+
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 30px;
+  --text-4xl: 36px;
+  --text-5xl: 48px;
+  --text-6xl: 60px;
+  --text-7xl: 72px;
+  --text-8xl: 96px;
+  --text-9xl: 128px;
+
+  --radius: 4px;
+  --radius-xs: 2px;
+  --radius-2xl: 16px;
+  --radius-3xl: 24px;
+  --radius-4xl: 32px;
+}
+
+@theme inline reference {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-brand: var(--brand);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-button: var(--button);
+  --color-button-hover: var(--button-hover);
+  --color-button-foreground: var(--button-foreground);
+  --color-tabs: var(--tabs);
+  --color-tabs-foreground: var(--tabs-foreground);
+  --color-tabs-active: var(--tabs-active);
+  --color-tabs-active-foreground: var(--tabs-active-foreground);
+}
+
+/*
+ * Tailwind's own theme values, scoped the same way. `globals.css` imports the
+ * theme `theme(reference inline)`, and the `@theme` above is `inline
+ * reference` too: a utility carries the value itself (`tracking-wider` is
+ * `letter-spacing: .05em`, not `var(--tracking-wider)`), and nothing is
+ * written on `:root`. A theme there would sit in a layer under names a host
+ * also uses: a host's unlayered `--tracking-wider` would win over the widget's,
+ * and a Tailwind host's own theme could be overwritten by this one in the
+ * shared `theme` layer.
+ *
+ * What inlining cannot cover is a name the CSS reads by `var()` itself: the
+ * arbitrary values in `button.tsx`, `select.tsx`, `drawer.tsx`,
+ * `ActivityTokenTile.tsx` and `BridgeTokenPicker.tsx`, `tw-animate-css`'s slide
+ * offsets (`--spacing`), and the font settings in `widget-base.css`. Those are
+ * declared here, where the widget's own value is the nearest one. The two font
+ * settings resolve to `initial`, which leaves `widget-base.css` on its `normal`
+ * fallback rather than on a host's value. A new `var(--…)` of a theme name belongs in this
+ * list; `test/themeIsolation.node.test.ts` fails until it is.
+ */
+.fluent-root {
+  /* biome-ignore-start lint/correctness/noMissingVarFunction: Tailwind's --theme() function reads these names, which Biome takes for bare custom properties */
+  --spacing: --theme(--spacing inline);
+  --radius-md: --theme(--radius-md inline);
+  --radius-4xl: --theme(--radius-4xl inline);
+  --color-white: --theme(--color-white inline);
+  --color-popover: --theme(--color-popover inline);
+  --default-font-family: --theme(--default-font-family inline);
+  --default-font-feature-settings: --theme(--default-font-feature-settings inline);
+  --default-font-variation-settings: --theme(--default-font-variation-settings inline);
+  /* biome-ignore-end lint/correctness/noMissingVarFunction: the --theme() declarations end here */
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/AGENTS.md",
+        "$TURBO_ROOT$/GLOSSARY.md",
+        "$TURBO_ROOT$/RELEASING.md",
+        "$TURBO_ROOT$/docs/connect-ui.md",
+        "$TURBO_ROOT$/docs/adr/**",
+        "$TURBO_ROOT$/vitest.workspace.ts"
+      ]
+    }
+  }
+}

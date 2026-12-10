@@ -26,6 +26,10 @@ jobs:
         node: [22, 24]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # All history: the connect-ui artifact step reads its provenance sources at their upstream
+        # commit (packages/connect-ui/provenance.json), which a shallow checkout does not hold.
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
 
@@ -75,6 +79,21 @@ jobs:
       - name: test:session-keys-browser
         if: matrix.node == 24
         run: pnpm --filter @fluent.xyz/connect run test:session-keys-browser
+
+      # The wallet presentation package as its consumers get it (docs/connect-ui.md): the packed
+      # tarball, its pin and dependency graph, and an external App that installs the tarball and
+      # runs it in the Chromium installed above.
+      - name: connect-ui lint:pack
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect-ui run lint:pack
+
+      - name: connect-ui test:artifact
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect-ui run test:artifact
+
+      - name: connect-ui test:consumer-browser
+        if: matrix.node == 24
+        run: pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser
 
       # The widget in a real browser (apps/e2e-harness/README.md): the Gherkin scenarios against
       # the production build, with Privy and every network host faked, so they need no secret and

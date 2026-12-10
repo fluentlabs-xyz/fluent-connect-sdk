@@ -119,6 +119,40 @@ describe("CI-PACK", () => {
   );
 });
 
+describe("CI-UI", () => {
+  const INSTALL_BROWSER =
+    "pnpm --filter app-storybook exec playwright install --with-deps chromium";
+  const UI_CHECKS = [
+    "pnpm --filter @fluent.xyz/connect-ui run lint:pack",
+    "pnpm --filter @fluent.xyz/connect-ui run test:artifact",
+    "pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser",
+  ];
+
+  it.each([
+    ["pull request", pullRequest],
+    ["push", pushToMain],
+  ])(
+    "the Node 24 check runs each connect-ui package check once, after the tests and before test:release, on a %s",
+    async (_, event) => {
+      const { runs } = await observe(LATEST, event);
+      const commands = commandsOf(runs, "check (24)") ?? [];
+      for (const check of UI_CHECKS) {
+        expect(commands.filter((c) => c === check)).toHaveLength(1);
+        expect(commands.indexOf(check)).toBeGreaterThan(
+          commands.indexOf("pnpm exec turbo run test"),
+        );
+        expect(commands.indexOf(check)).toBeLessThan(commands.indexOf("pnpm run test:release"));
+      }
+      expect(
+        commands.indexOf("pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser"),
+      ).toBeGreaterThan(commands.indexOf(INSTALL_BROWSER));
+      expect((commandsOf(runs, "check (22)") ?? []).filter((c) => UI_CHECKS.includes(c))).toEqual(
+        [],
+      );
+    },
+  );
+});
+
 describe("CI contract", () => {
   it.each([
     ["pull request", pullRequest],

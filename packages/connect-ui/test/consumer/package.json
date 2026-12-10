@@ -1,0 +1,23 @@
+{
+  "name": "connect-ui-consumer",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@fluent.xyz/connect-ui": "file:vendor/fluent.xyz-connect-ui-0.1.0.tgz",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.30",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.7.0",
+    "playwright": "1.65.1",
+    "typescript": "5.9.3",
+    "vite": "6.4.4"
+  }
+}

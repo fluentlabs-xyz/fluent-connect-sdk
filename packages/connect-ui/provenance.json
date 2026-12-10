@@ -1,0 +1,103 @@
+{
+  "upstream": {
+    "repository": "fluentlabs-xyz/fluent-connect-sdk",
+    "commit": "36ca5d50d433ec4049107a967b1c612992df8d05"
+  },
+  "files": [
+    {
+      "source": "packages/connect/src/components/ui/button.tsx",
+      "sha256": "3fa4f0ebdf9888931a1cb26aa52f1ae5ef438955351948c8cdbb7cfccaee9f69",
+      "derived": ["src/components/FluentButton.tsx"]
+    },
+    {
+      "source": "packages/connect/src/components/ui/field.tsx",
+      "sha256": "49fbf66f0967d6ece329f61d528815e9e73439a5794a37b3f7d0d0febccb639e",
+      "derived": ["src/components/FluentField.tsx"]
+    },
+    {
+      "source": "packages/connect/src/components/ui/label.tsx",
+      "sha256": "9eb2c2d90f3ff5b46cff225299983fa37b1dfce06e7382d90e9bdda4286c8e74",
+      "derived": ["src/components/FluentLabel.tsx"]
+    },
+    {
+      "source": "packages/connect/src/components/ui/spinner.tsx",
+      "sha256": "b262024b3b4fd060e69babd42d58da5fe8ab0df95190fa9bd75c0c33a836e851",
+      "derived": ["src/components/FluentSpinner.tsx"]
+    },
+    {
+      "source": "packages/connect/src/components/ReviewDialog.tsx",
+      "sha256": "ebf00f60532366ed673d8ce2275a0c9dffa94ff3f9ad916caffa434e5beedefd",
+      "derived": ["src/components/FluentReviewDialog.tsx"]
+    },
+    {
+      "source": "packages/connect/src/components/InlineConnectModal.tsx",
+      "sha256": "c8b4fa52c2bbb79997a006697187df84c5ce77d24840b49610730d8960f3ed4d",
+      "derived": ["src/components/FluentConnectView.tsx"]
+    },
+    {
+      "source": "packages/connect/src/components/ConnectBranches.tsx",
+      "sha256": "40f18f09e71036389996762920b2180dce4fdd82ef3a1aa783fe05ede89a1218",
+      "derived": ["src/components/FluentConnectView.tsx"]
+    },
+    {
+      "source": "packages/connect/src/widget/portalContainer.tsx",
+      "sha256": "777d3c3bdb16d99f6edc3f3008846e6f99eeb2da5cdff3bee931c885116ca2e7",
+      "derived": ["src/provider/FluentUiProvider.tsx"]
+    },
+    {
+      "source": "packages/connect/src/lib/utils.ts",
+      "sha256": "d1f1e0d62cb8d8d1e04c26e14de842d8a151f75812d81b046c65b5d1fe8e4b27",
+      "derived": ["src/lib/cn.ts"]
+    },
+    {
+      "source": "packages/connect/src/utils/formatAddress.ts",
+      "sha256": "2bb609e080aa8d3f9a478e6b8cccc6b8d2083afcab92f8cbf60230478d7646da",
+      "derived": ["src/lib/formatAddress.ts"]
+    },
+    {
+      "source": "packages/connect/src/hooks/useIsomorphicLayoutEffect.ts",
+      "sha256": "f21781e18df0c3cee26f40077c922adaa4ecc1cc9301cbedfc1a6f4915c0fb70",
+      "derived": ["src/lib/useIsomorphicLayoutEffect.ts"]
+    },
+    {
+      "source": "packages/connect/src/assets/brand/fluent-logo.svg",
+      "sha256": "910bb7a11827021e8db3f2c50bc9260b1f98f1b61457c378207b65e2858f6126",
+      "derived": ["src/assets/fluent-logo.svg"]
+    },
+    {
+      "source": "packages/connect/src/styles/globals.css",
+      "sha256": "71d05fa169e859e3b5f7f74000d6f7dc5c1fef5928b770b8c52081a8d6f43d30",
+      "derived": ["src/styles/globals.css"]
+    },
+    {
+      "source": "packages/connect/src/styles/theme.css",
+      "sha256": "9a1624711dac0703b20a7359e49d0bdbdbcba0f73eae4a062d49e3ab661677d0",
+      "derived": ["src/styles/theme.css"]
+    },
+    {
+      "source": "packages/connect/src/styles/widget-base.css",
+      "sha256": "d877a1bce734219e971023e3c09517e401a30375d620b3e4c9d57727cfe5256f",
+      "derived": ["src/styles/widget-base.css"]
+    },
+    {
+      "source": "packages/connect/src/styles/fonts.css",
+      "sha256": "83b1f628928d64a888d3311f9d8978961462584088a4f441c7f0c27932a3f811",
+      "derived": ["src/styles/fonts.css"]
+    },
+    {
+      "source": "packages/connect/src/styles/fonts/LICENSE-Inter.txt",
+      "sha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+      "derived": ["src/styles/fonts/LICENSE-Inter.txt"]
+    },
+    {
+      "source": "packages/connect/src/styles/fonts/inter-latin-wght-normal.woff2",
+      "sha256": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62",
+      "derived": ["src/styles/fonts/inter-latin-wght-normal.woff2"]
+    },
+    {
+      "source": "packages/connect/src/styles/fonts/inter-latin-ext-wght-normal.woff2",
+      "sha256": "34b9c504cab7a73e37b746343a449132e56cf7b5481af2cb81dc74dcff25c956",
+      "derived": ["src/styles/fonts/inter-latin-ext-wght-normal.woff2"]
+    }
+  ]
+}

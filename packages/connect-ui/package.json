@@ -1,0 +1,82 @@
+{
+  "name": "@fluent.xyz/connect-ui",
+  "version": "0.1.0",
+  "description": "Fluent wallet presentation components: buttons, fields, the connect view, the Review dialog and their stylesheet",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Fluent Labs",
+  "homepage": "https://github.com/fluentlabs-xyz/fluent-connect-sdk/tree/main/packages/connect-ui",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fluentlabs-xyz/fluent-connect-sdk.git",
+    "directory": "packages/connect-ui"
+  },
+  "bugs": {
+    "url": "https://github.com/fluentlabs-xyz/fluent-connect-sdk/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./styles.css": "./dist/styles.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "provenance.json"
+  ],
+  "scripts": {
+    "build": "tsup && pnpm run build:css",
+    "build:css": "tailwindcss -i ./src/styles/globals.css -o ./dist/styles.css --minify && node -e \"require('node:fs').cpSync('src/styles/fonts', 'dist/fonts', { recursive: true })\"",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+    "test": "node --experimental-strip-types --test test/exports.test.ts test/docs.test.ts test/legacyWiring.test.ts test/consumerVersion.test.ts",
+    "lint:pack": "pnpm run build && publint --strict && attw --pack . --profile esm-only --exclude-entrypoints styles.css",
+    "test:artifact": "node --experimental-strip-types --test --test-concurrency=1 test/pack.test.ts test/provenance.test.ts test/verifyPin.test.ts test/dependencyGraph.test.ts test/packOutput.test.ts test/consumerLock.test.ts",
+    "test:consumer-browser": "node --experimental-strip-types --test test/browser/consumer.test.ts test/browser/consumer.darkIsolation.test.ts",
+    "pack:pin": "node --experimental-strip-types scripts/pack.ts",
+    "verify:pin": "node --experimental-strip-types scripts/verify-pin.ts",
+    "check:graph": "node --experimental-strip-types scripts/check-dependency-graph.ts",
+    "clean": "rm -rf dist"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "react-dom": ">=18.0.0"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.6.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.23.0",
+    "tailwind-merge": "^3.6.0"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.2",
+    "@tailwindcss/cli": "^4.3.2",
+    "@types/node": "^22.15.21",
+    "@types/react": "^18.3.23",
+    "@types/react-dom": "^18.3.7",
+    "publint": "^0.3.15",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tailwindcss": "^4.3.2",
+    "tsup": "^8.5.0",
+    "typescript": "^5.8.3",
+    "yaml": "^2.8.1"
+  }
+}

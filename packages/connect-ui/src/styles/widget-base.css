@@ -1,0 +1,162 @@
+/* Only what a widget component needs, and never widened past `.fluent-root`. */
+
+/*
+ * Every widget element is set in Inter (`fonts.css`), and no host stylesheet
+ * can change that. An `!important` in a layer beats every `!important`
+ * in a later layer or in no layer at all, so a host's `* { font-family: … !important }`
+ * loses to this one; `fluent-font` is declared first in `globals.css` for that.
+ * It also outranks the widget's own utilities: `font-mono` and the like have no
+ * effect here.
+ */
+@layer fluent-font {
+  .fluent-root,
+  .fluent-root *,
+  .fluent-root *::before,
+  .fluent-root *::after {
+    font-family:
+      "Fluent Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
+      "Segoe UI Symbol",
+      /* biome-ignore lint/complexity/noImportantStyles: inside the fluent-font layer, it beats a host's font-family !important */
+      "Noto Color Emoji" !important;
+  }
+}
+
+@layer base {
+  :where(.fluent-root, .fluent-root *, .fluent-root *::before, .fluent-root *::after) {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+
+  :where(.fluent-root) {
+    /* Preflight puts this on `html`; without it the widget renders in the
+       browser's default serif on hosts that never set a font. */
+    font-family:
+      "Fluent Inter",
+      var(
+        --default-font-family,
+        ui-sans-serif,
+        system-ui,
+        sans-serif,
+        "Apple Color Emoji",
+        "Segoe UI Emoji",
+        "Segoe UI Symbol",
+        "Noto Color Emoji"
+      );
+    font-feature-settings: var(--default-font-feature-settings, normal);
+    font-variation-settings: var(--default-font-variation-settings, normal);
+    line-height: 1.5;
+    /*
+     * The rest of what text inherits, at the browser's defaults. These are
+     * inherited, not matched, so a host's `body { letter-spacing: 1px }` would
+     * reach every line of the widget; a value on the root itself beats
+     * inheritance whatever layer it sits in. In px, like every other length
+     * the widget sets: a rem here would track the host's root font size and
+     * the layout around it does not (`theme.css`).
+     */
+    font-size: 16px;
+    font-weight: 400;
+    font-style: normal;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-transform: none;
+    text-indent: 0;
+    text-shadow: none;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :where(
+    .fluent-root h1,
+    .fluent-root h2,
+    .fluent-root h3,
+    .fluent-root h4,
+    .fluent-root h5,
+    .fluent-root h6
+  ) {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  :where(.fluent-root a) {
+    color: inherit;
+    text-decoration: inherit;
+  }
+
+  :where(.fluent-root ol, .fluent-root ul, .fluent-root menu) {
+    list-style: none;
+  }
+
+  :where(
+    .fluent-root button,
+    .fluent-root input,
+    .fluent-root optgroup,
+    .fluent-root select,
+    .fluent-root textarea
+  ) {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    opacity: 1;
+  }
+
+  :where(
+    .fluent-root button,
+    .fluent-root [type="button"],
+    .fluent-root [type="reset"],
+    .fluent-root [type="submit"]
+  ) {
+    appearance: button;
+    cursor: pointer;
+  }
+
+  :where(
+    .fluent-root button:disabled,
+    .fluent-root input:disabled,
+    .fluent-root select:disabled,
+    .fluent-root textarea:disabled
+  ) {
+    cursor: default;
+  }
+
+  :where(.fluent-root ::placeholder) {
+    opacity: 1;
+    color: color-mix(in oklab, currentcolor 50%, transparent);
+  }
+
+  :where(.fluent-root textarea) {
+    resize: vertical;
+  }
+
+  :where(
+    .fluent-root img,
+    .fluent-root svg,
+    .fluent-root video,
+    .fluent-root canvas,
+    .fluent-root audio,
+    .fluent-root iframe,
+    .fluent-root embed,
+    .fluent-root object
+  ) {
+    display: block;
+    vertical-align: middle;
+  }
+
+  :where(.fluent-root img, .fluent-root video) {
+    max-width: 100%;
+    height: auto;
+  }
+
+  :where(.fluent-root table) {
+    text-indent: 0;
+    border-color: inherit;
+    border-collapse: collapse;
+  }
+
+  :where(.fluent-root [hidden]:not([hidden="until-found"])) {
+    /* biome-ignore lint/complexity/noImportantStyles: inside the base layer, it beats a display utility of a later layer */
+    display: none !important;
+  }
+}

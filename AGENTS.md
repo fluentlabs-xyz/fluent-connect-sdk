@@ -47,14 +47,19 @@ pnpm --filter @fluent.xyz/connect exec vitest run src/core/config.test.ts
 On Node 24, CI also runs `pnpm --filter @fluent.xyz/connect run lint:pack` (publint and
 are-the-types-wrong) and `pnpm run test:release` (the release workflow and helper tests in
 `scripts/release/`). A change to `packages/connect/package.json` runs the first, and a change to
-`.github/workflows/` or `scripts/release/` the second. Report the commands you ran and what they
-printed.
+`.github/workflows/` or `scripts/release/` the second. It runs
+`pnpm --filter @fluent.xyz/connect-ui run lint:pack`, `test:artifact` and `test:consumer-browser`
+too, the packed tarball and an external App using it in Chromium; a change to
+`packages/connect-ui` runs them. Report the commands you ran and what they printed.
 
 ## Layout
 
-- `packages/connect` is the only published package, `@fluent.xyz/connect`: the widget, its hooks
+- `packages/connect` is the SDK's published package, `@fluent.xyz/connect`: the widget, its hooks
   and the public entry `src/index.ts`. `src/internal.ts` is the Internal entry,
   `@fluent.xyz/connect/internal`, which promises nothing (ADR 0008).
+- `packages/connect-ui` is the Presentation package, `@fluent.xyz/connect-ui`, published and
+  versioned on its own with no compatibility promise (ADR 0010). No other package or demo imports
+  it; `docs/connect-ui.md` is its contract, build, pin and publication handoff.
 - `packages/connect-sdk` and `packages/registry` are private and bundled into it. A package
   reaches another by its package name, never through its `src` path.
 - `apps/*` are demos: they import packages, and no package imports a demo.
