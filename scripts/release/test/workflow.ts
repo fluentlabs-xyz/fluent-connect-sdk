@@ -61,6 +61,7 @@ export const CI_COMMANDS = [
   "pnpm --filter @fluent.xyz/connect-ui run lint:pack",
   "pnpm --filter @fluent.xyz/connect-ui run test:artifact",
   "pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser",
+  "pnpm exec turbo run test:e2e --filter=app-e2e-harness",
   "pnpm run test:release",
 ];
 

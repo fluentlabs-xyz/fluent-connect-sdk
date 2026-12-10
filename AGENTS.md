@@ -31,6 +31,13 @@ reason specific to the line it covers.
 `pnpm run lint:fix` formats the repository and applies the lint fixes Biome marks safe; it never
 applies an unsafe one.
 
+On Node 24, CI also runs the widget's Gherkin scenarios in a browser
+(`apps/e2e-harness/README.md`):
+
+```bash
+pnpm exec turbo run test:e2e --filter=app-e2e-harness
+```
+
 One test file, once a `build` has produced the workspace packages' `dist/`:
 
 ```bash

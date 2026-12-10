@@ -38,8 +38,10 @@ its fakes keeps that list exact (see `docs-and-comments.md` D3) [seen: review].
 
 `<module>.test.ts` or `.test.tsx` beside the module; one scenario of a component in
 `<Component>.<scenario>.test.tsx`; a live test that needs a network in `<module>.fork.test.ts`,
-skipped behind an environment variable. New tests are TypeScript, and a `.test.mjs` file is
-converted when it is next changed [measured:
+skipped behind an environment variable; a test of the widget in a browser as a Gherkin scenario
+in `apps/e2e-harness/e2e/features/<flow>.feature`, its steps in `e2e/steps/<flow>.steps.ts`,
+which Playwright runs and Vitest does not collect. New tests are TypeScript, and a `.test.mjs`
+file is converted when it is next changed [measured:
 `packages/connect/src/widget/FluentWidget.quickSign.test.tsx`,
 `packages/connect/src/widget/kernelSignature.fork.test.ts`].
 
