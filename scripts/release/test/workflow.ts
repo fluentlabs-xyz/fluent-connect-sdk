@@ -58,6 +58,7 @@ export const CI_COMMANDS = [
   "pnpm --filter app-storybook exec playwright install --with-deps chromium",
   "pnpm --filter app-storybook run test:stories -- --coverage",
   "pnpm --filter @fluent.xyz/connect run test:session-keys-browser",
+  "pnpm exec turbo run test:e2e --filter=app-e2e-harness",
   "pnpm run test:release",
 ];
 

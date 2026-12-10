@@ -13,6 +13,10 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
+      // The widget's source reads wagmi's context and the stories provide it, so both load the
+      // copy `packages/connect` installs: pnpm keeps one copy per set of peers, and this app's
+      // set is not that package's.
+      wagmi: source("connect/node_modules/wagmi"),
       "@fluent.xyz/connect/styles.css": source("connect/src/styles/globals.css"),
       // Overlays need the widget's portal root: without it base-ui portals outside the
       // widget's style scope.

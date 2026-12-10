@@ -6,6 +6,7 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "test:release": "vitest run --config scripts/release/vitest.config.ts",
+    "test:e2e": "turbo run test:e2e",
     "lint": "biome ci --error-on-warnings .",
     "lint:fix": "biome check --write .",
     "typecheck": "turbo run typecheck",
