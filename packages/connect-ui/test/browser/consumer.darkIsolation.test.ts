@@ -3,9 +3,11 @@
  * real Chromium on the production build of an external App.
  *
  * Before the cases run, the harness packs the package with `scripts/pack.ts`, copies the consumer
- * fixture (`test/consumer`) into the OS temp directory, outside any workspace, vendors the
- * tarball, installs it against the fixture's lockfile, removes `node_modules` and reinstalls frozen
- * and offline. It then replaces the copy's page with a host page: `html`, `body` and a sibling
+ * fixture (`test/consumer`) into the OS temp directory, outside any workspace, and vendors the
+ * tarball. `test/consumerLock.ts` verifies the tarball against its pin and sets its integrity in
+ * the copy's lockfile; the harness installs frozen from an empty pnpm store of its own, removes
+ * `node_modules`, reinstalls frozen and offline from that store, and requires both installs to
+ * leave the lockfile as prepared. It then replaces the copy's page with a host page: `html`, `body` and a sibling
  * element carry the class `dark`, and the host's own `<style>` declares the shadcn token names on
  * `.dark`, the same specificity as a bare `.dark` rule. The package stylesheet is loaded only when
  * a case asks for it, through a dynamic import, so the host's tokens can be read before and after
@@ -32,6 +34,7 @@ import { extname, join, normalize, relative, sep } from "node:path";
 import { after, before, test } from "node:test";
 
 import { isFile, isInside, PACKAGE_NAME, packInto, type RunResult, run } from "../harness.ts";
+import { frozenInstall, prepareConsumerLock } from "../consumerLock.ts";
 import { CONSUMER_FIXTURE, VENDORED_TARBALL } from "./manifest.ts";
 
 /** The part of Playwright's `Page` the cases use. */
@@ -321,21 +324,36 @@ async function prepare(): Promise<void> {
   mkdirSync(join(state.consumer, "vendor"), { recursive: true });
   cpSync(pack.tarball, join(state.consumer, VENDORED_TARBALL));
 
-  const installed = run(
-    "pnpm",
-    ["install", "--no-frozen-lockfile", "--prefer-offline"],
-    state.consumer,
-  );
+  const lockPath = join(state.consumer, "pnpm-lock.yaml");
+  let prepared: string;
+  try {
+    prepared = prepareConsumerLock(state.consumer, pack.manifest);
+  } catch (error) {
+    state.error = `the copy's lockfile was not prepared: ${String(error)}`;
+    return;
+  }
+  // Inside the work directory, so it starts empty and `after` removes it.
+  const store = join(state.work, "store");
+
+  const installed = frozenInstall(state.consumer, store);
   if (installed.status !== 0) {
-    state.error = fail("pnpm install", installed);
+    state.error = fail("pnpm install --frozen-lockfile", installed);
+    return;
+  }
+  if (readFileSync(lockPath, "utf8") !== prepared) {
+    state.error = "the frozen install changed the prepared lockfile";
     return;
   }
   state.reached.add("install");
 
   rmSync(join(state.consumer, "node_modules"), { recursive: true, force: true });
-  const frozen = run("pnpm", ["install", "--frozen-lockfile", "--offline"], state.consumer);
+  const frozen = frozenInstall(state.consumer, store, { offline: true });
   if (frozen.status !== 0) {
     state.error = fail("pnpm install --frozen-lockfile --offline", frozen);
+    return;
+  }
+  if (readFileSync(lockPath, "utf8") !== prepared) {
+    state.error = "the offline reinstall changed the prepared lockfile";
     return;
   }
   if (!existsSync(join(state.consumer, "node_modules", PACKAGE_NAME))) {

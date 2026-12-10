@@ -3,9 +3,11 @@
  *
  * Before the cases run, the harness packs the package with `scripts/pack.ts`, verifies the pin
  * with `scripts/verify-pin.ts`, copies the consumer fixture (`test/consumer`) into the OS temp
- * directory, outside any workspace, vendors the tarball there, installs it against the fixture's
- * committed lockfile, reinstalls frozen and offline, typechecks with `tsc`, builds with Vite and
- * serves the production output from a local static server. Playwright and its Chromium come from
+ * directory, outside any workspace, and vendors the tarball there. `test/consumerLock.ts` sets the
+ * tarball's integrity in the copy's lockfile, the only entry a fresh tarball changes; the harness
+ * installs frozen from an empty pnpm store of its own, reinstalls frozen and offline from that
+ * store, requires both installs to leave the lockfile as prepared, typechecks with `tsc`, builds
+ * with Vite and serves the production output from a local static server. Playwright and its Chromium come from
  * the consumer's own install. Nothing is faked: every callback the cases read is the consumer's
  * own record of what the package delivered.
  *
@@ -45,6 +47,7 @@ import {
   runScript,
   VALUE_EXPORTS,
 } from "../harness.ts";
+import { frozenInstall, prepareConsumerLock } from "../consumerLock.ts";
 import {
   CONNECT,
   CONSUMER_FIXTURE,
@@ -267,30 +270,43 @@ async function prepare(): Promise<void> {
   mkdirSync(join(state.consumer, "vendor"), { recursive: true });
   cpSync(pack.tarball, join(state.consumer, VENDORED_TARBALL));
 
-  const installed = run(
-    "pnpm",
-    ["install", "--no-frozen-lockfile", "--prefer-offline"],
-    state.consumer,
-  );
+  const lockPath = join(state.consumer, "pnpm-lock.yaml");
+  let prepared: string;
+  try {
+    prepared = prepareConsumerLock(state.consumer, pack.manifest);
+  } catch (error) {
+    state.error = `the copy's lockfile was not prepared: ${String(error)}`;
+    return;
+  }
+  // Inside the work directory, so it starts empty and `after` removes it.
+  const store = join(state.work, "store");
+
+  const installed = frozenInstall(state.consumer, store);
   if (installed.status !== 0) {
-    state.error = fail("pnpm install", installed);
+    state.error = fail("pnpm install --frozen-lockfile", installed);
     return;
   }
   state.reached.add("install");
-  const lockfile = parse(readFileSync(join(state.consumer, "pnpm-lock.yaml"), "utf8")) as Record<
-    string,
-    unknown
-  >;
+  const installedLock = readFileSync(lockPath, "utf8");
+  const lockfile = parse(installedLock) as Record<string, unknown>;
   state.lockfile = lockfile;
   state.lockDrift = lockDrift(
     parse(readFileSync(committedLock, "utf8")) as Record<string, unknown>,
     lockfile,
   );
+  if (installedLock !== prepared) {
+    state.error = "the frozen install changed the prepared lockfile";
+    return;
+  }
 
   rmSync(join(state.consumer, "node_modules"), { recursive: true, force: true });
-  state.frozen = run("pnpm", ["install", "--frozen-lockfile", "--offline"], state.consumer);
+  state.frozen = frozenInstall(state.consumer, store, { offline: true });
   if (state.frozen.status !== 0) {
     state.error = fail("pnpm install --frozen-lockfile --offline", state.frozen);
+    return;
+  }
+  if (readFileSync(lockPath, "utf8") !== prepared) {
+    state.error = "the offline reinstall changed the prepared lockfile";
     return;
   }
   state.reached.add("frozen");

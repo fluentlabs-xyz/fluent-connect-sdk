@@ -44,7 +44,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "test": "node --experimental-strip-types --test test/exports.test.ts test/docs.test.ts test/legacyWiring.test.ts test/consumerVersion.test.ts",
     "lint:pack": "pnpm run build && publint --strict && attw --pack . --profile esm-only --exclude-entrypoints styles.css",
-    "test:artifact": "node --experimental-strip-types --test --test-concurrency=1 test/pack.test.ts test/provenance.test.ts test/verifyPin.test.ts test/dependencyGraph.test.ts test/packOutput.test.ts",
+    "test:artifact": "node --experimental-strip-types --test --test-concurrency=1 test/pack.test.ts test/provenance.test.ts test/verifyPin.test.ts test/dependencyGraph.test.ts test/packOutput.test.ts test/consumerLock.test.ts",
     "test:consumer-browser": "node --experimental-strip-types --test test/browser/consumer.test.ts test/browser/consumer.darkIsolation.test.ts",
     "pack:pin": "node --experimental-strip-types scripts/pack.ts",
     "verify:pin": "node --experimental-strip-types scripts/verify-pin.ts",

@@ -135,9 +135,23 @@ alias, a relative import leaving the package, and any auth, wallet, network, ana
 package in the installed dependency closure. `test:artifact` runs it on the package, and
 `test:consumer-browser` on the copy the external App installed.
 
-The external App is `packages/connect-ui/test/consumer`. A change to its `package.json` needs a
-new `pnpm-lock.yaml`: pack the package, copy the App outside the repository with the tarball in
-its `vendor/` directory, run `pnpm install` there and copy the lockfile back.
+The external App is `packages/connect-ui/test/consumer`, with its own committed `pnpm-lock.yaml`.
+A freshly packed tarball has new bytes whenever a packed file changes, so the integrity that
+lockfile records for it goes stale; letting pnpm repair it would re-resolve the lockfile and move
+unrelated packages. `test:consumer-browser` therefore copies the App outside the repository with
+the tarball in its `vendor/` directory, and `test/consumerLock.ts` checks the tarball's bytes
+against the pin manifest and its packed `package.json` against the package's name, version,
+engines, peers and runtime dependencies, and against the lockfile's own entries. It then changes
+one value in the copy's lockfile, the vendored package's `resolution.integrity`, and refuses a
+tarball or lockfile that would need more. The test installs with
+`pnpm install --frozen-lockfile --store-dir <dir>` from an empty store of its own, removes
+`node_modules` and reinstalls from the same store with `--offline`; either install fails the test
+if it changes the prepared lockfile. This preparation is routine and never writes the committed
+lockfile.
+
+Changing the App's dependencies is deliberate fixture maintenance. A change to its
+`package.json` needs a new `pnpm-lock.yaml`: pack the package, copy the App outside the repository
+with the tarball in its `vendor/` directory, run `pnpm install` there and copy the lockfile back.
 
 ## Publication handoff
 
