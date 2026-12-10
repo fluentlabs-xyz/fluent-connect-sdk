@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Fluent Connect presentation consumer</title>
+    <style>
+      /*
+       * A hostile host: unlayered element rules on the very elements the widget renders, and a
+       * root font size the widget must not scale with. None of it may reach the widget, and the
+       * widget's stylesheet may change none of it.
+       */
+      html {
+        font-size: 10px;
+      }
+      body {
+        margin: 0;
+        font-family: Georgia, serif;
+        color: rgb(10, 20, 30);
+        background: rgb(250, 240, 230);
+      }
+      button {
+        font-family: "Courier New", monospace;
+        color: rgb(0, 128, 0);
+        background-color: rgb(255, 0, 255);
+        border-radius: 0;
+        text-transform: uppercase;
+      }
+      a {
+        color: rgb(0, 0, 255);
+        text-decoration: underline;
+      }
+      :focus-visible {
+        outline: 3px solid rgb(255, 165, 0);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

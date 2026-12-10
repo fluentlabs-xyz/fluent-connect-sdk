@@ -14,6 +14,8 @@ export type FluentFieldProps = Omit<ComponentPropsWithoutRef<"input">, "children
   description?: ReactNode;
   /** An error under the input: it marks the input invalid and is announced as an alert. */
   error?: ReactNode;
+  /** Classes added to the label; `className` styles the wrapper around label and input. */
+  labelClassName?: string;
 };
 
 const inputClassName =
@@ -25,7 +27,16 @@ const inputClassName =
  * reaches the input.
  */
 export const FluentField = forwardRef<HTMLInputElement, FluentFieldProps>(function FluentField(
-  { label, description, error, id, className, "aria-describedby": describedBy, ...props },
+  {
+    label,
+    description,
+    error,
+    id,
+    className,
+    labelClassName,
+    "aria-describedby": describedBy,
+    ...props
+  },
   ref,
 ) {
   const generated = useId();
@@ -40,7 +51,9 @@ export const FluentField = forwardRef<HTMLInputElement, FluentFieldProps>(functi
       data-invalid={error ? true : undefined}
       className={cn("flex w-full flex-col gap-2", className)}
     >
-      <FluentLabel htmlFor={inputId}>{label}</FluentLabel>
+      <FluentLabel htmlFor={inputId} className={labelClassName}>
+        {label}
+      </FluentLabel>
       <input
         ref={ref}
         id={inputId}

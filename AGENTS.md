@@ -58,8 +58,9 @@ too, the packed tarball and an external App using it in Chromium; a change to
   and the public entry `src/index.ts`. `src/internal.ts` is the Internal entry,
   `@fluent.xyz/connect/internal`, which promises nothing (ADR 0008).
 - `packages/connect-ui` is the Presentation package, `@fluent.xyz/connect-ui`, published and
-  versioned on its own with no compatibility promise (ADR 0010). No other package or demo imports
-  it; `docs/connect-ui.md` is its contract, build, pin and publication handoff.
+  versioned on its own with no compatibility promise (ADR 0010). The SDK widget is its one
+  consumer in this repository and bundles its built entry (ADR 0012); `docs/connect-ui.md` is its
+  contract, build, pin and publication handoff.
 - `packages/connect-sdk` and `packages/registry` are private and bundled into it. A package
   reaches another by its package name, never through its `src` path.
 - `apps/*` are demos: they import packages, and no package imports a demo.

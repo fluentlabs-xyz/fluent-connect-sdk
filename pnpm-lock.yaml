@@ -312,6 +312,9 @@ importers:
         specifier: ^18.3.1
         version: 18.3.1(react@18.3.1)
     devDependencies:
+      '@fluent.xyz/connect-ui':
+        specifier: workspace:*
+        version: link:../../packages/connect-ui
       '@tailwindcss/vite':
         specifier: ^4.3.2
         version: 4.3.2(vite@6.4.3(@types/node@22.19.19)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.22.4)(yaml@2.9.1))
@@ -404,6 +407,9 @@ importers:
         specifier: ^18.3.1
         version: 18.3.1(react@18.3.1)
     devDependencies:
+      '@fluent.xyz/connect-ui':
+        specifier: workspace:*
+        version: link:../../packages/connect-ui
       '@storybook/addon-a11y':
         specifier: 10.6.9
         version: 10.6.9(storybook@10.6.9(@types/react@18.3.30)(bufferutil@4.1.0)(react@18.3.1)(utf-8-validate@6.0.6))
@@ -541,6 +547,9 @@ importers:
         specifier: 2.52.0
         version: 2.52.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.4.3)
     devDependencies:
+      '@fluent.xyz/connect-ui':
+        specifier: workspace:*
+        version: link:../../packages/connect-ui
       '@tailwindcss/vite':
         specifier: ^4.3.2
         version: 4.3.2(vite@6.4.3(@types/node@22.19.19)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.22.4)(yaml@2.9.1))
@@ -626,6 +635,9 @@ importers:
       '@fluent.xyz/connect-sdk':
         specifier: workspace:*
         version: link:../connect-sdk
+      '@fluent.xyz/connect-ui':
+        specifier: workspace:*
+        version: link:../connect-ui
       '@fluent.xyz/registry':
         specifier: workspace:*
         version: link:../registry

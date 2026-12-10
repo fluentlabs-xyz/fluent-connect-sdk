@@ -1,0 +1,31 @@
+{
+  "name": "presentation-consumer",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@fluent.xyz/connect": "file:vendor/fluent.xyz-connect.tgz",
+    "@tanstack/react-query": "5.101.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "viem": "2.52.0",
+    "wagmi": "2.19.5"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.30",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.7.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "@wagmi/connectors": "5.9.9",
+      "viem": "2.52.0"
+    }
+  }
+}

@@ -95,7 +95,9 @@ export default defineConfig({
   treeshake: true,
   splitting: false,
   external,
-  noExternal: ["@fluent.xyz/connect-sdk", "@fluent.xyz/registry"],
+  // The Presentation package is bundled from its built entry, resolved by name: the published
+  // tarball declares it as a devDependency only, so an App installs no second copy (ADR 0012).
+  noExternal: ["@fluent.xyz/connect-sdk", "@fluent.xyz/registry", "@fluent.xyz/connect-ui"],
   esbuildPlugins: [livePolyfillImport, lazyRecoveryToolImport],
   esbuildOptions(options) {
     options.alias = {

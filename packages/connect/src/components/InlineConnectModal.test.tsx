@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
+/*
+ * The sign-in dialog in jsdom. The first suite mounts it with the dialog primitive reduced to
+ * plain elements, to read every screen and control the person sees and to drive the controller
+ * through real clicks, edits and submissions; the second mounts the real dialog under
+ * StrictMode, for focus and timers. Only Privy, the external login boundary, is faked.
+ */
 import {
   act as domAct,
   cleanup,
   fireEvent,
   render as renderDom,
   type RenderResult,
+  within,
 } from "@testing-library/react";
 import React from "react";
-// @ts-expect-error react-test-renderer has no declarations in this test suite.
-import { act, create } from "react-test-renderer";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { FluentWidgetConfig } from "../core/config";
 import { InlineConnectModal } from "./InlineConnectModal";
@@ -22,44 +27,47 @@ vi.mock("@privy-io/react-auth", () => ({
   useLoginWithPasskey: () => ({ loginWithPasskey }),
   useCreateWallet: () => ({ createWallet }),
   useModalStatus: () => ({ isOpen: securityPromptOpen }),
-  Captcha: "captcha",
+  Captcha: (captcha: CaptchaProps) => {
+    captchaProps = captcha;
+    return React.createElement("div", { "data-testid": "captcha" });
+  },
 }));
 vi.mock("./ui/dialog", () => ({
-  Dialog: ({ children, ...rest }: { children?: React.ReactNode } & Record<string, unknown>) => {
+  Dialog: ({
+    children,
+    open,
+  }: {
+    children?: React.ReactNode;
+    open?: boolean;
+    onOpenChange?: unknown;
+  }) => {
     React.useEffect(() => {
       dialogMounts++;
     }, []);
-    return React.createElement("dialog", rest, children);
+    return React.createElement("dialog", { open }, children);
   },
-  DialogContent: "section",
-  DialogHeader: "div",
-  DialogTitle: "h2",
-  DialogDescription: "p",
+  DialogContent: ({
+    children,
+    className,
+  }: {
+    children?: React.ReactNode;
+    className?: string;
+    initialFocus?: unknown;
+  }) => React.createElement("section", { className }, children),
+  DialogHeader: ({ children, className }: { children?: React.ReactNode; className?: string }) =>
+    React.createElement("div", { className }, children),
+  DialogTitle: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("h2", null, children),
+  DialogDescription: ({
+    children,
+    className,
+  }: {
+    children?: React.ReactNode;
+    className?: string;
+  }) => React.createElement("p", { className }, children),
 }));
 
-/** The slice of react-test-renderer's tree these tests read. */
-type TestNode = {
-  type: unknown;
-  /** The props the tests read: the handlers they call, and any other value they compare. */
-  props: {
-    [name: string]: unknown;
-    onClick: () => unknown;
-    onChange: (event: { target: { value: string } }) => void;
-    onSubmit: (event: { preventDefault(): void }) => void;
-    onError: () => void;
-  };
-  children: Array<TestNode | string>;
-  find: (predicate: (node: TestNode) => boolean) => TestNode;
-  findAll: (predicate: (node: TestNode) => boolean) => TestNode[];
-  findByType: (type: string) => TestNode;
-  findAllByType: (type: string) => TestNode[];
-  findAllByProps: (props: Record<string, unknown>) => TestNode[];
-};
-type TestRenderer = {
-  root: TestNode;
-  update: (element: React.ReactElement) => void;
-  unmount: () => void;
-};
+type CaptchaProps = { onError: () => void; onUnsupported: () => void; onSuccess: () => void };
 type AnyMock = Mock<(...args: unknown[]) => unknown>;
 type PrivyAccount = { type?: string; walletClientType?: string; chainType?: string };
 /** The props each test hands the dialog; tests delete and swap the wallet's members. */
@@ -80,7 +88,8 @@ type TestProps = {
   };
 };
 
-let renderer: TestRenderer | undefined;
+let view: RenderResult | undefined;
+let captchaProps: CaptchaProps | undefined;
 let auth: {
   ready: boolean;
   authenticated: boolean;
@@ -118,6 +127,10 @@ const deferred = () => {
   });
   return { promise, resolve, reject };
 };
+/** Lets the promise chains a handler started settle, without moving the faked clock. */
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
 function setup(pending = false) {
   if (pending) window.sessionStorage.setItem("fluent:inline-oauth:v1", String(Date.now()));
   // The fakes stand in for the wallet state and config types the dialog declares.
@@ -126,38 +139,41 @@ function setup(pending = false) {
       InlineConnectModal,
       props as unknown as React.ComponentProps<typeof InlineConnectModal>,
     );
-  const render = () =>
-    act(() => {
-      if (renderer) renderer.update(element());
-      else renderer = create(element());
-    });
+  const render = () => {
+    if (view) view.rerender(element());
+    else view = renderDom(element());
+  };
   render();
   return render;
 }
+function unmount() {
+  view?.unmount();
+  view = undefined;
+}
+const buttons = () => [...document.querySelectorAll<HTMLButtonElement>("button")];
 // Undefined when no button has that label, which several tests assert.
-const button = (name: string) =>
-  renderer!.root
-    .findAllByType("button")
-    .find(
-      (node) => node.children.filter((child) => typeof child === "string").join("") === name,
-    ) as TestNode;
+const button = (name: string) => buttons().find((node) => node.textContent === name);
 async function click(name: string) {
-  await act(async () => {
-    await button(name).props.onClick();
+  const target = button(name);
+  expect(target, `no button "${name}"`).toBeDefined();
+  await domAct(async () => {
+    fireEvent.click(target!);
+    await settle();
   });
 }
-const labels = () =>
-  renderer!.root
-    .findAllByType("button")
-    .map((node) => node.children.filter((child) => typeof child === "string").join(""));
-const screen = () =>
-  renderer!.root.find((node) => Boolean(node.props["data-auth-screen"])).props["data-auth-screen"];
+const labels = () => buttons().map((node) => node.textContent);
+const screen = () => document.querySelector("[data-auth-screen]")?.getAttribute("data-auth-screen");
+const headings = () => [...document.querySelectorAll("h2")].map((node) => node.textContent);
+const field = () => document.querySelector("input") as HTMLInputElement;
 function input(value: string) {
-  act(() => renderer!.root.findByType("input").props.onChange({ target: { value } }));
+  domAct(() => {
+    fireEvent.change(field(), { target: { value } });
+  });
 }
 async function submit() {
-  await act(async () => {
-    renderer!.root.findByType("form").props.onSubmit({ preventDefault() {} });
+  await domAct(async () => {
+    fireEvent.submit(document.querySelector("form")!);
+    await settle();
   });
 }
 async function emailStep() {
@@ -167,14 +183,8 @@ async function emailStep() {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  const data = new Map<string, string>();
-  vi.stubGlobal("window", {
-    sessionStorage: {
-      getItem: (key: string) => data.get(key) ?? null,
-      setItem: (key: string, value: string) => data.set(key, value),
-      removeItem: (key: string) => data.delete(key),
-    },
-  });
+  window.sessionStorage.clear();
+  captchaProps = undefined;
   auth = { ready: true, authenticated: false, user: null };
   walletState = { ready: true, wallets: [] };
   oauthState = { status: "initial" };
@@ -209,8 +219,8 @@ beforeEach(() => {
   };
 });
 afterEach(() => {
-  if (renderer) act(() => renderer!.unmount());
-  renderer = undefined;
+  unmount();
+  cleanup();
   unsubscribeToasts();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -230,27 +240,27 @@ describe("Fluent inline login", () => {
     expect(props.onFluentLogin).not.toHaveBeenCalled();
     const pending = deferred();
     loginWithPasskey.mockReturnValueOnce(pending.promise);
-    const signIn = button("Continue with passkey").props.onClick;
-    let result: unknown;
-    act(() => {
-      result = signIn();
-      void signIn();
+    const signIn = button("Continue with passkey")!;
+    // Two activations before the dialog re-renders: the second must start nothing.
+    domAct(() => {
+      fireEvent.click(signIn);
+      fireEvent.click(signIn);
     });
     expect(loginWithPasskey).toHaveBeenCalledTimes(1);
     expect(props.onFluentLogin).toHaveBeenCalledTimes(1);
     expect(props.track).toHaveBeenCalledWith("connect_method_selected", { method: "fluent" });
-    expect(button("Signing in…").props.disabled).toBe(true);
-    expect(button("Continue with X").props.disabled).toBe(true);
+    expect(button("Signing in…")?.disabled).toBe(true);
+    expect(button("Continue with X")?.disabled).toBe(true);
     expect(initOAuth).not.toHaveBeenCalled();
     expect(hasPendingInlineOAuth()).toBe(false);
-    await act(async () => {
+    await domAct(async () => {
       auth = {
         ready: true,
         authenticated: true,
         user: { id: "passkey-user", linkedAccounts: [] },
       };
       pending.resolve();
-      await result;
+      await settle();
     });
     render();
     expect(screen()).toBe("connecting");
@@ -263,7 +273,7 @@ describe("Fluent inline login", () => {
     await click("Continue with passkey");
     expect(screen()).toBe("choice");
     expect(errorToasts()).toEqual(["Passkey request cancelled"]);
-    expect(button("Continue with passkey").props.disabled).toBe(false);
+    expect(button("Continue with passkey")?.disabled).toBe(false);
     expect(createWallet).not.toHaveBeenCalled();
     await click("Continue with passkey");
     expect(loginWithPasskey).toHaveBeenCalledTimes(2);
@@ -276,7 +286,7 @@ describe("Fluent inline login", () => {
     loginWithPasskey.mockRejectedValueOnce(new Error("Login with passkey not allowed"));
     await click("Continue with passkey");
     expect(errorToasts()).toEqual(["Login with passkey not allowed"]);
-    expect(renderer!.root.findAllByProps({ role: "alert" })).toHaveLength(0);
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(0);
     props.open = false;
     render();
     expect(errorToasts()).toEqual([]);
@@ -285,15 +295,14 @@ describe("Fluent inline login", () => {
     const render = setup();
     const pending = deferred();
     loginWithPasskey.mockReturnValueOnce(pending.promise);
-    let result: unknown;
-    act(() => {
-      result = button("Continue with passkey").props.onClick();
+    domAct(() => {
+      fireEvent.click(button("Continue with passkey")!);
     });
     props.open = false;
     render();
-    await act(async () => {
+    await domAct(async () => {
       pending.resolve();
-      await result;
+      await settle();
     });
     props.open = true;
     render();
@@ -306,7 +315,7 @@ describe("Fluent inline login", () => {
     await submit();
     expect(sendCode).toHaveBeenCalledWith({ email: "rook@example.com" });
     expect(screen()).toBe("code");
-    expect(button("Resend code in 30s").props.disabled).toBe(true);
+    expect(button("Resend code in 30s")?.disabled).toBe(true);
     loginWithCode.mockRejectedValueOnce(new Error("Invalid code"));
     input("123456");
     await submit();
@@ -318,8 +327,8 @@ describe("Fluent inline login", () => {
     expect(screen()).toBe("choice");
     expect(props.onFluentLogin).toHaveBeenCalledTimes(1);
     expect(dialogMounts).toBe(1);
-    expect(renderer!.root.findAllByType("dialog")).toHaveLength(1);
-    expect(renderer!.root.findAllByType("captcha")).toHaveLength(1);
+    expect(document.querySelectorAll("dialog")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-testid=captcha]")).toHaveLength(1);
     expect(props.onClose).not.toHaveBeenCalled();
   });
   it("blocks duplicate submissions and ignores late results after closing", async () => {
@@ -330,10 +339,13 @@ describe("Fluent inline login", () => {
     await submit();
     await submit();
     expect(sendCode).toHaveBeenCalledTimes(1);
-    expect(button("Sending code…").props.disabled).toBe(true);
+    expect(button("Sending code…")?.disabled).toBe(true);
     props.open = false;
     render();
-    await act(async () => request.resolve());
+    await domAct(async () => {
+      request.resolve();
+      await settle();
+    });
     props.open = true;
     render();
     expect(screen()).toBe("choice");
@@ -350,9 +362,9 @@ describe("Fluent inline login", () => {
     await submit();
     expect(loginWithCode).not.toHaveBeenCalled();
     expect(errorToasts()).toEqual(["Enter the 6-digit code."]);
-    act(() => vi.advanceTimersByTime(30000));
+    domAct(() => vi.advanceTimersByTime(30000));
     // One timer per rendered second; advance with renders to model a real page.
-    for (let i = 0; i < 30; i++) act(() => vi.advanceTimersByTime(1000));
+    for (let i = 0; i < 30; i++) domAct(() => vi.advanceTimersByTime(1000));
     await click("Resend code");
     expect(sendCode).toHaveBeenCalledTimes(3);
   });
@@ -371,7 +383,7 @@ describe("Fluent inline login", () => {
     render();
     expect(screen()).toBe("connecting");
     expect(createWallet).toHaveBeenCalledTimes(1);
-    expect(renderer!.root.findAllByType("captcha")).toHaveLength(0);
+    expect(document.querySelectorAll("[data-testid=captcha]")).toHaveLength(0);
     expect(props.onClose).not.toHaveBeenCalled();
   });
   it("waits for an existing Signer to hydrate without creating another", async () => {
@@ -403,7 +415,10 @@ describe("Fluent inline login", () => {
       authenticated: true,
       user: { id: "new-user", linkedAccounts: [] },
     };
-    await act(async () => render());
+    await domAct(async () => {
+      render();
+      await settle();
+    });
     render();
     expect(createWallet).toHaveBeenCalledTimes(1);
     expect(errorToasts()).toEqual(["Wallet creation failed"]);
@@ -422,18 +437,21 @@ describe("Fluent inline login", () => {
       user: { id: "new-user", linkedAccounts: [] },
     };
     render();
-    act(() => vi.advanceTimersByTime(20000));
+    domAct(() => vi.advanceTimersByTime(20000));
     await click("Try again");
     expect(createWallet).toHaveBeenCalledTimes(1);
     securityPromptOpen = true;
     render();
-    expect(renderer!.root.findByType("dialog").props.open).toBe(false);
+    expect(document.querySelector("dialog")?.open).toBe(false);
     securityPromptOpen = false;
     render();
-    expect(renderer!.root.findByType("dialog").props.open).toBe(true);
+    expect(document.querySelector("dialog")?.open).toBe(true);
     expect(screen()).toBe("connecting");
     expect(props.onClose).not.toHaveBeenCalled();
-    await act(async () => pendingWallet.resolve());
+    await domAct(async () => {
+      pendingWallet.resolve();
+      await settle();
+    });
   });
   it.each([
     ["Google", "google"],
@@ -446,14 +464,13 @@ describe("Fluent inline login", () => {
       started: Date.now(),
       provider,
     });
-    expect(renderer!.root.findByType("h2").children).toEqual([`Continue with ${name}`]);
+    expect(headings()).toEqual([`Continue with ${name}`]);
     expect(hasPendingInlineOAuth()).toBe(true);
     expect(screen()).toBe("oauth");
-    act(() => renderer!.unmount());
-    renderer = undefined;
+    unmount();
     setup();
     expect(screen()).toBe("oauth");
-    expect(renderer!.root.findByType("h2").children).toEqual([`Continue with ${name}`]);
+    expect(headings()).toEqual([`Continue with ${name}`]);
     expect(initOAuth).toHaveBeenCalledTimes(1);
     await click("Back");
     expect(hasPendingInlineOAuth()).toBe(false);
@@ -569,7 +586,7 @@ describe("Fluent inline login", () => {
     expect(props.wallet.connectChoice).toHaveBeenCalledWith("metamask-1");
     expect(screen()).toBe("wallet");
     expect(errorToasts()).toEqual(["User rejected the request."]);
-    expect(renderer!.root.findAllByProps({ role: "status" })).toHaveLength(0);
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(0);
     expect(button("Rabby")).toBeUndefined();
     expect(props.onClose).not.toHaveBeenCalled();
     await click("Try again");
@@ -597,28 +614,22 @@ describe("Fluent inline login", () => {
     await click("Connect with other wallets");
     const pending = deferred();
     props.wallet.connectChoice!.mockReturnValueOnce(pending.promise);
-    let result: unknown;
-    act(() => {
-      result = button("MetaMask").props.onClick();
+    domAct(() => {
+      fireEvent.click(button("MetaMask")!);
     });
     expect(screen()).toBe("wallet");
     expect(button("MetaMask")).toBeUndefined();
     expect(button("Continue with X")).toBeUndefined();
-    expect(renderer!.root.findByType("h2").children).toEqual(["Connecting to MetaMask"]);
-    // Host nodes only: the lucide spinner repeats its props down its own tree.
-    expect(
-      renderer!.root.findAll(
-        (node: TestNode) => typeof node.type === "string" && node.props.role === "status",
-      ),
-    ).toHaveLength(1);
-    expect(button("Back").props.disabled).toBe(false);
+    expect(headings()).toEqual(["Connecting to MetaMask"]);
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(button("Back")?.disabled).toBe(false);
     await click("Back");
     expect(screen()).toBe("choice");
-    expect(button("MetaMask").props.disabled).toBe(false);
+    expect(button("MetaMask")?.disabled).toBe(false);
     expect(props.onClose).not.toHaveBeenCalled();
-    await act(async () => {
+    await domAct(async () => {
       pending.resolve();
-      await result;
+      await settle();
     });
     expect(screen()).toBe("choice");
     expect(props.onClose).not.toHaveBeenCalled();
@@ -628,13 +639,13 @@ describe("Fluent inline login", () => {
     auth.ready = false;
     setup();
     await click("Connect with other wallets");
-    expect(button("MetaMask").props.disabled).toBe(false);
+    expect(button("MetaMask")?.disabled).toBe(false);
     await click("MetaMask");
     expect(props.wallet.connectChoice).toHaveBeenCalledWith("metamask-1");
   });
   it("does not trap users in a failed captcha or indefinite connecting spinner", async () => {
     setup();
-    act(() => renderer!.root.findByType("captcha").props.onError());
+    domAct(() => captchaProps?.onError());
     expect(errorToasts()[0]).toContain("Verification");
     await click("Retry verification");
     expect(errorToasts()).toEqual([]);
@@ -654,8 +665,7 @@ describe("Fluent inline login", () => {
       "Continue with email",
       "Connect with other wallets",
     ]);
-    act(() => renderer!.unmount());
-    renderer = undefined;
+    unmount();
     props.config = { enabledAuthMethods: ["passkey", "google"] };
     setup();
     expect(labels()).toEqual([
@@ -665,8 +675,7 @@ describe("Fluent inline login", () => {
       "Connect with other wallets",
     ]);
     // An empty list is a choice, not a missing one: X survives it.
-    act(() => renderer!.unmount());
-    renderer = undefined;
+    unmount();
     props.config = { enabledAuthMethods: [] };
     setup();
     expect(labels()).toEqual(["Continue with X", "Connect with other wallets"]);
@@ -676,10 +685,130 @@ describe("Fluent inline login", () => {
   it("expires OAuth resume intent and tolerates unavailable storage", () => {
     window.sessionStorage.setItem("fluent:inline-oauth:v1", String(Date.now() - 600001));
     expect(hasPendingInlineOAuth()).toBe(false);
-    window.sessionStorage.getItem = () => {
+    const blocked = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
-    };
+    });
     expect(hasPendingInlineOAuth()).toBe(false);
+    blocked.mockRestore();
+  });
+});
+
+/*
+ * What the choice screen and the code steps look like: the Connect presentation the
+ * Presentation package draws, holding the widget's own methods, copy and order.
+ */
+describe("Fluent inline login's presentation", () => {
+  const connectView = () => document.querySelector<HTMLElement>('[data-slot="connect-view"]');
+  const FLUENT_METHODS = [
+    "Continue with X",
+    "Continue with Google",
+    "Continue with email",
+    "Continue with passkey",
+  ];
+
+  it("draws the choice in the connect view, the Fluent methods and their footer in its panel", () => {
+    setup();
+    const view = connectView();
+    expect(view, "the choice screen renders no connect view").not.toBeNull();
+    for (const name of FLUENT_METHODS) expect(view!.contains(button(name)!), name).toBe(true);
+    const benefits = within(view!).getByText("Gasless transactions and faster signing.");
+    expect(within(view!).getByRole("link", { name: "Terms of Use" }).getAttribute("href")).toBe(
+      "https://cdn.fluent.xyz/docs/fluent-connect-sdk-terms-of-use.pdf",
+    );
+    expect(within(view!).getByRole("link", { name: "Privacy Policy" }).getAttribute("href")).toBe(
+      "https://cdn.fluent.xyz/docs/fluent-connect-sdk-privacy-policy.pdf",
+    );
+    // The footer sits under the methods, and the wallet row past it.
+    const last = button("Continue with passkey")!;
+    const wallet = button("Connect with other wallets")!;
+    expect(last.compareDocumentPosition(benefits) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      benefits.compareDocumentPosition(wallet) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(document.body).getAllByText("Recommended")).toHaveLength(1);
+  });
+
+  it('titles the choice once, "Sign in" beside the one brand image, over one description', () => {
+    setup();
+    expect(headings()).toEqual(["Sign in"]);
+    expect(document.querySelectorAll("img")).toHaveLength(1);
+    expect(within(document.body).getAllByText("Log in or sign up to this app")).toHaveLength(1);
+  });
+
+  it("gives X the primary emphasis and each method its icon, the rest the secondary one", () => {
+    setup();
+    expect(button("Continue with X")!.className).toMatch(/\bbg-primary\b/);
+    for (const name of FLUENT_METHODS.slice(1)) {
+      expect(button(name)!.className, name).toMatch(/\bbg-button\b/);
+      expect(button(name)!.className, name).not.toMatch(/\bbg-primary\b/);
+    }
+    for (const name of FLUENT_METHODS) {
+      expect(button(name)!.querySelector('svg[aria-hidden="true"]'), name).not.toBeNull();
+    }
+  });
+
+  it("renders every control on each screen as the presentation package's button", async () => {
+    setup();
+    const all = () => buttons().map((node) => [node.textContent, node.dataset.slot]);
+    const native = () => all().filter(([, slot]) => slot !== "button");
+    expect(native(), "choice").toEqual([]);
+    await click("Connect with other wallets");
+    expect(button("MetaMask")).toBeDefined();
+    expect(native(), "wallet list").toEqual([]);
+    unmount();
+    setup();
+    await emailStep();
+    expect(native(), "email").toEqual([]);
+    await submit();
+    expect(screen()).toBe("code");
+    expect(native(), "code").toEqual([]);
+  });
+
+  it("labels the email input through the presentation field, with its native constraints", async () => {
+    setup();
+    await click("Continue with email");
+    const email = within(document.body).getByLabelText("Email address") as HTMLInputElement;
+    expect(email).toBe(field());
+    expect(email.closest('[data-slot="field"]'), "no presentation field").not.toBeNull();
+    expect(email.type).toBe("email");
+    expect(email.getAttribute("autocomplete")).toBe("email");
+    expect(email.getAttribute("inputmode")).toBe("email");
+    expect(email.maxLength).toBe(254);
+    expect(email.required).toBe(true);
+    input("rook@example.com");
+    expect(email.value).toBe("rook@example.com");
+  });
+
+  it("labels the code input through the presentation field and keeps six digits only", async () => {
+    setup();
+    await emailStep();
+    await submit();
+    const code = within(document.body).getByLabelText("Verification code") as HTMLInputElement;
+    expect(code.closest('[data-slot="field"]'), "no presentation field").not.toBeNull();
+    expect(code.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(code.getAttribute("inputmode")).toBe("numeric");
+    expect(code.maxLength).toBe(6);
+    input("12ab34567");
+    expect(code.value).toBe("123456");
+    await submit();
+    expect(loginWithCode).toHaveBeenCalledWith({ code: "123456" });
+  });
+
+  it("disables the Fluent methods while one runs and leaves the controller's order in place", async () => {
+    setup();
+    const pending = deferred();
+    initOAuth.mockReturnValueOnce(pending.promise);
+    domAct(() => {
+      fireEvent.click(button("Continue with Google")!);
+    });
+    expect(initOAuth).toHaveBeenCalledTimes(1);
+    expect(screen()).toBe("oauth");
+    await domAct(async () => {
+      pending.resolve();
+      await settle();
+    });
+    await click("Back");
+    expect(labels().slice(0, 4)).toEqual(FLUENT_METHODS);
   });
 });
 

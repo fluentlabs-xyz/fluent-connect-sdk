@@ -224,9 +224,9 @@
  * What inlining cannot cover is a name the CSS reads by `var()` itself: the
  * arbitrary values in `button.tsx`, `select.tsx`, `drawer.tsx`,
  * `ActivityTokenTile.tsx` and `BridgeTokenPicker.tsx`, `tw-animate-css`'s slide
- * offsets (`--spacing`), and the font settings in `widget-base.css`. Those are
+ * offsets (`--spacing`), and the font settings of the Presentation package's reset. Those are
  * declared here, where the widget's own value is the nearest one. The two font
- * settings resolve to `initial`, which leaves `widget-base.css` on its `normal`
+ * settings resolve to `initial`, which leaves that reset on its `normal`
  * fallback rather than on a host's value. A new `var(--…)` of a theme name belongs in this
  * list; `test/themeIsolation.node.test.ts` fails until it is.
  */
