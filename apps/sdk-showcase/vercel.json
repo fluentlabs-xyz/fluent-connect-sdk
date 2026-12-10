@@ -1,0 +1,3 @@
+{
+  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=app-sdk-showcase"
+}
