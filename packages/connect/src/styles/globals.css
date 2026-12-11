@@ -1,12 +1,12 @@
 /*
  * Tailwind is imported layer by layer rather than as `@import "tailwindcss"`,
- * which would pull in its global reset — `widget-base.css` replaces it, scoped.
+ * which would pull in its global reset — the Presentation package's stylesheet replaces it, scoped.
  * The theme is `theme(reference inline)` so utilities carry its values instead of reading
  * them from `:root`, where a host's token of the same name wins (`theme.css`).
  */
 /*
  * `fluent-font` comes first so its `!important` outranks every later layer and
- * every unlayered rule, a host's `!important` included (`widget-base.css`).
+ * every unlayered rule, a host's `!important` included (the Presentation package's stylesheet).
  * The utilities are in no layer at all: see the end of this file.
  */
 @layer fluent-font, theme, base, components;
@@ -14,9 +14,13 @@
 @import "tailwindcss/theme.css" layer(theme) theme(reference inline);
 @import "tw-animate-css";
 @import "./theme.css";
-@import "./fonts.css";
+/*
+ * The Presentation package's compiled stylesheet, by its public entry: its scoped reset, its
+ * Fluent Inter faces and the utilities of its components. The SDK's own rules and utilities come
+ * after it, so they win where both style one element (ADR 0012).
+ */
+@import "@fluent.xyz/connect-ui/styles.css";
 @import "./privy-theme.css";
-@import "./widget-base.css";
 
 /*
  * The bridge wallet picker's RainbowKit styles. Imported here, not in the
@@ -109,6 +113,15 @@
     border: none;
     background: transparent;
     overflow: visible;
+    pointer-events: none;
+  }
+
+  /*
+   * The Presentation package's stylesheet gives every child of its top layer pointer events
+   * (`dialog[data-fluent-top-layer] > *`). The widget's toast layer sits in the same dialog and
+   * must stay a pass-through, so it is named here with the higher specificity.
+   */
+  dialog[data-fluent-top-layer] > [data-fluent-toast-layer] {
     pointer-events: none;
   }
 }

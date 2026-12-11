@@ -1,5 +1,5 @@
 {
   "installCommand": "pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm --filter app-storybook build",
+  "buildCommand": "cd ../.. && pnpm exec turbo run build --filter=app-storybook",
   "outputDirectory": "storybook-static"
 }

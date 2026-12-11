@@ -34,8 +34,8 @@ function PlaygroundReview({
       {open ? (
         <ReviewDialog
           {...props}
-          onConfirm={() => {
-            onConfirm();
+          onConfirm={(event) => {
+            onConfirm(event);
             setOpen(false);
           }}
           onCancel={() => {

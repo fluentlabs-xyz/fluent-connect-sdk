@@ -1,4 +1,4 @@
-import { cn } from "../lib/utils";
+import { FluentConnectView } from "@fluent.xyz/connect-ui";
 
 /**
  * Returns the dialog's lead line, under the brand lockup: what the Fluent methods do (log in,
@@ -31,54 +31,45 @@ function ConsentLink({ href, children }: { href: string; children: React.ReactNo
 }
 
 /**
- * The connect dialog's panel for the Fluent methods: a lit panel whose surface and edge fade out
- * by 70% of its height, labelled "Recommended" by a glass badge astride its top edge, over one
- * benefits line shared by all of them and a quieter consent line. The wallet row sits off the
- * panel, past a `BranchDivider`.
+ * The benefits line shared by the Fluent methods and the quieter consent line under it, drawn at
+ * the foot of the connect view's panel.
  */
-export function FluentBranch({
-  children,
-  className,
-}: {
-  children: React.ReactNode;
-  className?: string;
-}) {
+export function FluentBranchFooter() {
   return (
-    <div
-      className={cn(
-        // The edge is a 1px gradient ring drawn by ::before, cut out of its own padding box, with
-        // a gap in its top run for the badge: its width plus 8px a side. Rounded at the top only:
-        // surface and edge fade out by 70% of the height, so the panel has no bottom edge.
-        "relative mt-3 flex flex-col gap-2 rounded-t-2xl bg-[linear-gradient(to_bottom,rgba(255,255,255,0.08),transparent_70%)] px-5 pt-5 pb-2",
-        "before:pointer-events-none before:absolute before:inset-0 before:rounded-t-2xl before:p-px before:bg-[linear-gradient(to_bottom,rgba(255,255,255,0.2),transparent_70%)]",
-        "before:[mask:linear-gradient(to_right,#000_calc(50%-60px),transparent_calc(50%-60px)_calc(50%+60px),#000_calc(50%+60px))_intersect,linear-gradient(#000_0_0)_content-box_exclude,linear-gradient(#000_0_0)]",
-        className,
-      )}
-    >
-      {/* Frosted glass astride the top edge. A fixed width keeps the edge's gap in step with it. */}
-      <span className="absolute top-0 left-1/2 w-26 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/10 py-0.5 text-center text-[10px] font-medium uppercase leading-4 tracking-wider text-white ring-1 ring-inset ring-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] backdrop-blur-md">
-        Recommended
-      </span>
-      {children}
-      <div className="flex flex-col gap-0.5 pt-0.5 text-center text-[11px] leading-4">
-        <p className="text-white/60">Gasless transactions and faster signing.</p>
-        <p className="-mx-5 text-balance text-[10px] text-white/40">
-          By continuing, you agree to our{" "}
-          <ConsentLink href={termsOfUseUrl}>Terms of Use</ConsentLink> and{" "}
-          <ConsentLink href={privacyPolicyUrl}>Privacy Policy</ConsentLink>.
-        </p>
-      </div>
+    <div className="flex flex-col gap-0.5 pt-0.5 text-center text-[11px] leading-4">
+      <p className="text-white/60">Gasless transactions and faster signing.</p>
+      <p className="-mx-5 text-balance text-[10px] text-white/40">
+        By continuing, you agree to our <ConsentLink href={termsOfUseUrl}>Terms of Use</ConsentLink>{" "}
+        and <ConsentLink href={privacyPolicyUrl}>Privacy Policy</ConsentLink>.
+      </p>
     </div>
   );
 }
 
-/** The hairline between the Fluent panel and the wallet row, fading out at both ends. */
-export function BranchDivider() {
+/**
+ * The Fluent methods' panel on its own, as the connect dialog draws it: the Presentation
+ * package's connect view in the widget's appearance, without its brand header, holding the
+ * methods it is given over the benefits and consent lines. `wallet` sits off the panel, past the
+ * view's divider.
+ */
+export function FluentBranch({
+  children,
+  wallet,
+}: {
+  children: React.ReactNode;
+  wallet?: React.ReactNode;
+}) {
   return (
-    <div
-      className="my-1 h-px bg-gradient-to-r from-transparent via-white/15 to-transparent"
-      aria-hidden
-    />
+    <FluentConnectView
+      appearance="widget"
+      title={null}
+      methods={[]}
+      onSelectMethod={() => undefined}
+      panelContent={children}
+      panelFooter={<FluentBranchFooter />}
+    >
+      {wallet}
+    </FluentConnectView>
   );
 }
 

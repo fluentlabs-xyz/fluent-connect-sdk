@@ -32,8 +32,8 @@ are disabled, and nothing is submitted.
 to close it. Close, Cancel and a click on the backdrop call `onCancel`. The confirm button's text
 is `confirmLabel`, "Confirm and sign" by default. `confirmDisabled` disables it natively, so it
 takes no focus and delivers no click. `onConfirm` receives the button's React click event: its
-`event.nativeEvent.isTrusted` is false for a click a script made with `element.click()`, and a
-signing caller refuses such a click. Inside a `FluentUiProvider` the Review renders into the
+`event.nativeEvent.isTrusted` is false for a click a script made with `element.click()`, so a
+signing caller can tell such a click apart. The package itself reads no activation. Inside a `FluentUiProvider` the Review renders into the
 provider's `dialog[data-fluent-top-layer]` and holds it open with `showModal()`, so an App's own
 modal dialog cannot cover it and Tab stays inside it.
 
@@ -90,8 +90,9 @@ Review with them.
 The package makes no compatibility promise: any version may change or remove any export, prop,
 class or style. It is versioned independently of `@fluent.xyz/connect`, starting at 0.1.0, and a
 consumer moves to a new version only by pinning that version and its integrity again and
-rechecking its own use against the new contract. The SDK widget and Storybook keep their own
-source and do not consume this package.
+rechecking its own use against the new contract. The SDK widget is the one consumer inside this
+repository: it bundles the package from the workspace instead of pinning a tarball, as "SDK
+widget adoption" below describes.
 
 ## Build, pack and verify
 
@@ -101,7 +102,7 @@ From the repository root:
 | --- | --- |
 | `pnpm --filter @fluent.xyz/connect-ui run build` | Builds `dist/index.js`, `dist/index.d.ts`, `dist/styles.css` and `dist/fonts/` |
 | `pnpm --filter @fluent.xyz/connect-ui run typecheck` | Typechecks the source, the scripts and the tests |
-| `pnpm --filter @fluent.xyz/connect-ui run test` | Checks the exported names, these docs and that the SDK packages and demos do not reach the package |
+| `pnpm --filter @fluent.xyz/connect-ui run test` | Checks the exported names and these docs, and that exactly the SDK and the three demos that read its source declare the package, that only the SDK's presentation modules and build configuration name it, by its public entries, that nothing copies or aliases its source, and that the package reaches no SDK, auth or controller code |
 | `pnpm --filter @fluent.xyz/connect-ui run lint:pack` | Builds the package and validates it with publint and are-the-types-wrong |
 | `pnpm --filter @fluent.xyz/connect-ui run pack:pin --out-dir <dir>` | Builds into a fresh staging directory, leaving `dist/` untouched, packs the tarball and writes its pin manifest into `<dir>`, a path relative to `packages/connect-ui` |
 | `pnpm --filter @fluent.xyz/connect-ui run verify:pin --manifest <pin.json> --tarball <tgz>` | Checks a tarball against its pin manifest; exits 1 naming each mismatch |
@@ -168,3 +169,76 @@ user action:
 
 A rebuilt tarball has new digests and needs the consumer checks again; bytes packed before the
 merge are never recorded against another commit.
+
+## SDK widget adoption
+
+The SDK widget draws its Connect and Review presentation with this package (ADR 0012). It is the
+package's one consumer inside this repository, and it consumes the package differently from an
+external surface: it does not pin a tarball, it bundles the package's built entry.
+
+Dependency and build order:
+
+- `packages/connect/package.json` declares `"@fluent.xyz/connect-ui": "workspace:*"` under
+  `devDependencies` only. The workspace link resolves the name to `packages/connect-ui`, and
+  Turbo's `^build` builds the package before the SDK.
+- `packages/connect/tsup.config.ts` lists the package in `noExternal`, so the SDK's `dist/` bundles
+  its built `dist/index.js` by name. No alias or path reaches `packages/connect-ui/src`, and the
+  published SDK installs no copy of the package: pnpm writes the devDependency's version into the
+  packed manifest, and an App never installs devDependencies.
+- `packages/connect/src/styles/globals.css` imports `@fluent.xyz/connect-ui/styles.css` before the
+  SDK's own rules, so the SDK's utilities win where both style one element.
+  `packages/connect/scripts/copy-presentation-fonts.mjs` copies the fonts beside the package's built
+  stylesheet into the SDK's `dist/fonts`, where the stylesheet's relative URLs resolve.
+- `apps/sdk-showcase`, `apps/storybook` and `apps/widget-preview` read the widget's source through
+  aliases, so each declares the same `workspace:*` devDependency to build the package first. The
+  other demos reach it through `@fluent.xyz/connect`.
+
+The consumer and implementation map:
+
+| Module | What it is now | Package component |
+| --- | --- | --- |
+| `packages/connect/src/components/ui/button.tsx` | forwards `Button` | `FluentButton` |
+| `packages/connect/src/components/ui/label.tsx` | forwards `Label` | `FluentLabel` |
+| `packages/connect/src/components/ui/spinner.tsx` | forwards `Spinner` | `FluentSpinner` |
+| `packages/connect/src/components/ReviewDialog.tsx` | forwards the Review frame, named by `ariaLabel` and portalled into the widget's top layer | `FluentReviewDialog` |
+| `packages/connect/src/components/ConnectBranches.tsx` | composes the panel-only view for `FluentBranch`; keeps the copy, the legal links and the wallet note | `FluentConnectView` |
+| `packages/connect/src/components/InlineConnectModal.tsx` | composes the choice screen and the email and code inputs; keeps every method, state and callback | `FluentConnectView`, `FluentField` |
+
+Every caller keeps importing these modules by their old paths. The widget's own portal container,
+top layer, toast layer and nested overlays keep routing every overlay; the widget does not use
+`FluentUiProvider`. Settling a Review and every auth and session decision stay with the widget's
+controller. The SDK's Review frame passes the confirm click event to its caller and reads nothing
+from it; the widget's signature Review does not read `isTrusted`.
+
+Deleted duplicates, each shipped by this package instead:
+
+- `packages/connect/src/styles/fonts.css`
+- `packages/connect/src/styles/widget-base.css`
+- `packages/connect/src/styles/fonts/inter-latin-ext-wght-normal.woff2`
+
+Kept, because an unrelated reader still needs them:
+
+- `packages/connect/src/styles/fonts/inter-latin-wght-normal.woff2` and
+  `packages/connect/src/styles/fonts/LICENSE-Inter.txt`: the Recovery tool's build
+  (`packages/connect/scripts/build-recovery-tool.mjs`) inlines the Latin face into its page.
+- `packages/connect/src/assets/brand/fluent-logo.svg`: `packages/connect/src/assets/brandAssets.ts`
+  imports it for the Account avatar.
+
+Checks of the adoption:
+
+- `packages/connect/test/presentationWiring.test.ts` reads this map, the build graph and the
+  boundary between the presentation and the controller's signing authority.
+- `packages/connect/test/presentationArtifact.test.ts` stages the working tree in the OS temp
+  directory, packs the SDK there and installs the tarball into an external App
+  (`packages/connect/test/fixtures/presentation-consumer`), which it typechecks and builds with
+  Vite. It uses Node and pnpm only, so `pnpm exec turbo run test` runs it on every Node version CI
+  uses, with no browser installed.
+- The same App runs in Chromium as the Gherkin scenarios of
+  `apps/e2e-harness/e2e/features/presentation/installed-sdk.feature`: Connect, the Review's
+  refusals and confirmations, the host's styles and fonts, nested overlays and an App inside its
+  own shadow root, at the reference widths. `test:e2e` of `apps/e2e-harness` runs them after the
+  harness's own scenarios (`apps/e2e-harness/README.md`).
+
+Release order: an SDK release carries the package's code inside its own `dist/`, so it needs no
+separate package publication first. The SDK's maintainers' procedure is `RELEASING.md`; this
+package's publication is a user action, as "Publication handoff" describes.

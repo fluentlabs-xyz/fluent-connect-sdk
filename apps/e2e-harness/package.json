@@ -7,7 +7,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
-    "test:e2e": "bddgen && playwright test"
+    "test:e2e": "bddgen && playwright test && bddgen -c playwright.presentation.config.ts && playwright test -c playwright.presentation.config.ts"
   },
   "dependencies": {
     "@fluent.xyz/connect": "workspace:*",

@@ -20,18 +20,16 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { FluentConnectView, FluentField } from "@fluent.xyz/connect-ui";
 import { cn } from "../lib/utils";
-import { buttonVariants } from "./ui/button";
+import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
-import { Label } from "./ui/label";
 import { toast } from "./ui/toast";
 import { Icon } from "./Icon";
-import fluentConnectLogo from "../assets/brand/fluent-logo.svg";
 import { version as SDK_VERSION } from "../../package.json";
 import {
-  BranchDivider,
   connectDescription,
-  FluentBranch,
+  FluentBranchFooter,
   WalletBranchNote,
   walletRowClassName,
 } from "./ConnectBranches";
@@ -232,10 +230,19 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       generation.current++;
     };
   }, [open]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each screen mounts its own input or heading behind the refs, so a new screen is focused again
+  // The screen whose input or heading has taken focus; a screen that mounts while its input is
+  // still disabled by a pending operation is focused once the input is enabled.
+  const focusedScreen = React.useRef<Step | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each screen mounts its own input or heading behind the refs, and `busy` enables the input, so either change is a cue to focus again
   React.useEffect(() => {
-    if (open) (input.current ?? heading.current)?.focus();
-  }, [open, screen]);
+    if (!open) {
+      focusedScreen.current = null;
+      return;
+    }
+    if (focusedScreen.current === screen || input.current?.disabled) return;
+    (input.current ?? heading.current)?.focus();
+    focusedScreen.current = screen;
+  }, [open, screen, busy]);
   React.useEffect(() => {
     if (open && screen === "choice" && showWallets) {
       walletList.current?.scrollIntoView({
@@ -363,8 +370,6 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       />
     );
   };
-  // Native buttons styled with the shared variants: the same look as `Button`,
-  // without Base UI's hooks, which the test renderer cannot host.
   const button = (
     label: string,
     onClick?: React.MouseEventHandler<HTMLButtonElement>,
@@ -378,15 +383,10 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       ...rest
     }: ButtonOptions = {},
   ) => (
-    <button
+    <Button
       type="button"
-      className={cn(
-        buttonVariants({
-          variant: primary ? "default" : link ? "link" : "secondary",
-        }),
-        link ? "self-center text-white/50 hover:text-white/80" : "w-full",
-        className,
-      )}
+      variant={primary ? "default" : link ? "link" : "secondary"}
+      className={cn(link ? "self-center text-white/50 hover:text-white/80" : "w-full", className)}
       onClick={onClick}
       disabled={disabled}
       {...rest}
@@ -394,8 +394,30 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       {icon(iconName)}
       {label}
       {trailing}
-    </button>
+    </Button>
   );
+  // The choice screen's Fluent methods, for the connect view: each one's button content and
+  // emphasis, and the handler its id selects.
+  const methodHandlers = new Map<string, () => void>();
+  const fluentMethod = (
+    id: string,
+    label: string,
+    onSelect: () => void,
+    { icon: iconName, primary = false, disabled = busy || !ready }: ButtonOptions = {},
+  ) => {
+    methodHandlers.set(id, onSelect);
+    return {
+      id,
+      label: (
+        <React.Fragment>
+          {icon(iconName)}
+          {label}
+        </React.Fragment>
+      ),
+      variant: primary ? ("default" as const) : ("secondary" as const),
+      disabled,
+    };
+  };
   const send = () =>
     run(async (current) => {
       await sendCode({
@@ -492,7 +514,7 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       google: "Continue with Google",
       email: "Continue with email",
     };
-    return button(label[method], () => walletLogin(method), {
+    return fluentMethod(method, label[method], () => walletLogin(method), {
       icon: method,
       primary: method === "x",
       disabled: busy,
@@ -500,11 +522,12 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
   };
   const authMethodButton = (method: FluentWidgetAuthMethod) => {
     if (method === "google")
-      return button("Continue with Google", () => oauth("google"), {
+      return fluentMethod("google", "Continue with Google", () => oauth("google"), {
         icon: "google",
       });
     if (method === "email")
-      return button(
+      return fluentMethod(
+        "email",
         "Continue with email",
         () => {
           const gate = chooseFluent();
@@ -521,116 +544,95 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
           icon: "email",
         },
       );
-    return button(busy ? "Signing in…" : "Continue with passkey", passkey, {
+    return fluentMethod("passkey", busy ? "Signing in…" : "Continue with passkey", passkey, {
       icon: busy ? "spinner" : "passkey",
     });
   };
 
+  let choiceMethods: ReturnType<typeof fluentMethod>[] = [];
   if (screen === "choice") {
-    // The brand lockup stands in for the heading; the text stays for assistive tech.
-    title = (
-      <span className="my-3 flex items-center justify-center">
-        <img src={fluentConnectLogo} alt="" className="h-[17px] w-auto" />
-        <span className="sr-only">Sign in</span>
-      </span>
-    );
-    content = (
-      <React.Fragment>
-        <FluentBranch>
-          {onWalletLogin ? (
-            <React.Fragment>
-              {walletLoginButton("x")}
-              {authMethods
-                .filter((method): method is "google" | "email" => method !== "passkey")
-                .map((method) => (
-                  <React.Fragment key={method}>{walletLoginButton(method)}</React.Fragment>
-                ))}
-            </React.Fragment>
-          ) : (
-            <React.Fragment>
-              {button("Continue with X", () => oauth("twitter"), {
-                icon: "x",
-                primary: true,
-              })}
-              {authMethods.map((method) => (
-                <React.Fragment key={method}>{authMethodButton(method)}</React.Fragment>
-              ))}
-            </React.Fragment>
-          )}
-        </FluentBranch>
-        {/* A connected External wallet leaves the wallet branch nothing to connect: what the
-            dialog still offers is a Fluent ID beside it, which the Bridge page asks for. */}
-        {wallet?.connected ? null : (
-          <React.Fragment>
-            <BranchDivider />
-            {/* Inset to the panel's button width, so the wallet row lines up with the methods
-                above it. */}
-            <div className="flex flex-col gap-2 px-5">
-              {/* The row gives way to the list: once expanded, it stays open until the dialog
-                  closes. */}
-              {showWallets ? (
-                <fieldset
-                  className="m-0 flex min-w-auto flex-col gap-2 border-0 p-0 animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
-                  ref={walletList}
-                  aria-label="Connect with other wallets"
+    choiceMethods = onWalletLogin
+      ? [
+          walletLoginButton("x"),
+          ...authMethods
+            .filter((method): method is "google" | "email" => method !== "passkey")
+            .map((method) => walletLoginButton(method)),
+        ]
+      : [
+          fluentMethod("x", "Continue with X", () => oauth("twitter"), {
+            icon: "x",
+            primary: true,
+          }),
+          ...authMethods.map((method) => authMethodButton(method)),
+        ];
+    // A connected External wallet leaves the wallet branch nothing to connect: what the dialog
+    // still offers is a Fluent ID beside it, which the Bridge page asks for.
+    content = wallet?.connected ? null : (
+      // Inset to the panel's button width, so the wallet row lines up with the methods above it.
+      <div className="flex flex-col gap-2 px-5">
+        {/* The row gives way to the list: once expanded, it stays open until the dialog
+            closes. */}
+        {showWallets ? (
+          <fieldset
+            className="m-0 flex min-w-auto flex-col gap-2 border-0 p-0 animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
+            ref={walletList}
+            aria-label="Connect with other wallets"
+          >
+            {wallet?.choices?.length ? (
+              wallet.choices.map((choice) => (
+                <Button
+                  key={choice.id}
+                  type="button"
+                  variant="secondary"
+                  className="w-full"
+                  disabled={busy}
+                  onClick={() => connectWallet(choice)}
                 >
-                  {wallet?.choices?.length ? (
-                    wallet.choices.map((choice) => (
-                      <button
-                        key={choice.id}
-                        type="button"
-                        className={cn(buttonVariants({ variant: "secondary" }), "w-full")}
-                        disabled={busy}
-                        onClick={() => connectWallet(choice)}
-                      >
-                        {choice.icon ? (
-                          <img
-                            className="size-4 shrink-0 rounded-sm object-contain"
-                            src={choice.icon}
-                            alt=""
-                          />
-                        ) : (
-                          icon("wallet")
-                        )}
-                        {choice.name}
-                      </button>
-                    ))
+                  {choice.icon ? (
+                    <img
+                      className="size-4 shrink-0 rounded-sm object-contain"
+                      src={choice.icon}
+                      alt=""
+                    />
                   ) : (
-                    <p className="px-2.5 text-center text-sm text-muted-foreground">
-                      {"No wallet connections available."}
-                    </p>
+                    icon("wallet")
                   )}
-                  <WalletBranchNote />
-                </fieldset>
-              ) : (
-                <React.Fragment>
-                  {button(
-                    "Connect with other wallets",
-                    () => {
-                      if (!wallet?.connectChoice || !wallet.choices) {
-                        track("connect_method_selected", {
-                          method: "external",
-                        });
-                        onExternalWalletSelected();
-                        wallet?.open();
-                        close();
-                        return;
-                      }
-                      setShowWallets(true);
-                    },
-                    {
-                      icon: "wallet",
-                      disabled: busy || !wallet?.configured,
-                      className: walletRowClassName,
-                    },
-                  )}
-                  <WalletBranchNote />
-                </React.Fragment>
-              )}
-            </div>
+                  {choice.name}
+                </Button>
+              ))
+            ) : (
+              <p className="px-2.5 text-center text-sm text-muted-foreground">
+                {"No wallet connections available."}
+              </p>
+            )}
+            <WalletBranchNote />
+          </fieldset>
+        ) : (
+          <React.Fragment>
+            {button(
+              "Connect with other wallets",
+              () => {
+                if (!wallet?.connectChoice || !wallet.choices) {
+                  track("connect_method_selected", {
+                    method: "external",
+                  });
+                  onExternalWalletSelected();
+                  wallet?.open();
+                  close();
+                  return;
+                }
+                setShowWallets(true);
+              },
+              {
+                icon: "wallet",
+                disabled: busy || !wallet?.configured,
+                className: walletRowClassName,
+              },
+            )}
+            <WalletBranchNote />
           </React.Fragment>
         )}
-      </React.Fragment>
+      </div>
     );
   } else if (screen === "wallet") {
     title = `Connecting to ${walletChoice?.name ?? "wallet"}`;
@@ -698,13 +700,13 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
             }
           }}
         >
-          <Label htmlFor="fluent-inline-input" className="text-white/70">
-            {verifying ? "Verification code" : "Email address"}
-          </Label>
-          <input
+          <FluentField
             ref={input}
             id="fluent-inline-input"
-            className="h-10 w-full rounded-xl bg-black/30 px-3 text-base text-white ring-1 ring-foreground/10 outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-foreground/30 disabled:opacity-50 sm:text-sm"
+            label={verifying ? "Verification code" : "Email address"}
+            // The label and the input stay direct items of the form's column, as before.
+            className="contents"
+            labelClassName="text-white/70"
             type={verifying ? "text" : "email"}
             autoComplete={verifying ? "one-time-code" : "email"}
             inputMode={verifying ? "numeric" : "email"}
@@ -790,6 +792,20 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
         </React.Fragment>
       );
   }
+  const captchaRetry =
+    captchaError &&
+    button(
+      "Retry verification",
+      () => {
+        setCaptchaError("");
+        setCaptchaEpoch((value) => value + 1);
+      },
+      {
+        icon: "retry",
+        disabled: false,
+        link: true,
+      },
+    );
   return (
     <Dialog
       open={open && !securityPromptOpen}
@@ -809,37 +825,50 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
             data-auth-screen={screen}
             className="flex flex-col animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
           >
-            <DialogHeader className="items-center px-4 pt-5 pb-3 text-center">
-              {headerIcon}
-              <div ref={heading} tabIndex={-1} className="outline-none">
-                <DialogTitle>{title}</DialogTitle>
-              </div>
-              <DialogDescription
-                className={cn(
-                  "break-words text-balance",
+            {screen === "choice" ? (
+              <FluentConnectView
+                appearance="widget"
+                title={
+                  <div ref={heading} tabIndex={-1} className="outline-none">
+                    {/* The brand image stands in for the heading; the text stays for assistive
+                        tech. */}
+                    <DialogTitle className="sr-only">{title}</DialogTitle>
+                  </div>
+                }
+                description={
                   // Quieter under the lockup, where it sits on the brightest part of the gradient.
-                  screen === "choice" && "text-white/60",
-                )}
+                  <DialogDescription className="break-words text-balance text-white/60">
+                    {description}
+                  </DialogDescription>
+                }
+                methods={choiceMethods}
+                onSelectMethod={(id) => methodHandlers.get(id)?.()}
+                panelFooter={<FluentBranchFooter />}
               >
-                {description}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col gap-2 p-2.5">
-              {content}
-              {captchaError &&
-                button(
-                  "Retry verification",
-                  () => {
-                    setCaptchaError("");
-                    setCaptchaEpoch((value) => value + 1);
-                  },
-                  {
-                    icon: "retry",
-                    disabled: false,
-                    link: true,
-                  },
-                )}
-            </div>
+                {content || captchaRetry ? (
+                  <React.Fragment>
+                    {content}
+                    {captchaRetry}
+                  </React.Fragment>
+                ) : null}
+              </FluentConnectView>
+            ) : (
+              <React.Fragment>
+                <DialogHeader className="items-center px-4 pt-5 pb-3 text-center">
+                  {headerIcon}
+                  <div ref={heading} tabIndex={-1} className="outline-none">
+                    <DialogTitle>{title}</DialogTitle>
+                  </div>
+                  <DialogDescription className="break-words text-balance">
+                    {description}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex flex-col gap-2 p-2.5">
+                  {content}
+                  {captchaRetry}
+                </div>
+              </React.Fragment>
+            )}
           </div>
           {
             // One captcha instance per login attempt, outside the animated screens.

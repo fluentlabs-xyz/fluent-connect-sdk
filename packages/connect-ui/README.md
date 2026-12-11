@@ -24,6 +24,10 @@ export function Example() {
 }
 ```
 
+The SDK widget, `@fluent.xyz/connect`, is built in the same repository and bundles this
+package's built entry into its own `dist/`. Every other consumer installs the published tarball
+by its exact version and integrity.
+
 The package contract, installation by exact version and integrity, the build, pack and verify
 steps and the publication handoff are in
 [`docs/connect-ui.md`](https://github.com/fluentlabs-xyz/fluent-connect-sdk/blob/main/docs/connect-ui.md).

@@ -10,8 +10,10 @@ import { FluentButton } from "./FluentButton";
 export type FluentReviewDialogProps = {
   /** The short line above the title, such as "Signature". */
   eyebrow: ReactNode;
-  /** The heading; it is the dialog's accessible name. */
+  /** The heading; it is the dialog's accessible name unless `ariaLabel` is given. */
   title: ReactNode;
+  /** The dialog's accessible name in place of the heading, for a caller that keeps its own. */
+  ariaLabel?: string;
   /** The signing account's address, shown shortened; "Fluent account" without one. */
   account?: string;
   /** The line under the body. */
@@ -40,6 +42,7 @@ export type FluentReviewDialogProps = {
 export function FluentReviewDialog({
   eyebrow,
   title,
+  ariaLabel,
   account,
   footnote,
   confirmLabel = "Confirm and sign",
@@ -64,7 +67,8 @@ export function FluentReviewDialog({
         className="w-full max-w-[520px] rounded-[18px] border border-[#49eded]/30 bg-[#030213] p-[18px] text-white shadow-2xl"
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabel ? undefined : titleId}
       >
         <div className="mb-3.5 flex items-start justify-between gap-3">
           <div>

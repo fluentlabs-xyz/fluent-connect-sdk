@@ -1,18 +1,9 @@
-import { Loader2Icon } from "lucide-react";
-import type { ComponentProps } from "react";
+import { FluentSpinner } from "@fluent.xyz/connect-ui";
 
-import { cn } from "../../lib/utils";
-
-function Spinner({ className, ...props }: ComponentProps<"svg">) {
-  return (
-    <Loader2Icon
-      data-slot="spinner"
-      role="status"
-      aria-label="Loading"
-      className={cn("size-4 animate-spin", className)}
-      {...props}
-    />
-  );
-}
+/**
+ * The widget's loading spinner: the Presentation package's `FluentSpinner`, announced as
+ * "Loading" unless its caller names it otherwise.
+ */
+const Spinner = FluentSpinner;
 
 export { Spinner };

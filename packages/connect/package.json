@@ -61,7 +61,7 @@
     "build:recovery-tool": "node ./scripts/build-recovery-tool.mjs",
     "prepare": "pnpm run build:recovery-tool",
     "build:css": "tailwindcss -i ./src/styles/globals.css -o ./dist/fluent-connect.css --minify && pnpm run copy:fonts",
-    "copy:fonts": "node -e \"require('node:fs').cpSync('src/styles/fonts', 'dist/fonts', { recursive: true })\"",
+    "copy:fonts": "node ./scripts/copy-presentation-fonts.mjs",
     "dev": "tsup --watch --clean=false",
     "dev:css": "pnpm run copy:fonts && tailwindcss -i ./src/styles/globals.css -o ./dist/fluent-connect.css --watch=always",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.lock.json && tsc --noEmit -p tsconfig.docs.json",
@@ -107,6 +107,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
     "@fluent.xyz/connect-sdk": "workspace:*",
+    "@fluent.xyz/connect-ui": "workspace:*",
     "@fluent.xyz/registry": "workspace:*",
     "@privy-io/react-auth": "^2.21.0",
     "@reown/appkit": "1.8.20",
