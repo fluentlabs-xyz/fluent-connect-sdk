@@ -3,28 +3,44 @@
  * Runs the session key lifecycle scenarios (`sessionKeys.lifecycle.test.ts`) in real Chromium and
  * prints a report of what ran.
  *
- *   node packages/connect/test/browser/sessionKeys.lifecycle.runner.mjs
+ *   node packages/connect/test/browser/sessionKeys.lifecycle.runner.mjs [--only <prefix>]
  *
  * It is test infrastructure only: it serves the existing harness page (`index.html`,
  * `sessionKeysHarness.tsx`, the built package entry) and, for the scenarios labelled
  * `source-core`, the package's own core modules from an isolated local Vite server; it answers
- * the external HTTP boundaries (fluent-connect-service and a wallet login page, see `Service`
- * and `Wallet` below), blocks every other host, launches Chromium and runs every scenario of
- * `MANIFEST`. It implements no SDK behaviour.
+ * the external HTTP boundaries (fluent-connect-service, the wallet's login and consent pages and
+ * a hostile origin, see `Service`, `Wallet` and `FIXTURE_PAGE` below), blocks every other host,
+ * launches Chromium and runs every scenario of `MANIFEST`. It implements no SDK behaviour.
  *
- * Exit codes: 0 when every manifest scenario is registered, ran and passed; 1 when one failed or
+ * `--only <prefix>` runs the manifest scenarios whose name starts with `prefix`, after the same
+ * check that the scenario module registers exactly the manifest; without it every scenario runs.
+ *
+ * Exit codes: 0 when every scenario it runs is registered, ran and passed; 1 when one failed or
  * was skipped (a required skip fails); 2 when the setup failed (a tool, the build or the browser
- * is missing), which is never a behavioural result.
+ * is missing, or no scenario matches `--only`), which is never a behavioural result.
  *
  * Fakes, and what each mirrors:
  * - fluent-connect-service at 0cb9f1087c (`internal/auth/login_code.go`, `refresh.go`,
  *   `errors.go`): `POST /auth/token` takes `{ code, code_verifier }` and answers
  *   `{ account, token, refresh }`; `POST /auth/refresh` takes `{ refreshToken }` and answers
  *   `{ token, refreshToken, refreshExpiresAt }`; `POST /auth/revoke` takes `{ refreshToken }`;
- *   errors are `{ code, message }` with the HTTP status outside the body. `DELETE /me/grant` has
- *   no route at that commit; it is answered as the cleanup seam the scenarios define.
+ *   errors are `{ code, message }` with the HTTP status outside the body.
+ * - fluent-connect-service at 3bce7a922a8fb214c71b60cd13c71cd674477ec3 (`docs/session-grants.md`):
+ *   `GET /wallet/apps/{app_id}?chain_id=` answers the App's metadata a scenario registers, or
+ *   `404 unknown_app`; `GET /me/grant?chain_id=&pubkey=` answers the grant a scenario stored for
+ *   that chain and key with its lifecycle (`wire: grant-live`), or `{ status: "absent" }`;
+ *   `DELETE /me/grant` ends that grant and answers `{ status: "ended" }` or `{ status: "absent" }`.
  * - the wallet's `/login` page: it validates the exact registered `redirect_uri` and redirects
  *   back with a one-time `code` and the App's `state` in the query.
+ *   Only `/api/v1` is that service: any other base of its origin answers `404 not_found`.
+ * - the wallet's `/consent` page: a page that records every message it receives with its origin,
+ *   and posts to its opener (or, framed, its parent) only what the scenario tells it to, at once
+ *   or as it goes away; it decides nothing, the scenario plays the wallet through it. Its
+ *   `fixture:ping` is answered by the App page's init script, never by the SDK.
+ *
+ * Observed, not faked: the built entry's imports of Privy, of the root account's ZeroDev functions
+ * and of posthog-js reach the installed packages through `boundaryRecorder`, which notes each
+ * call in `window.__boundary` and passes it on unchanged.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -42,6 +58,7 @@ const DIST_CSS = path.join(PACKAGE_DIR, "dist/fluent-connect.css");
 
 const SERVICE_ORIGIN = "https://api.fluent-connect.dev.gblend.xyz";
 const WALLET_ORIGIN = "https://wallet.fixture.test";
+const HOSTILE_ORIGIN = "https://hostile.fixture.test";
 
 const TOOL_VERSIONS = { playwright: "1.65.1", vite: "6.4.3" };
 const BROWSER_VERSION = "159.0.8154.6";
@@ -74,6 +91,37 @@ const MANIFEST = [
   "pending-login-refused-after-other-tab-logout",
   "no-web-locks-refuses-renewal-and-login",
   "logout-with-dropped-end-mark-reports-failure",
+  "consent-bind-opens-in-the-click",
+  "consent-bind-no-window-on-login-or-uncovered-call",
+  "consent-bind-request-to-opened-wallet-window",
+  "consent-bind-ignores-forged-responses",
+  "consent-bind-ignores-replaced-and-stale-windows",
+  "consent-bind-drops-answer-after-app-change",
+  "consent-bind-drops-answer-after-network-change",
+  "consent-bind-drops-answer-after-chain-change",
+  "consent-bind-drops-answer-after-service-change",
+  "consent-bind-drops-answer-after-key-change",
+  "consent-settle-refusal-and-close-are-user-rejected",
+  "consent-settle-blocked-window-click-to-continue",
+  "consent-settle-coop-opener-lost",
+  "consent-settle-ends-on-session-change",
+  "consent-settle-key-change-ends-retry-and-captured-call",
+  "consent-settle-close-races-verification",
+  "consent-verify-refuses-changed-grants",
+  "consent-recovery-restores-same-grant",
+  "consent-recovery-refuses-unusable-grants",
+  "consent-recovery-storage-failure-not-ready",
+  "consent-recovery-key-loss-asks-again",
+  "consent-recovery-dropped-on-logout",
+  "consent-recovery-dropped-on-account-change",
+  "consent-recovery-dropped-on-app-change",
+  "consent-recovery-dropped-on-network-change",
+  "consent-recovery-dropped-on-chain-change",
+  "consent-recovery-dropped-on-service-change",
+  "consent-recovery-dropped-on-key-change",
+  "consent-recovery-dropped-on-key-loss",
+  "consent-recovery-logout-ends-grant",
+  "consent-gate-granted-execution-stays-closed",
 ];
 
 class SetupError extends Error {}
@@ -124,6 +172,12 @@ class Service {
     this.refreshPlan = [];
     /** One override per `DELETE /me/grant`: `{ status, code }`. */
     this.grantPlan = [];
+    /** One override per `GET /me/grant`: `"hold"` or `{ status, code }`. */
+    this.grantLookupPlan = [];
+    /** The metadata `GET /wallet/apps/{app_id}` answers, by App id. */
+    this.apps = {};
+    /** The grant `GET /me/grant` answers, with its lifecycle, by `<chain_id>:<pubkey, lowercase>`. */
+    this.grants = new Map();
     this.held = [];
   }
 
@@ -176,10 +230,33 @@ class Service {
     if (route === "POST /auth/token") return { ...(await this.redeem(entry)), origin };
     if (route === "POST /auth/refresh") return { ...(await this.refresh(entry)), origin };
     if (route === "POST /auth/revoke") return { ...this.revoke(entry), origin };
+    if (route.startsWith("GET /wallet/apps/")) {
+      const metadata = this.apps[route.slice("GET /wallet/apps/".length)];
+      if (!metadata || url.searchParams.get("chain_id") !== String(metadata.chain_id)) {
+        return { ...refusal(404, "unknown_app"), origin };
+      }
+      return { status: 200, body: metadata, origin };
+    }
+    const grantKey = `${url.searchParams.get("chain_id")}:${url.searchParams.get("pubkey")?.toLowerCase()}`;
+    if (route === "GET /me/grant") {
+      const plan = this.grantLookupPlan.shift();
+      if (plan === "hold") await this.hold();
+      else if (plan) return { ...refusal(plan.status, plan.code), origin };
+      return { status: 200, body: this.grants.get(grantKey) ?? { status: "absent" }, origin };
+    }
     if (route === "DELETE /me/grant") {
       const plan = this.grantPlan.shift();
       if (plan) return { ...refusal(plan.status, plan.code), origin };
-      return { status: 200, body: {}, origin };
+      const grant = this.grants.get(grantKey);
+      if (!grant) return { status: 200, body: { status: "absent" }, origin };
+      this.grants.set(grantKey, {
+        ...grant,
+        status: "ended",
+        end_reason: grant.end_reason ?? "revoked",
+        usable: false,
+        unusable_reason: "grant_ended",
+      });
+      return { status: 200, body: { status: "ended" }, origin };
     }
     return { ...refusal(404, "not_found"), origin };
   }
@@ -274,10 +351,24 @@ class Wallet {
     this.visits = [];
     /** One plan per visit: `"redirect"` (default) or `"hold"`. */
     this.plan = [];
+    /** Every URL a window or frame loaded the consent page from. */
+    this.consentVisits = [];
+    /** One plan per consent page load: `"page"` (default) or `"coop"`, sent with COOP `same-origin`. */
+    this.consentPlan = [];
   }
 
   answer(request) {
     const url = new URL(request.url());
+    if (url.pathname === "/consent") {
+      this.consentVisits.push(url.toString());
+      const coop = (this.consentPlan.shift() ?? "page") === "coop";
+      return {
+        status: 200,
+        contentType: "text/html",
+        headers: coop ? { "cross-origin-opener-policy": "same-origin" } : {},
+        body: FIXTURE_PAGE("consent"),
+      };
+    }
     const query = Object.fromEntries(url.searchParams.entries());
     const visit = { query, code: null };
     this.visits.push(visit);
@@ -298,6 +389,115 @@ class Wallet {
     target.searchParams.set("state", query.state);
     return { status: 302, headers: { location: target.toString() }, body: "" };
   }
+}
+
+/**
+ * The page the wallet's consent route and the hostile origin both serve: it records every message
+ * it receives, with the origin the browser gives it and whether its opener (or, framed, its
+ * parent) sent it, and posts to that window only what a scenario passes to `window.__post`.
+ */
+const FIXTURE_PAGE = (title) => `<!doctype html><title>${title}</title><script>
+window.__received = [];
+window.addEventListener("message", (event) => {
+  const peer = window.opener || window.parent;
+  window.__received.push({ origin: event.origin, data: event.data, fromPeer: event.source === peer });
+});
+window.__post = (message, targetOrigin) => (window.opener || window.parent).postMessage(message, targetOrigin);
+window.__postOnLeave = (message, targetOrigin) =>
+  window.addEventListener("pagehide", () => window.__post(message, targetOrigin));
+window.__roundTrip = () => new Promise((resolve) => {
+  const onPong = (event) => {
+    if (event.data?.type !== "fixture:pong") return;
+    window.removeEventListener("message", onPong);
+    resolve(true);
+  };
+  window.addEventListener("message", onPong);
+  window.__post({ type: "fixture:ping" }, "*");
+});
+</script>`;
+
+/** The installed functions that start Privy or the root account, or sign or send through them. */
+const ROOT_FUNCTIONS = {
+  "@privy-io/react-auth": [
+    "PrivyProvider",
+    "Captcha",
+    "usePrivy",
+    "useSignMessage",
+    "useSignTypedData",
+    "useWallets",
+    "useIdentityToken",
+    "useUser",
+    "useLinkAccount",
+    "useLoginWithSiwe",
+    "useModalStatus",
+    "useCreateWallet",
+    "useLoginWithEmail",
+    "useLoginWithOAuth",
+    "useLoginWithPasskey",
+    "useLinkWithPasskey",
+  ],
+  "@zerodev/sdk": [
+    "createKernelAccount",
+    "createKernelAccountClient",
+    "createZeroDevPaymasterClient",
+  ],
+  "@zerodev/ecdsa-validator": ["signerToEcdsaValidator"],
+  "@zerodev/permissions/signers": ["toECDSASigner"],
+};
+
+const RECORDER = `const boundary = (globalThis.__boundary ??= { loaded: [], calls: [], tracked: [] });
+const recorded = (name, target) =>
+  new Proxy(target, {
+    apply(fn, self, args) {
+      boundary.calls.push(name);
+      return Reflect.apply(fn, self, args);
+    },
+  });`;
+
+/**
+ * A Vite plugin that puts a recorder between the built entry and the packages above: each listed
+ * export is the installed function behind a `Proxy` that notes the call in `window.__boundary`
+ * and makes it, and the events of a posthog-js client are noted as it captures them.
+ */
+function boundaryRecorder() {
+  const PREFIX = "\0boundary:";
+  return {
+    name: "boundary-recorder",
+    enforce: "pre",
+    resolveId(source, importer) {
+      const recordedModule = source === "posthog-js" || Object.hasOwn(ROOT_FUNCTIONS, source);
+      return recordedModule && importer?.split("?")[0] === DIST_ENTRY ? PREFIX + source : null;
+    },
+    load(id) {
+      if (!id.startsWith(PREFIX)) return null;
+      const name = id.slice(PREFIX.length);
+      const source = JSON.stringify(name);
+      if (name === "posthog-js") {
+        return `import posthog from ${source};
+${RECORDER}
+boundary.loaded.push(${source});
+export default {
+  init(...args) {
+    const client = posthog.init(...args);
+    const capture = client.capture.bind(client);
+    client.capture = (event, ...rest) => {
+      boundary.tracked.push(event);
+      return capture(event, ...rest);
+    };
+    return client;
+  },
+};`;
+      }
+      const exports = ROOT_FUNCTIONS[name].map(
+        (fn) => `export const ${fn} = recorded(${JSON.stringify(fn)}, real.${fn});`,
+      );
+      return `import * as real from ${source};
+export * from ${source};
+${RECORDER}
+boundary.loaded.push(${source});
+${exports.join("\n")}`;
+    },
+  };
 }
 
 /** Requires `name` by package name: normal resolution, then the workspace's pnpm hoisted store. */
@@ -419,6 +619,16 @@ const STORAGE_FAULTS = {
       return setItem.call(this, key, value);
     };
   },
+  /** `localStorage` refuses, with a full quota, every write of a known Session grant record. */
+  grantRecordWritesFail: () => {
+    const { setItem } = Storage.prototype;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === window.localStorage && key.startsWith("fluent:session-grant:")) {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return setItem.call(this, key, value);
+    };
+  },
   /**
    * Once a scenario arms it in the origin's `localStorage`, every page of the context loaded
    * afterwards sees a browser without Web Locks: `navigator.locks` is `undefined`.
@@ -475,6 +685,13 @@ function makeEnv({ browser, baseUrl, service, contexts }) {
           body: answer.body,
         });
       }
+      if (url.origin === HOSTILE_ORIGIN) {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: FIXTURE_PAGE("hostile"),
+        });
+      }
       external.push({ url: request.url(), method: request.method() });
       return route.abort("blockedbyclient");
     });
@@ -485,6 +702,8 @@ function makeEnv({ browser, baseUrl, service, contexts }) {
     baseUrl,
     serviceBase: `${SERVICE_ORIGIN}/api/v1`,
     walletLoginUrl: `${WALLET_ORIGIN}/login`,
+    walletOrigin: WALLET_ORIGIN,
+    hostileOrigin: HOSTILE_ORIGIN,
     service,
     wallet,
     external,
@@ -505,10 +724,19 @@ function makeEnv({ browser, baseUrl, service, contexts }) {
   };
 }
 
-async function main() {
-  if (process.argv.length > 2) {
-    throw new SetupError(`no arguments are accepted, got ${process.argv.slice(2).join(" ")}`);
+/** The manifest scenarios to run: all of them, or those `--only <prefix>` names. */
+function selected(argv) {
+  if (!argv.length) return MANIFEST;
+  if (argv.length !== 2 || argv[0] !== "--only" || !argv[1]) {
+    throw new SetupError(`the only accepted arguments are --only <prefix>, got ${argv.join(" ")}`);
   }
+  const names = MANIFEST.filter((name) => name.startsWith(argv[1]));
+  if (!names.length) throw new SetupError(`no manifest scenario starts with ${argv[1]}`);
+  return names;
+}
+
+async function main() {
+  const run = selected(process.argv.slice(2));
   if (!existsSync(DIST_ENTRY) || !existsSync(DIST_CSS)) {
     throw new SetupError(`the built entry is missing (${DIST_ENTRY}); run the package build first`);
   }
@@ -535,11 +763,15 @@ async function main() {
     },
     esbuild: { jsx: "automatic" },
     define: { "process.env.NODE_ENV": JSON.stringify("development") },
+    plugins: [boundaryRecorder()],
     optimizeDeps: {
+      // Imported only through the recorder, which the dependency scan does not follow.
+      include: [...Object.keys(ROOT_FUNCTIONS), "posthog-js"],
       entries: [
         path.join(HERE, "sessionKeysHarness.tsx"),
         path.join(PACKAGE_DIR, "src/core/sessionCredentials.ts"),
         path.join(PACKAGE_DIR, "src/core/sessionLogin.ts"),
+        path.join(PACKAGE_DIR, "src/widget/hooks/useSessionKeyAuth.ts"),
       ],
     },
   });
@@ -553,7 +785,7 @@ async function main() {
     playwright: playwrightTool.version,
     vite: viteTool.version,
     node: process.version,
-    expected: MANIFEST,
+    expected: run,
     discovered: [],
     executed: [],
     passed: [],
@@ -583,7 +815,7 @@ async function main() {
       );
     }
 
-    for (const name of MANIFEST) {
+    for (const name of run) {
       const service = new Service();
       const contexts = [];
       const env = makeEnv({ browser, baseUrl, service, contexts });
@@ -630,8 +862,8 @@ async function main() {
 
   console.log(`REPORT ${JSON.stringify(report, null, 2)}`);
   const complete =
-    report.executed.length === MANIFEST.length &&
-    report.passed.length + report.failed.length + report.skipped.length === MANIFEST.length;
+    report.executed.length === run.length &&
+    report.passed.length + report.failed.length + report.skipped.length === run.length;
   if (!complete) {
     console.log("RESULT incomplete: not every manifest scenario ran");
     return 1;
@@ -639,11 +871,11 @@ async function main() {
   if (report.failed.length || report.skipped.length) {
     console.log(
       `RESULT ${report.failed.length} failed, ${report.skipped.length} skipped (a required skip fails) ` +
-        `of ${MANIFEST.length}`,
+        `of ${run.length}`,
     );
     return 1;
   }
-  console.log(`RESULT all ${MANIFEST.length} scenarios passed`);
+  console.log(`RESULT all ${run.length} scenarios passed`);
   return 0;
 }
 

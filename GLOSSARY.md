@@ -86,6 +86,10 @@ _Avoid_: app session, wallet account, session account
 A non-extractable key pair the widget creates in the App's browser storage for one App account; the private key never leaves the browser. Lost with the storage, and replaced by a new one, never restored.
 _Avoid_: session signer, ephemeral key, local key, delegated key
 
+**Session grant**:
+The wallet's consent, signed by the App account's root Signer, to one Session key on one chain: the App's policy rules, caps, paymaster and validity window it may act within, and the ZeroDev permission that enforces them. Given in the wallet's consent window, kept in the App's page only once its permission id verifies, and ended by a logout. Not an Auth scope, which widens what an Auth token says, not what a key may sign.
+_Avoid_: grant (alone), permission, session permission, delegation
+
 **Sign-in challenge**:
 A message the service mints for one origin and one address, which a user signs with an External wallet to prove control of it. Single-use.
 _Avoid_: nonce, SIWE message, signature request

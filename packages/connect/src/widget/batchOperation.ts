@@ -405,7 +405,10 @@ export type FluentBatchOperation = {
    * @throws `FluentAuthError` with `code` `consent_required` for the App account of the
    * experimental `sessionKeys` opt-in, whose execution is not available yet, before any Review,
    * estimate or request; `unsupported_host` instead when the browser cannot keep its session key
-   * durably.
+   * durably. A call the App's policy covers, with no Session grant kept, first opens the wallet's
+   * consent window, so call it inside the person's click: it rejects with `user_rejected`, whose
+   * `cause` is `4001`, when the person refuses or closes the window, `window_blocked` when the
+   * browser blocks it, and `opener_lost` when the browser cuts the window's link to the page.
    */
   execute: (options?: FluentBatchOperationExecuteOptions) => Promise<FluentExecuteResult>;
 };

@@ -52,6 +52,12 @@ export function useWidgetExecution(params: {
    * unless the Widget account is an External wallet; `null` with it off.
    */
   appAccountRefusal?: (() => Promise<Error>) | null;
+  /**
+   * With the session key opt-in, the error a Batch operation of the App account rejects with,
+   * given its calls; called inside `execute()` before any await, so a consent window it opens
+   * stays within the person's click. Without it, Batch operations reject as signatures do.
+   */
+  appAccountExecution?: ((calls: FluentBatchOperationInput["calls"]) => Promise<Error>) | null;
 }): FluentBatchApi {
   const {
     chain,
@@ -68,6 +74,7 @@ export function useWidgetExecution(params: {
     refreshBalances,
     track,
     appAccountRefusal = null,
+    appAccountExecution = null,
   } = params;
 
   // Waits for the receipts of an External wallet's transactions.
@@ -183,6 +190,7 @@ export function useWidgetExecution(params: {
   // Decided when the API is built, so an operation captured now keeps refusing after the account
   // changes: nothing it started on the App account reaches a Review, a Signer or a send.
   const refuseAppAccount = widgetAccount.type === "eoa" ? null : appAccountRefusal;
+  const refuseAppExecution = widgetAccount.type === "eoa" ? null : appAccountExecution;
   return useMemo<FluentBatchApi>(() => {
     const api: FluentBatchApi = {
       account: widgetAccount,
@@ -195,9 +203,17 @@ export function useWidgetExecution(params: {
     const refuse = async (): Promise<never> => {
       throw await refuseAppAccount();
     };
+    // Not an async function: the refusal starts in the caller's own task, inside its click.
+    const refuseExecution = (calls: FluentBatchOperationInput["calls"]): Promise<never> =>
+      (refuseAppExecution ? refuseAppExecution(calls) : refuseAppAccount()).then((error) => {
+        throw error;
+      });
     return {
       ...api,
-      createBatchOp: (input) => ({ ...createBatchOp(input), execute: refuse }),
+      createBatchOp: (input) => ({
+        ...createBatchOp(input),
+        execute: () => refuseExecution(input.calls),
+      }),
       signMessage: refuse,
       signTypedData: refuse,
     };
@@ -208,5 +224,6 @@ export function useWidgetExecution(params: {
     createBatchOp,
     signApi,
     refuseAppAccount,
+    refuseAppExecution,
   ]);
 }

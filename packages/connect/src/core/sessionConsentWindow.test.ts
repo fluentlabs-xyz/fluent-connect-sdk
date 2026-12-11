@@ -1,0 +1,367 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * The consent window's protocol, from the App's side: the window is opened before the call that
+ * opens it returns, so a click's user activation still holds; the wallet's version-1 `ready` is
+ * answered with one `consent_request` sent to the exact wallet origin; a result counts only from
+ * the window this request opened and the wallet origin; and the request settles once, removing
+ * every listener and timer it added.
+ *
+ * Fakes, at the browser boundary only: `window.open` answers a stand-in for the opened window
+ * (its `postMessage`, `close` and `closed`, which is all a cross-origin window exposes), or
+ * `null` as a popup blocker does; messages are `MessageEvent`s dispatched on `window` with the
+ * `origin` and `source` the browser would set. Time is Vitest's fake clock.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as consent from "./sessionConsentWindow";
+
+type Outcome = Awaited<ReturnType<typeof consent.openSessionConsent>["outcome"]>;
+
+const WALLET = "https://wallet.fixture.test";
+const HOSTILE = "https://hostile.fixture.test";
+const X = "0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296";
+const Y = "0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+const ACCOUNT = "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838";
+const REQUEST = {
+  app_id: "app_8908941315934a06b738c6804ce26132",
+  chain_id: 20994,
+  account: ACCOUNT,
+  session_pubkey: { x: X, y: Y },
+};
+const GRANT = { app_id: REQUEST.app_id, permission_id: "0xd41134e3" };
+const READY = { v: 1, type: "ready" };
+const GRANTED = { v: 1, type: "granted", grant: GRANT };
+const REFUSED = { v: 1, type: "refused", code: 4001 };
+
+/** What a cross-origin window exposes to its opener, recording what the App does with it. */
+class FakeWindow {
+  closed = false;
+  closeCalls = 0;
+  posted: Array<{ message: unknown; targetOrigin: unknown }> = [];
+  postMessage(message: unknown, targetOrigin: unknown) {
+    this.posted.push({ message, targetOrigin });
+  }
+  close() {
+    this.closeCalls += 1;
+    this.closed = true;
+  }
+}
+
+let opened: FakeWindow[];
+let openCalls: unknown[][];
+let blockNext: boolean;
+let messageListeners: number;
+
+function deliver(source: unknown, origin: string, data: unknown) {
+  window.dispatchEvent(new MessageEvent("message", { data, origin, source: source as Window }));
+}
+
+/** Opens a consent request and records when it settles. */
+function start(timeoutMs?: number, accept?: () => Promise<boolean>) {
+  const request = consent.openSessionConsent({
+    walletOrigin: WALLET,
+    request: REQUEST,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(accept ? { accept } : {}),
+  });
+  const state: { settled: Outcome | undefined; count: number } = { settled: undefined, count: 0 };
+  void request.outcome.then((outcome) => {
+    state.count += 1;
+    state.settled = outcome;
+  });
+  return { request, state, window: opened.at(-1) };
+}
+
+/** Runs every timer due within `ms` and the promise jobs they queue. */
+async function elapse(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  opened = [];
+  openCalls = [];
+  blockNext = false;
+  messageListeners = 0;
+  vi.spyOn(window, "open").mockImplementation((...args: unknown[]) => {
+    openCalls.push(args);
+    if (blockNext) return null;
+    const popup = new FakeWindow();
+    opened.push(popup);
+    return popup as unknown as Window;
+  });
+  const add = window.addEventListener.bind(window);
+  const remove = window.removeEventListener.bind(window);
+  vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+    if (type === "message") messageListeners += 1;
+    add(type, listener, options);
+  });
+  vi.spyOn(window, "removeEventListener").mockImplementation((type, listener, options) => {
+    if (type === "message") messageListeners -= 1;
+    remove(type, listener, options);
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Asserts the request left nothing behind: no message listener and no pending timer. */
+function expectCleanedUp() {
+  expect(messageListeners).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+}
+
+describe("openSessionConsent opening the window", () => {
+  it("calls window.open for the wallet's /consent before it returns", () => {
+    consent.openSessionConsent({ walletOrigin: WALLET, request: REQUEST });
+    expect(openCalls).toHaveLength(1);
+    const url = new URL(String(openCalls[0]?.[0]));
+    expect(url.origin).toBe(WALLET);
+    expect(url.pathname).toBe("/consent");
+  });
+
+  it("puts no public key coordinate and no account in the window's URL", () => {
+    consent.openSessionConsent({ walletOrigin: WALLET, request: REQUEST });
+    const url = String(openCalls[0]?.[0]).toLowerCase();
+    for (const secret of [X.slice(2), Y.slice(2), ACCOUNT.slice(2).toLowerCase()]) {
+      expect(url).not.toContain(secret);
+    }
+  });
+
+  it("never navigates the App's page", async () => {
+    const before = window.location.href;
+    const { state, window: popup } = start();
+    deliver(popup, WALLET, READY);
+    deliver(popup, WALLET, REFUSED);
+    await elapse(0);
+    expect(state.settled).toBeDefined();
+    expect(window.location.href).toBe(before);
+  });
+});
+
+describe("openSessionConsent binding the request to the opened window", () => {
+  it("answers a version-1 ready from the opened window and the wallet origin with one consent_request to that exact origin", () => {
+    const { window: popup } = start();
+    deliver(popup, WALLET, READY);
+    expect(popup?.posted).toEqual([
+      { message: { v: 1, type: "consent_request", ...REQUEST }, targetOrigin: WALLET },
+    ]);
+  });
+
+  it("answers nothing to a ready from another origin, another window or another version", () => {
+    const { window: popup } = start();
+    const other = new FakeWindow();
+    deliver(popup, HOSTILE, READY);
+    deliver(other, WALLET, READY);
+    deliver(popup, WALLET, { v: 2, type: "ready" });
+    deliver(popup, WALLET, "ready");
+    expect(popup?.posted).toEqual([]);
+    expect(other.posted).toEqual([]);
+  });
+
+  it("takes a granted result only from the opened window and the wallet origin, after its consent_request", async () => {
+    const { state, window: popup } = start();
+    deliver(popup, WALLET, GRANTED);
+    await elapse(0);
+    expect(state.settled, "a result before the consent_request is stale").toBeUndefined();
+    deliver(popup, WALLET, READY);
+    deliver(popup, HOSTILE, GRANTED);
+    deliver(new FakeWindow(), WALLET, GRANTED);
+    deliver(popup, WALLET, { v: 2, type: "granted", grant: GRANT });
+    deliver(popup, WALLET, { v: 1, type: "granted" });
+    await elapse(0);
+    expect(state.settled, "a forged or malformed result").toBeUndefined();
+    deliver(popup, WALLET, GRANTED);
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "granted", grant: GRANT });
+  });
+
+  it("ignores the window of a request it replaced", async () => {
+    const first = start();
+    deliver(first.window, WALLET, READY);
+    first.request.invalidate();
+    const second = start();
+    deliver(second.window, WALLET, READY);
+    deliver(first.window, WALLET, GRANTED);
+    await elapse(0);
+    expect(second.state.settled).toBeUndefined();
+    expect(first.state.settled).toEqual({ kind: "failed", reason: "invalidated" });
+    deliver(second.window, WALLET, GRANTED);
+    await elapse(0);
+    expect(second.state.settled).toEqual({ kind: "granted", grant: GRANT });
+  });
+});
+
+describe("openSessionConsent settling", () => {
+  it("settles a granted result once and leaves no listener or timer", async () => {
+    const { state, window: popup } = start();
+    deliver(popup, WALLET, READY);
+    deliver(popup, WALLET, GRANTED);
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "granted", grant: GRANT });
+    expectCleanedUp();
+    deliver(popup, WALLET, REFUSED);
+    if (popup) popup.closed = true;
+    await elapse(60_000);
+    expect(state.count).toBe(1);
+    expect(popup?.posted).toHaveLength(1);
+  });
+
+  it("settles the wallet's explicit refusal as 4001", async () => {
+    const { state, window: popup } = start();
+    deliver(popup, WALLET, READY);
+    deliver(popup, WALLET, REFUSED);
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "refused", code: 4001 });
+    expectCleanedUp();
+  });
+
+  it("settles a window closed after its ready as the same refusal 4001", async () => {
+    const { state, window: popup } = start();
+    deliver(popup, WALLET, READY);
+    if (popup) popup.closed = true;
+    await elapse(2_000);
+    expect(state.settled).toEqual({ kind: "refused", code: 4001 });
+    expectCleanedUp();
+  });
+
+  it("settles a window the person closes before any ready as the same refusal 4001", async () => {
+    const { state, window: popup } = start();
+    // Closed by hand some seconds after it opened, before the wallet page sent its ready. This
+    // case does not decide how a window whose opener the browser cut is told apart: that is
+    // observed in Chromium with a real COOP header (`consent-settle-coop-opener-lost`).
+    await elapse(5_000);
+    if (popup) popup.closed = true;
+    await elapse(2_000);
+    expect(state.settled).toEqual({ kind: "refused", code: 4001 });
+    expect(state.count).toBe(1);
+    expectCleanedUp();
+  });
+
+  it("accepts a valid result delivered as the window closes, and reports no refusal", async () => {
+    const { state, window: popup } = start();
+    deliver(popup, WALLET, READY);
+    if (popup) popup.closed = true;
+    deliver(popup, WALLET, GRANTED);
+    await elapse(2_000);
+    expect(state.settled).toEqual({ kind: "granted", grant: GRANT });
+    expect(state.count).toBe(1);
+    expectCleanedUp();
+  });
+
+  it("settles a blocked window as window_blocked, leaving nothing behind", async () => {
+    blockNext = true;
+    const { state } = start();
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "failed", reason: "window_blocked" });
+    expectCleanedUp();
+  });
+
+  it("times out after SESSION_CONSENT_TIMEOUT_MS, closing the window", async () => {
+    const { state, window: popup } = start();
+    deliver(popup, WALLET, READY);
+    await elapse(consent.SESSION_CONSENT_TIMEOUT_MS - 1);
+    expect(state.settled).toBeUndefined();
+    await elapse(1);
+    expect(state.settled).toEqual({ kind: "failed", reason: "timed_out" });
+    expect(popup?.closeCalls).toBeGreaterThan(0);
+    expectCleanedUp();
+  });
+
+  it("takes a shorter timeout when the caller names one", async () => {
+    const { state } = start(5_000);
+    await elapse(5_000);
+    expect(state.settled).toEqual({ kind: "failed", reason: "timed_out" });
+    expectCleanedUp();
+  });
+
+  it("settles an invalidated request, closes its window and drops a later result", async () => {
+    const { request, state, window: popup } = start();
+    deliver(popup, WALLET, READY);
+    request.invalidate();
+    deliver(popup, WALLET, GRANTED);
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "failed", reason: "invalidated" });
+    expect(state.count).toBe(1);
+    expect(popup?.closeCalls).toBeGreaterThan(0);
+    expectCleanedUp();
+  });
+});
+
+describe("openSessionConsent while the grant is being verified", () => {
+  /** A request whose granted result is under verification until the case gives the verdict. */
+  function startVerifying(timeoutMs?: number) {
+    const verdicts: Array<(ok: boolean) => void> = [];
+    const started = start(
+      timeoutMs,
+      () =>
+        new Promise<boolean>((resolve) => {
+          verdicts.push(resolve);
+        }),
+    );
+    deliver(started.window, WALLET, READY);
+    deliver(started.window, WALLET, GRANTED);
+    expect(verdicts).toHaveLength(1);
+    return { ...started, verdicts };
+  }
+
+  it("settles as granted once when the window closes before the grant verifies", async () => {
+    const { state, window: popup, verdicts } = startVerifying();
+    if (popup) popup.closed = true;
+    await elapse(60_000);
+    expect(state.settled, "the close waits for the verdict").toBeUndefined();
+    verdicts[0]?.(true);
+    await elapse(2_000);
+    expect(state.settled).toEqual({ kind: "granted", grant: GRANT });
+    expect(state.count).toBe(1);
+    expectCleanedUp();
+  });
+
+  it("settles as the refusal 4001 when the window closed and the grant does not verify", async () => {
+    const { state, window: popup, verdicts } = startVerifying();
+    if (popup) popup.closed = true;
+    await elapse(60_000);
+    verdicts[0]?.(false);
+    await elapse(2_000);
+    expect(state.settled).toEqual({ kind: "refused", code: 4001 });
+    expect(state.count).toBe(1);
+    expectCleanedUp();
+  });
+
+  it("waits for every grant under verification before the close settles", async () => {
+    const { state, window: popup, verdicts } = startVerifying();
+    deliver(popup, WALLET, GRANTED);
+    if (popup) popup.closed = true;
+    verdicts[0]?.(false);
+    await elapse(60_000);
+    expect(state.settled, "the second grant is still being verified").toBeUndefined();
+    verdicts[1]?.(true);
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "granted", grant: GRANT });
+    expectCleanedUp();
+  });
+
+  it("drops a verdict that arrives after the request was invalidated", async () => {
+    const { request, state, window: popup, verdicts } = startVerifying();
+    request.invalidate();
+    verdicts[0]?.(true);
+    await elapse(2_000);
+    expect(state.settled).toEqual({ kind: "failed", reason: "invalidated" });
+    expect(state.count).toBe(1);
+    expect(popup?.closeCalls).toBe(1);
+    expectCleanedUp();
+  });
+
+  it("drops a verdict that arrives after the request timed out", async () => {
+    const { state, verdicts } = startVerifying(5_000);
+    await elapse(5_000);
+    verdicts[0]?.(true);
+    await elapse(2_000);
+    expect(state.settled).toEqual({ kind: "failed", reason: "timed_out" });
+    expect(state.count).toBe(1);
+    expectCleanedUp();
+  });
+});
