@@ -171,11 +171,13 @@ function layered(node: Element) {
 }
 
 /**
- * Resolves once no finite animation is still running on the page and `locator`'s box has held
- * still across two animation frames, so geometry is read from the settled layout.
+ * Resolves once every font face the page has started loading has settled, no finite animation is
+ * still running on the page and `locator`'s box has held still across two animation frames, so
+ * geometry is read from the settled layout in its final type.
  */
 async function layoutSettled(locator: Locator): Promise<void> {
   await locator.evaluate(async (node) => {
+    await document.fonts.ready;
     const running = () =>
       document
         .getAnimations()
@@ -793,6 +795,32 @@ Then("the sign-in dialog is drawn to the {word} reference", async ({ page }, nam
     const footer = [...node.querySelectorAll("p")].find((element) =>
       element.textContent?.startsWith("Gasless transactions"),
     );
+    const consent = [...node.querySelectorAll("p")].find((element) =>
+      element.textContent?.startsWith("By continuing"),
+    );
+    const consentStyle = consent ? getComputedStyle(consent) : undefined;
+    // The reference face, from `widget-base.css` and the consent line's `text-[10px]`; never
+    // read from the page, so a change to the line's type cannot move its own expectation.
+    const referenceFont = '400 10px "Fluent Inter"';
+    // The consent line's width on one line, laid out by the page itself: a hidden copy that may
+    // not wrap, removed at once.
+    const unwrapped = consent?.cloneNode(true) as HTMLElement | undefined;
+    if (unwrapped && consent) {
+      Object.assign(unwrapped.style, {
+        position: "absolute",
+        visibility: "hidden",
+        whiteSpace: "nowrap",
+        width: "max-content",
+        margin: "0",
+      });
+      consent.after(unwrapped);
+    }
+    const consentUnwrapped = unwrapped?.getBoundingClientRect().width ?? Number.NaN;
+    unwrapped?.remove();
+    // The same text in the reference face, measured from the font's advances without the page.
+    const context = document.createElement("canvas").getContext("2d");
+    if (context) context.font = referenceFont;
+    const consentAdvance = context?.measureText(consent?.textContent ?? "").width ?? Number.NaN;
     const wallet = button("Connect with other wallets");
     return {
       dialog: box(node),
@@ -809,6 +837,30 @@ Then("the sign-in dialog is drawn to the {word} reference", async ({ page }, nam
       methods,
       footer: box(footer),
       footerInPanel: Boolean(panel && footer && panel.contains(footer)),
+      consent: {
+        box: box(consent),
+        type: consentStyle && {
+          fontWeight: consentStyle.fontWeight,
+          fontStyle: consentStyle.fontStyle,
+          fontSize: consentStyle.fontSize,
+          lineHeight: consentStyle.lineHeight,
+          letterSpacing: consentStyle.letterSpacing,
+          wordSpacing: consentStyle.wordSpacing,
+          textTransform: consentStyle.textTransform,
+          fontFeatureSettings: consentStyle.fontFeatureSettings,
+          fontVariationSettings: consentStyle.fontVariationSettings,
+        },
+        family: consentStyle?.fontFamily,
+        loaded:
+          Boolean(consent) &&
+          document.fonts.check(referenceFont, consent?.textContent ?? "") &&
+          [...document.fonts].some(
+            (face) =>
+              face.family.replaceAll('"', "") === "Fluent Inter" && face.status === "loaded",
+          ),
+        unwrapped: consentUnwrapped,
+        advance: consentAdvance,
+      },
       links: ["Terms of Use", "Privacy Policy"].map((text) => {
         const link = [...node.querySelectorAll("a")].find((a) => a.textContent === text);
         return { text, inPanel: Boolean(panel && link && panel.contains(link)) };
@@ -839,7 +891,32 @@ Then("the sign-in dialog is drawn to the {word} reference", async ({ page }, nam
   near(facts.badge.y + facts.badge.height / 2, facts.panel.y, "badge across the top edge");
   near(facts.panel.x - facts.dialog.x, 26, "panel inset");
   near(facts.panel.width, viewport.dialog - 52, "panel width");
-  near(facts.panel.height, 208, "panel height");
+  // The consent line spans the panel in the reference type, on one line when its text fits and
+  // balanced over two when not. On mobile the fit depends on the renderer: its text is within a
+  // pixel of the panel's width, and renderers round glyph advances differently.
+  expect(facts.consent.loaded, "the consent line's Inter is loaded").toBe(true);
+  expect(facts.consent.family).toMatch(/^"Fluent Inter",/);
+  expect(facts.consent.type).toEqual({
+    fontWeight: "400",
+    fontStyle: "normal",
+    fontSize: "10px",
+    lineHeight: "16px",
+    letterSpacing: "normal",
+    wordSpacing: "0px",
+    textTransform: "none",
+    fontFeatureSettings: "normal",
+    fontVariationSettings: "normal",
+  });
+  near(facts.consent.box.width, facts.panel.width, "consent width");
+  expect(
+    Math.abs(facts.consent.unwrapped - facts.consent.advance),
+    `consent line laid out ${facts.consent.unwrapped} against the reference face ${facts.consent.advance}`,
+  ).toBeLessThanOrEqual(1);
+  expect(facts.consent.unwrapped).toBeLessThanOrEqual(2 * facts.consent.box.width);
+  const consentLines = facts.consent.unwrapped <= facts.consent.box.width ? 1 : 2;
+  near(facts.consent.box.height, 16 * consentLines, "consent height");
+  // 208px with the consent on one line, each further line 16px more.
+  near(facts.panel.height, 192 + 16 * consentLines, "panel height");
   // The ring: the gradient border masked open behind the badge.
   expect(facts.ring).toContain("calc(50% - 60px)");
   expect(facts.ring).toContain("calc(50% + 60px)");
