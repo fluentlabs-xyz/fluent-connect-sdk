@@ -1,10 +1,7 @@
 name: ci
 
 on:
-  # Both triggers, because a pull request is checked against its own merge commit: two
-  # branches that are each green alone can still leave the base red once both have landed,
-  # and without the push trigger that only surfaces in the next unrelated pull request.
-  # main is the only integration branch, and a push to it publishes nothing (RELEASING.md).
+  # A pull request checks its merge commit; the push catches changes to main itself.
   push:
     branches: [main]
   pull_request:
@@ -18,99 +15,225 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [22, 24]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        # All history: the connect-ui artifact step reads its provenance sources at their upstream
-        # commit (packages/connect-ui/provenance.json), which a shallow checkout does not hold.
-        with:
-          fetch-depth: 0
-
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
-
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
           cache: pnpm
-
       - run: pnpm install --frozen-lockfile
+      - name: lint
+        run: pnpm run lint
 
-      # Three separate steps: the test step must not share the runner's CPU with
-      # the app builds, and the GitHub UI shows which phase failed.
+  check22:
+    name: check (22)
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-node-22-${{ hashFiles('pnpm-lock.yaml') }}-check-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-node-22-${{ hashFiles('pnpm-lock.yaml') }}-check-
+      - run: pnpm install --frozen-lockfile
       - name: build
         run: pnpm exec turbo run build
-
       - name: typecheck
         run: pnpm exec turbo run typecheck
-
       - name: test
         run: pnpm exec turbo run test
 
-      # Formatting and lint, package validation and the release workflow's own tests gate every
-      # pull request, so a release never finds out first. Once per pull request is enough: they
-      # read only the source, the package and the workflow files, not the Node version.
-      - name: lint
-        if: matrix.node == 24
-        run: pnpm run lint
+  node24:
+    name: node (24)
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-node-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-node-
+      - run: pnpm install --frozen-lockfile
+      - name: build
+        run: pnpm exec turbo run build
+      - name: typecheck
+        run: pnpm exec turbo run typecheck
+      - name: test
+        run: pnpm exec turbo run test
 
-      - name: lint:pack
-        if: matrix.node == 24
-        run: pnpm --filter @fluent.xyz/connect run lint:pack
-
-      # The stories as browser tests (apps/storybook/README.md): each story renders, runs its play
-      # function and its axe-core check in headless Chromium. Once per pull request is enough, and
-      # `turbo run test` above starts no browser.
+  stories:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-stories-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-stories-
+      - run: pnpm install --frozen-lockfile
+      - name: build
+        run: pnpm exec turbo run build --filter=app-storybook...
       - name: playwright chromium
-        if: matrix.node == 24
         run: pnpm --filter app-storybook exec playwright install --with-deps chromium
-
       - name: test:stories
-        if: matrix.node == 24
         run: pnpm --filter app-storybook run test:stories -- --coverage
 
-      # The session key scenarios (packages/connect/docs/session-keys-stage-2a.md) in the same
-      # headless Chromium against the built package: real IndexedDB, CryptoKey and storage faults
-      # that jsdom cannot give. A failed or skipped required scenario fails the step.
+  session-keys:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-session-keys-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-session-keys-
+      - run: pnpm install --frozen-lockfile
+      - name: build
+        run: pnpm exec turbo run build --filter=@fluent.xyz/connect...
+      - name: playwright chromium
+        run: pnpm --filter app-storybook exec playwright install --with-deps chromium
       - name: test:session-keys-browser
-        if: matrix.node == 24
-        run: pnpm --filter @fluent.xyz/connect run test:session-keys-browser
+        shell: bash
+        run: pnpm --filter @fluent.xyz/connect run test:session-keys-browser 2>&1 | tee session-key-browser.log
+      - name: session key logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: session-key-browser-logs
+          path: session-key-browser.log
+          if-no-files-found: warn
+          retention-days: 14
 
-      # The wallet presentation package as its consumers get it (docs/connect-ui.md): the packed
-      # tarball, its pin and dependency graph, and an external App that installs the tarball and
-      # runs it in the Chromium installed above.
+  connect-ui:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Artifact provenance reads upstream commits.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-connect-ui-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-connect-ui-
+      - run: pnpm install --frozen-lockfile
+      - name: build
+        run: pnpm exec turbo run build --filter=@fluent.xyz/connect-ui...
       - name: connect-ui lint:pack
-        if: matrix.node == 24
         run: pnpm --filter @fluent.xyz/connect-ui run lint:pack
-
       - name: connect-ui test:artifact
-        if: matrix.node == 24
         run: pnpm --filter @fluent.xyz/connect-ui run test:artifact
-
+      - name: playwright chromium
+        run: pnpm --filter app-storybook exec playwright install --with-deps chromium
       - name: connect-ui test:consumer-browser
-        if: matrix.node == 24
         run: pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser
 
-      # The widget in a real browser (apps/e2e-harness/README.md): the Gherkin scenarios against
-      # the production build, with Privy and every network host faked, so they need no secret and
-      # run on a pull request from a fork too. The Chromium the stories installed above serves
-      # them: both apps pin one Playwright version.
+  e2e:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-e2e-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-e2e-
+      - run: pnpm install --frozen-lockfile
+      - name: build
+        run: pnpm exec turbo run build --filter=app-e2e-harness...
+      - name: playwright chromium
+        run: pnpm --filter app-storybook exec playwright install --with-deps chromium
       - name: test:e2e
-        if: matrix.node == 24
         run: pnpm exec turbo run test:e2e --filter=app-e2e-harness
-
       - name: e2e report
-        if: failure() && matrix.node == 24
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: apps/e2e-harness/playwright-report
           retention-days: 14
 
+  package-and-release:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Release CI tests verify provenance against an upstream commit.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-package-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-package-
+      - run: pnpm install --frozen-lockfile
+      - name: build
+        run: pnpm exec turbo run build --filter=@fluent.xyz/connect...
+      - name: lint:pack
+        run: pnpm --filter @fluent.xyz/connect run lint:pack
       - name: test:release
-        if: matrix.node == 24
         run: pnpm run test:release
+
+  # Preserve the protected check name while making every parallel suite part of its result.
+  check24:
+    name: check (24)
+    if: always()
+    needs: [lint, check22, node24, stories, session-keys, connect-ui, e2e, package-and-release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: verify required jobs
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          NODE22_RESULT: ${{ needs.check22.result }}
+          NODE_RESULT: ${{ needs.node24.result }}
+          STORIES_RESULT: ${{ needs.stories.result }}
+          SESSION_KEYS_RESULT: ${{ needs.session-keys.result }}
+          CONNECT_UI_RESULT: ${{ needs.connect-ui.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          PACKAGE_RESULT: ${{ needs.package-and-release.result }}
+        run: node scripts/ci/check-results.mjs

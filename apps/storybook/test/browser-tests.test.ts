@@ -93,22 +93,20 @@ describe("the Playground story of each interactive primitive", () => {
 });
 
 describe("CI", () => {
-  type Step = { if?: string; run?: string };
+  type Step = { run?: string; uses?: string; with?: Record<string, unknown> };
   const workflow = record(
     parse(readFileSync(path.join(REPO_DIR, ".github/workflows/ci.yml"), "utf8")),
   );
-  const steps = Object.values(record(workflow.jobs)).flatMap(
-    (job) => (record(job).steps as Step[] | undefined) ?? [],
-  );
-  const onNode24 = (step: Step) => /matrix\.node\s*==\s*24/.test(step.if ?? "");
+  const steps = (record(record(workflow.jobs).stories).steps as Step[] | undefined) ?? [];
 
   it("installs Playwright Chromium on Node 24, then runs the stories with coverage", () => {
-    const install = steps.findIndex(
-      (step) => onNode24(step) && /playwright install\b.*\bchromium\b/.test(step.run ?? ""),
+    expect(
+      steps.find((step) => step.uses?.startsWith("actions/setup-node@"))?.with?.["node-version"],
+    ).toBe(24);
+    const install = steps.findIndex((step) =>
+      /playwright install\b.*\bchromium\b/.test(step.run ?? ""),
     );
-    const run = steps.findIndex(
-      (step) => onNode24(step) && step.run?.trim() === STORIES_WITH_COVERAGE,
-    );
+    const run = steps.findIndex((step) => step.run?.trim() === STORIES_WITH_COVERAGE);
     expect(install, "a Node 24 step installing Playwright Chromium").toBeGreaterThanOrEqual(0);
     expect(run, "a Node 24 step running the stories with coverage").toBeGreaterThan(install);
   });
