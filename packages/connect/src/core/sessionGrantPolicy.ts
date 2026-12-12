@@ -25,6 +25,7 @@ import {
   isAddress,
   keccak256,
   maxUint128,
+  maxUint256,
   parseAbiItem,
   toFunctionSelector,
   zeroAddress,
@@ -125,6 +126,7 @@ const isTime = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const isDecimal = (value: unknown): value is string =>
   typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value);
+const isAmount = (value: unknown) => isDecimal(value) && BigInt(value) <= maxUint256;
 const sameHex = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Returns the function a rule's `signature` names, or `null` when it does not parse. */
@@ -185,11 +187,44 @@ function readRule(value: unknown): SessionGrantRule | null {
   return rule;
 }
 
+/** Reports whether `value` is one entry of a policy's `token_caps`. */
+const isTokenCap = (value: unknown) =>
+  isRecord(value) &&
+  hasExactly(value, ["token", "symbol", "per_call", "per_period"]) &&
+  typeof value.token === "string" &&
+  isAddress(value.token, { strict: false }) &&
+  !sameHex(value.token, zeroAddress) &&
+  typeof value.symbol === "string" &&
+  isAmount(value.per_call) &&
+  isAmount(value.per_period);
+
 /** Narrows a policy, or answers `null` when any field is missing, extra or malformed. */
 function readPolicy(value: unknown): SessionGrantPolicy | null {
   if (!isRecord(value) || !hasExactly(value, POLICY_FIELDS)) return null;
-  const { rules, paymaster, permission_flag, valid_after, valid_until } = value;
+  const {
+    rules,
+    native_value_cap: nativeCap,
+    token_caps: tokenCaps,
+    period,
+    paymaster,
+    permission_flag,
+    valid_after,
+    valid_until,
+  } = value;
   if (!Array.isArray(rules) || rules.length === 0 || rules.some((rule) => !readRule(rule))) {
+    return null;
+  }
+  // The permission id covers neither the caps nor the period, so only this check refuses a bad one.
+  // The list is spread because `every` skips a hole.
+  if (
+    !isRecord(nativeCap) ||
+    !hasExactly(nativeCap, ["per_call", "per_period"]) ||
+    !isAmount(nativeCap.per_call) ||
+    !isAmount(nativeCap.per_period) ||
+    !Array.isArray(tokenCaps) ||
+    ![...tokenCaps].every(isTokenCap) ||
+    period !== "utc_day"
+  ) {
     return null;
   }
   if (
@@ -203,7 +238,7 @@ function readPolicy(value: unknown): SessionGrantPolicy | null {
   ) {
     return null;
   }
-  // Every field is checked above, or carried as signed data the permission id covers.
+  // Every field is checked above.
   return value as SessionGrantPolicy;
 }
 

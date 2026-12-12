@@ -372,3 +372,119 @@ describe("verifySessionGrant on a malformed grant", () => {
     await expect(verifySessionGrant(value, CONTEXT)).resolves.toBe(null);
   });
 });
+
+const CAP = { per_call: "0", per_period: "0" };
+const TOKEN_CAP = { token: BLEND, symbol: "BLEND", ...CAP };
+const MAX_UINT256 = (2n ** 256n - 1n).toString();
+
+/** The canonical grant with one policy field set to `value`, whatever its type. */
+const grantWithPolicy = (field: "native_value_cap" | "token_caps" | "period", value: unknown) => ({
+  ...GRANT,
+  policy: { ...GRANT.policy, [field]: value },
+});
+
+/** Values that are no canonical decimal within a uint256. */
+const BAD_AMOUNTS: Array<[string, unknown]> = [
+  ["null", null],
+  ["a number", 0],
+  ["a list", ["0"]],
+  ["an empty string", ""],
+  ["a negative", "-1"],
+  ["a plus sign", "+1"],
+  ["a fraction", "1.0"],
+  ["a leading zero", "01"],
+  ["an exponent", "1e3"],
+  ["hex", "0x1"],
+  ["a space", " 1"],
+  ["one more than a uint256 holds", (2n ** 256n).toString()],
+];
+
+// The permission id covers none of these fields, so each grant here keeps a matching one.
+describe("verifySessionGrant on the policy fields the permission id does not cover", () => {
+  it.each<[string, unknown]>([
+    ["null", null],
+    ["a string", "0"],
+    ["a list", [CAP]],
+    ["no amounts", {}],
+    ["no per_call", { per_period: "0" }],
+    ["no per_period", { per_call: "0" }],
+    ["an extra field", { ...CAP, per_year: "0" }],
+    ...BAD_AMOUNTS.flatMap(
+      ([name, amount]): Array<[string, unknown]> => [
+        [`a per_call of ${name}`, { ...CAP, per_call: amount }],
+        [`a per_period of ${name}`, { ...CAP, per_period: amount }],
+      ],
+    ),
+  ])("refuses a native_value_cap with %s", async (_name, value) => {
+    const grant = grantWithPolicy("native_value_cap", value);
+    await expect(verifySessionGrant(grant, CONTEXT)).resolves.toBe(null);
+  });
+
+  it.each<[string, unknown]>([
+    ["null", null],
+    ["a string", "BLEND"],
+    ["one cap outside a list", TOKEN_CAP],
+    ["a null cap", [null]],
+    ["a hole in the list", new Array(1)],
+    ["a list as a cap", [[TOKEN_CAP]]],
+    ["a malformed cap after a valid one", [TOKEN_CAP, {}]],
+    ["no token", [{ symbol: "BLEND", ...CAP }]],
+    ["no symbol", [{ token: BLEND, ...CAP }]],
+    ["no per_call", [{ token: BLEND, symbol: "BLEND", per_period: "0" }]],
+    ["no per_period", [{ token: BLEND, symbol: "BLEND", per_call: "0" }]],
+    ["an extra field", [{ ...TOKEN_CAP, decimals: 18 }]],
+    ["a null token", [{ ...TOKEN_CAP, token: null }]],
+    ["a token that is no address", [{ ...TOKEN_CAP, token: "BLEND" }]],
+    ["a token one digit short", [{ ...TOKEN_CAP, token: BLEND.slice(0, -1) }]],
+    ["the zero token", [{ ...TOKEN_CAP, token: ZERO }]],
+    ["a null symbol", [{ ...TOKEN_CAP, symbol: null }]],
+    ["a symbol that is a number", [{ ...TOKEN_CAP, symbol: 1 }]],
+    ...BAD_AMOUNTS.flatMap(
+      ([name, amount]): Array<[string, unknown]> => [
+        [`a per_call of ${name}`, [{ ...TOKEN_CAP, per_call: amount }]],
+        [`a per_period of ${name}`, [{ ...TOKEN_CAP, per_period: amount }]],
+      ],
+    ),
+  ])("refuses token_caps with %s", async (_name, value) => {
+    const grant = grantWithPolicy("token_caps", value);
+    await expect(verifySessionGrant(grant, CONTEXT)).resolves.toBe(null);
+  });
+
+  it.each([null, 1, "", "UTC_DAY", "utc_day ", "utc_week", ["utc_day"], {}])(
+    "refuses the period %j",
+    async (value) => {
+      const grant = grantWithPolicy("period", value);
+      await expect(verifySessionGrant(grant, CONTEXT)).resolves.toBe(null);
+    },
+  );
+
+  it.each<[string, "native_value_cap" | "token_caps", unknown]>([
+    [
+      "the largest uint256 as a native cap",
+      "native_value_cap",
+      { per_call: MAX_UINT256, per_period: MAX_UINT256 },
+    ],
+    [
+      "a native cap per call above the one per period",
+      "native_value_cap",
+      { per_call: "2", per_period: "1" },
+    ],
+    ["no token caps", "token_caps", []],
+    [
+      "the largest uint256 as a token cap",
+      "token_caps",
+      [{ ...TOKEN_CAP, per_call: MAX_UINT256, per_period: MAX_UINT256 }],
+    ],
+    [
+      "a token cap per call above the one per period",
+      "token_caps",
+      [{ ...TOKEN_CAP, per_call: "2", per_period: "1" }],
+    ],
+    ["an empty token symbol", "token_caps", [{ ...TOKEN_CAP, symbol: "" }]],
+    ["a token address in lower case", "token_caps", [{ ...TOKEN_CAP, token: BLEND.toLowerCase() }]],
+    ["two caps on one token", "token_caps", [TOKEN_CAP, TOKEN_CAP]],
+  ])("accepts %s and answers the grant unchanged", async (_name, field, value) => {
+    const grant = grantWithPolicy(field, value);
+    await expect(verifySessionGrant(grant, CONTEXT)).resolves.toEqual(grant);
+  });
+});

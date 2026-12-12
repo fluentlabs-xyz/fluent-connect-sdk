@@ -1322,7 +1322,11 @@ async function pendingRecoveryDropped(env: Env, kind: ContextChange) {
   await keepsNoGrant(page, `a grant answered after a ${kind} change is not kept`);
 }
 
-/** Logs in and waits until the widget has read the App's policy for its chain. */
+/**
+ * Logs in and waits until the widget has read the App's policy for its chain. The page's own
+ * Session grant recovery may still be out then: a scenario that counts or holds `GET /me/grant`
+ * awaits `recoveryFinished` first, or that recovery's lookup is taken for the one it waits for.
+ */
 async function connectWithPolicy(env: Env, page: Page) {
   await login(env, page);
   await awaitPolicyRead(env);
@@ -3426,6 +3430,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     const context = await env.newContext();
     const page = await openConsentApp(env, context);
     await connectWithPolicy(env, page);
+    await recoveryFinished(page);
     const accountId = String(await account(page));
     const pubkey = await currentKey(page, "after opt-in login");
     const mark = fallbackMark(env, page);
@@ -3578,6 +3583,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     const context = await env.newContext();
     const page = await openConsentApp(env, context);
     await connectWithPolicy(env, page);
+    await recoveryFinished(page);
     const accountId = String(await account(page));
     const pubkey = await currentKey(page, "after opt-in login");
     const grant = await walletGrant(env, accountId, pubkey);
@@ -3623,6 +3629,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     const context = await env.newContext();
     const page = await openConsentApp(env, context);
     await connectWithPolicy(env, page);
+    await recoveryFinished(page);
     const accountId = String(await account(page));
     const pubkey = await currentKey(page, "after opt-in login");
     const now = Math.floor(Date.now() / 1000);
@@ -3676,6 +3683,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     const context = await env.newContext({ storageFault: "grantRecordWritesFail" });
     const page = await openConsentApp(env, context);
     await connectWithPolicy(env, page);
+    await recoveryFinished(page);
     const accountId = String(await account(page));
     const pubkey = await currentKey(page, "after opt-in login");
     env.service.grants.set(grantKey(pubkey), liveGrant(await walletGrant(env, accountId, pubkey)));
@@ -3705,6 +3713,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     const context = await env.newContext();
     const page = await openConsentApp(env, context);
     await connectWithPolicy(env, page);
+    await recoveryFinished(page);
     const accountId = String(await account(page));
     const lost = await currentKey(page, "after opt-in login");
     env.service.grants.set(grantKey(lost), liveGrant(await walletGrant(env, accountId, lost)));
@@ -3741,6 +3750,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     const context = await env.newContext();
     const page = await openConsentApp(env, context);
     await connectWithPolicy(env, page);
+    await recoveryFinished(page);
     const accountId = String(await account(page));
     const pubkey = await currentKey(page, "after opt-in login");
     env.service.grants.set(grantKey(pubkey), liveGrant(await walletGrant(env, accountId, pubkey)));
@@ -3765,6 +3775,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     const context = await env.newContext();
     const tabA = await openConsentApp(env, context);
     await connectWithPolicy(env, tabA);
+    await recoveryFinished(tabA);
     const accountId = String(await account(tabA));
     const pubkey = await currentKey(tabA, "after opt-in login");
     env.service.grants.set(grantKey(pubkey), liveGrant(await walletGrant(env, accountId, pubkey)));
