@@ -75,7 +75,7 @@ describe("CI", () => {
       run?.jobs.find((job) => job.name === name)?.commands.map((command) => command.command);
     expect(commands("check (22)")).toEqual([
       "pnpm install --frozen-lockfile",
-      "pnpm exec turbo run build",
+      "pnpm exec turbo run build --concurrency=4",
       "pnpm exec turbo run typecheck",
       "pnpm exec turbo run test",
     ]);

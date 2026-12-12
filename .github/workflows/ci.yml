@@ -46,7 +46,7 @@ jobs:
           restore-keys: turbo-${{ runner.os }}-node-22-${{ hashFiles('pnpm-lock.yaml') }}-check-
       - run: pnpm install --frozen-lockfile
       - name: build
-        run: pnpm exec turbo run build
+        run: pnpm exec turbo run build --concurrency=4
       - name: typecheck
         run: pnpm exec turbo run typecheck
       - name: test
@@ -70,7 +70,7 @@ jobs:
           restore-keys: turbo-${{ runner.os }}-node-24-${{ hashFiles('pnpm-lock.yaml') }}-node-
       - run: pnpm install --frozen-lockfile
       - name: build
-        run: pnpm exec turbo run build
+        run: pnpm exec turbo run build --concurrency=4
       - name: typecheck
         run: pnpm exec turbo run typecheck
       - name: test
