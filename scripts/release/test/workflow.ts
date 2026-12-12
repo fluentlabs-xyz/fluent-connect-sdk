@@ -18,6 +18,7 @@
  * their dependents with the original commit and keeps the run's artifacts and the outputs of
  * the jobs it does not re-run; `upload-artifact@v4` refuses an existing name unless `overwrite`.
  */
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -751,21 +752,23 @@ export async function runWorkflow(
             }
             ok = code === 0;
           }
+        } else if (only === "node scripts/ci/check-results.mjs") {
+          job.commands.push({ command: only, manifestVersion: manifestVersion(workspace) });
+          const gate = spawnSync(
+            process.execPath,
+            [join(REPO_ROOT, "scripts/ci/check-results.mjs")],
+            {
+              env: { ...process.env, ...env },
+              encoding: "utf8",
+            },
+          );
+          job.log.push(...gate.stdout.trimEnd().split("\n"));
+          if (gate.stderr) job.log.push(...gate.stderr.trimEnd().split("\n"));
+          if (gate.error) job.log.push(String(gate.error));
+          ok = !world.failingCommands.has(only) && gate.status === 0;
         } else if (only && (CI_COMMANDS.includes(only) || VERIFY_COMMANDS.includes(only))) {
           job.commands.push({ command: only, manifestVersion: manifestVersion(workspace) });
-          ok =
-            !world.failingCommands.has(only) &&
-            (only !== "node scripts/ci/check-results.mjs" ||
-              [
-                "LINT_RESULT",
-                "NODE22_RESULT",
-                "NODE_RESULT",
-                "STORIES_RESULT",
-                "SESSION_KEYS_RESULT",
-                "CONNECT_UI_RESULT",
-                "E2E_RESULT",
-                "PACKAGE_RESULT",
-              ].every((name) => env[name] === "success"));
+          ok = !world.failingCommands.has(only);
         } else if (only && NPM_SETUP.test(only)) {
           job.commands.push({ command: only, manifestVersion: manifestVersion(workspace) });
         } else {

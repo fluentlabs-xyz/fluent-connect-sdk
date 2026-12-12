@@ -112,6 +112,27 @@ describe("CI", () => {
   });
 });
 
+describe("Turbo inputs", () => {
+  const config = JSON.parse(readFileSync(path.join(APP_DIR, "turbo.json"), "utf8")) as {
+    tasks?: Record<string, { inputs?: string[] }>;
+  };
+
+  it.each(["build", "test", "typecheck"])("%s changes when aliased source changes", (task) => {
+    expect(config.tasks?.[task]?.inputs).toEqual(
+      expect.arrayContaining([
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/connect/src/**",
+        "$TURBO_ROOT$/packages/connect-sdk/src/**",
+        "$TURBO_ROOT$/packages/registry/src/**",
+      ]),
+    );
+  });
+
+  it("reruns tests when the CI workflow changes", () => {
+    expect(config.tasks?.test?.inputs).toContain("$TURBO_ROOT$/.github/workflows/ci.yml");
+  });
+});
+
 describe("the README", () => {
   it("says how to run the stories as browser tests locally and what CI runs", () => {
     expect(README).toContain("pnpm --filter app-storybook run test:stories");

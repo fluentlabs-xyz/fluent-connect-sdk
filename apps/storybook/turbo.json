@@ -3,7 +3,30 @@
   "extends": ["//"],
   "tasks": {
     "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/connect/src/**",
+        "$TURBO_ROOT$/packages/connect-sdk/src/**",
+        "$TURBO_ROOT$/packages/registry/src/**"
+      ],
       "outputs": ["storybook-static/**"]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/connect/src/**",
+        "$TURBO_ROOT$/packages/connect-sdk/src/**",
+        "$TURBO_ROOT$/packages/registry/src/**",
+        "$TURBO_ROOT$/.github/workflows/ci.yml"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/connect/src/**",
+        "$TURBO_ROOT$/packages/connect-sdk/src/**",
+        "$TURBO_ROOT$/packages/registry/src/**"
+      ]
     }
   }
 }

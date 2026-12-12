@@ -3,9 +3,11 @@
  *
  * Fakes: the registry, Git tags and Releases, and deployment approvals (`test/fakes.ts`).
  */
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { A, createWorld, LATEST } from "./test/fixtures.ts";
-import { runEvent, type WorkflowEvent } from "./test/workflow.ts";
+import { REPO_ROOT, runEvent, type WorkflowEvent } from "./test/workflow.ts";
 
 const events: Array<[string, WorkflowEvent]> = [
   ["pull request", { name: "pull_request", ref: "refs/heads/main", sha: A }],
@@ -32,6 +34,26 @@ async function observe(event: WorkflowEvent, failingCommand?: string) {
   return { world, run: runs[0] };
 }
 
+function runGate(changed?: { name: string; result: string | undefined }) {
+  const env = { ...process.env };
+  for (const name of [
+    "LINT_RESULT",
+    "NODE22_RESULT",
+    "NODE_RESULT",
+    "STORIES_RESULT",
+    "SESSION_KEYS_RESULT",
+    "CONNECT_UI_RESULT",
+    "E2E_RESULT",
+    "PACKAGE_RESULT",
+  ]) {
+    env[name] = name === changed?.name ? changed.result : "success";
+  }
+  return spawnSync(process.execPath, [join(REPO_ROOT, "scripts/ci/check-results.mjs")], {
+    env,
+    encoding: "utf8",
+  });
+}
+
 describe("CI", () => {
   it.each(events)("runs every required job on a %s", async (_, event) => {
     const { world, run } = await observe(event);
@@ -45,6 +67,9 @@ describe("CI", () => {
     }
     expect(world.trace).toEqual([]);
     expect(run?.approvals).toEqual([]);
+    expect(run?.jobs.find((job) => job.name === "check (24)")?.log).toContain(
+      "LINT_RESULT: success",
+    );
 
     const commands = (name: string) =>
       run?.jobs.find((job) => job.name === name)?.commands.map((command) => command.command);
@@ -75,6 +100,31 @@ describe("CI", () => {
         "pnpm run test:release",
       ]),
     );
+  });
+
+  it("accepts the actual gate script when every required result succeeds", () => {
+    const result = runGate();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("PACKAGE_RESULT: success");
+  });
+
+  it("rejects every failed, skipped, cancelled, or missing required result", () => {
+    for (const name of [
+      "LINT_RESULT",
+      "NODE22_RESULT",
+      "NODE_RESULT",
+      "STORIES_RESULT",
+      "SESSION_KEYS_RESULT",
+      "CONNECT_UI_RESULT",
+      "E2E_RESULT",
+      "PACKAGE_RESULT",
+    ]) {
+      for (const result of ["failure", "skipped", "cancelled", undefined]) {
+        const run = runGate({ name, result });
+        expect(run.status, `${name}: ${result ?? "missing"}`).toBe(1);
+        expect(run.stdout).toContain(`${name}: ${result ?? "missing"}`);
+      }
+    }
   });
 
   it.each([
