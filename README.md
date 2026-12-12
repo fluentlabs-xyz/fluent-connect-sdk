@@ -2,6 +2,10 @@
 
 Frontend SDK and demos for Fluent Connect.
 
+Development and the published packages support Node.js 22 and 24. Use pnpm 9.15.4.
+CI runs the build, typecheck and unit tests on both Node versions; browser suites and package
+checks run on Node 24.
+
 The public integration path is Direct login:
 
 - third-party apps render the SDK widget, and Fluent's sign-in dialog opens inside their own page

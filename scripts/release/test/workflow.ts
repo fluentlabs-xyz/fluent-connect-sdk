@@ -18,6 +18,7 @@
  * their dependents with the original commit and keeps the run's artifacts and the outputs of
  * the jobs it does not re-run; `upload-artifact@v4` refuses an existing name unless `overwrite`.
  */
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -50,19 +51,24 @@ const MANIFEST = "packages/connect/package.json";
 
 export const CI_COMMANDS = [
   "pnpm install --frozen-lockfile",
-  "pnpm exec turbo run build",
+  "pnpm exec turbo run build --concurrency=4",
   "pnpm exec turbo run typecheck",
   "pnpm exec turbo run test",
   "pnpm run lint",
   "pnpm --filter @fluent.xyz/connect run lint:pack",
   "pnpm --filter app-storybook exec playwright install --with-deps chromium",
   "pnpm --filter app-storybook run test:stories -- --coverage",
-  "pnpm --filter @fluent.xyz/connect run test:session-keys-browser",
+  "pnpm --filter @fluent.xyz/connect run test:session-keys-browser 2>&1 | tee session-key-browser.log",
   "pnpm --filter @fluent.xyz/connect-ui run lint:pack",
   "pnpm --filter @fluent.xyz/connect-ui run test:artifact",
   "pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser",
   "pnpm exec turbo run test:e2e --filter=app-e2e-harness",
   "pnpm run test:release",
+  "pnpm exec turbo run build --filter=app-storybook...",
+  "pnpm exec turbo run build --filter=@fluent.xyz/connect...",
+  "pnpm exec turbo run build --filter=@fluent.xyz/connect-ui...",
+  "pnpm exec turbo run build --filter=app-e2e-harness...",
+  "node scripts/ci/check-results.mjs",
 ];
 
 export const VERIFY_COMMANDS = [
@@ -588,12 +594,14 @@ export async function runWorkflow(
       if (!condition(step.if, context, stepStatus)) continue;
       const outputs: Record<string, string> = {};
       let ok = true;
-      const withArgs = Object.fromEntries(
-        Object.entries<unknown>(step.with ?? {}).map(([key, value]) => [
-          key,
-          interpolate(value, context, stepStatus),
-        ]),
-      );
+      const withArgs = step.uses?.startsWith("actions/cache@")
+        ? {}
+        : Object.fromEntries(
+            Object.entries<unknown>(step.with ?? {}).map(([key, value]) => [
+              key,
+              interpolate(value, context, stepStatus),
+            ]),
+          );
 
       if (typeof step.uses === "string") {
         const action = step.uses.split("@")[0];
@@ -661,7 +669,9 @@ export async function runWorkflow(
               writeFileSync(join(root, rel), bytes);
             }
           }
-        } else if (!["pnpm/action-setup", "actions/setup-node"].includes(action ?? "")) {
+        } else if (
+          !["pnpm/action-setup", "actions/setup-node", "actions/cache"].includes(action ?? "")
+        ) {
           job.unsupported.push(`uses: ${step.uses}`);
         }
       } else if (typeof step.run === "string") {
@@ -742,6 +752,20 @@ export async function runWorkflow(
             }
             ok = code === 0;
           }
+        } else if (only === "node scripts/ci/check-results.mjs") {
+          job.commands.push({ command: only, manifestVersion: manifestVersion(workspace) });
+          const gate = spawnSync(
+            process.execPath,
+            [join(REPO_ROOT, "scripts/ci/check-results.mjs")],
+            {
+              env: { ...process.env, ...env },
+              encoding: "utf8",
+            },
+          );
+          job.log.push(...gate.stdout.trimEnd().split("\n"));
+          if (gate.stderr) job.log.push(...gate.stderr.trimEnd().split("\n"));
+          if (gate.error) job.log.push(String(gate.error));
+          ok = !world.failingCommands.has(only) && gate.status === 0;
         } else if (only && (CI_COMMANDS.includes(only) || VERIFY_COMMANDS.includes(only))) {
           job.commands.push({ command: only, manifestVersion: manifestVersion(workspace) });
           ok = !world.failingCommands.has(only);

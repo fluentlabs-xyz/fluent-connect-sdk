@@ -52,7 +52,7 @@
     "clean": "rm -rf dist"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^22 || ^24"
   },
   "peerDependencies": {
     "react": ">=18.0.0",

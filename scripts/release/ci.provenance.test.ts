@@ -1,7 +1,7 @@
 /**
  * The history CI's checkout leaves behind, measured with real Git: `packages/connect-ui`'s
  * artifact step reads the provenance sources at their upstream commit (`provenance.json`), so the
- * CI job's `actions/checkout` must fetch all history (`fetch-depth: 0`), not a shallow slice. The checkout's `fetch-depth`, read from the
+ * CI artifact job's `actions/checkout` must fetch all history (`fetch-depth: 0`). The checkout's `fetch-depth`, read from the
  * actual `ci.yml`, drives a fetch of this repository's `HEAD` over `file://` into an empty
  * repository, the way the action fetches a commit; each recorded source digest is then read
  * back from that fetch. A depth-1 fetch of the same commit is the negative control.
@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { CI_COMMANDS, REPO_ROOT, readWorkflow, type WorkflowStep } from "./test/workflow.ts";
+import { REPO_ROOT, readWorkflow, type WorkflowStep } from "./test/workflow.ts";
 
 /** The commit `@fluent.xyz/connect-ui` is derived from. */
 const UPSTREAM_COMMIT = "36ca5d50d433ec4049107a967b1c612992df8d05";
@@ -52,7 +52,7 @@ function head(): string {
 }
 
 function ciSteps(): WorkflowStep[] {
-  return readWorkflow("ci.yml").jobs?.check?.steps ?? [];
+  return readWorkflow("ci.yml").jobs?.["connect-ui"]?.steps ?? [];
 }
 
 function checkoutStep(): WorkflowStep {
@@ -118,7 +118,7 @@ describe("provenance record", () => {
 });
 
 describe("CI checkout", () => {
-  it("is the one pinned checkout, the job's first step, with fetch-depth 0 as its only input", () => {
+  it("starts the artifact job with a pinned full-history checkout", () => {
     const steps = ciSteps();
     expect(
       steps.filter((candidate) => candidate.uses?.split("@")[0] === "actions/checkout"),
@@ -127,11 +127,18 @@ describe("CI checkout", () => {
     expect(steps[0]?.with).toEqual({ "fetch-depth": 0 });
   });
 
-  it("leaves the job's commands and their order as the CI simulator expects them", () => {
+  it("starts the release tests with a pinned full-history checkout", () => {
+    const steps = readWorkflow("ci.yml").jobs?.["package-and-release"]?.steps ?? [];
+    expect(steps[0]?.uses).toBe(CHECKOUT);
+    expect(steps[0]?.with).toEqual({ "fetch-depth": 0 });
+  });
+
+  it("runs the artifact and consumer checks after the full-history checkout", () => {
     const commands = ciSteps()
       .map((step) => step.run)
       .filter((run): run is string => typeof run === "string");
-    expect(commands).toEqual(CI_COMMANDS);
+    expect(commands).toContain("pnpm --filter @fluent.xyz/connect-ui run test:artifact");
+    expect(commands).toContain("pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser");
   });
 
   it("fetches all history, so the upstream commit is in the checkout", () => {

@@ -28,7 +28,7 @@ import {
 
 /** What the consumer's install of the package depends on; a tarball that changes it is refused. */
 const INSTALL_CONTRACT = {
-  engines: { node: ">=20" },
+  engines: { node: "^22 || ^24" },
   peerDependencies: { react: ">=18.0.0", "react-dom": ">=18.0.0" },
   dependencies: {
     "@base-ui/react": "^1.6.0",

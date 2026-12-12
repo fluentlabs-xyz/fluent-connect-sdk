@@ -15,8 +15,8 @@ term wins over any other word for its concept.
 
 ## Done means green
 
-`.github/workflows/ci.yml` runs the first three on Node 22 and 24, and `pnpm run lint` on
-Node 24:
+`.github/workflows/ci.yml` runs the first three on supported Node 22 and 24. The Node 24
+lint job finishes before the browser and package jobs start:
 
 ```bash
 pnpm exec turbo run build
@@ -31,7 +31,7 @@ reason specific to the line it covers.
 `pnpm run lint:fix` formats the repository and applies the lint fixes Biome marks safe; it never
 applies an unsafe one.
 
-On Node 24, CI also runs the widget's Gherkin scenarios in a browser
+On Node 24, CI also runs the widget's Gherkin scenarios in a separate browser job
 (`apps/e2e-harness/README.md`):
 
 ```bash
