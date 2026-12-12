@@ -11,8 +11,9 @@ login. The widget redeems the code for the App account's Auth token, keeps a Ses
 account in the browser, and renews and ends the App's session itself. The terms are defined in
 [concepts.md](concepts.md) and the repository's glossary.
 
-This stage covers the login and the credentials only. The App account cannot execute or sign
-yet: see [the incomplete execution gate](#the-incomplete-execution-gate).
+This stage covers the login, the credentials and the Session grant: the wallet's consent to the
+session key, which a covered call asks for in [the consent window](#the-consent-window). The App
+account cannot execute or sign yet: see [the incomplete execution gate](#the-incomplete-execution-gate).
 
 ## Turn the opt-in on
 
@@ -164,13 +165,126 @@ refresh credential, and rejects with `unsupported_host`.
 
 ## The incomplete execution gate
 
-The App account is shown as connected, but `widget.account.executionReady` stays `false`: its
-Session key has no grant yet, and this stage has no consent step to ask for one. So
+The App account is shown as connected, but `widget.account.executionReady` stays `false`: this
+stage obtains and keeps a Session grant, and does not execute with it. So
 `createBatchOp(...).execute()`, `signMessage()` and `signTypedData()` reject with
 `FluentAuthError` `consent_required` (or `unsupported_host`, as above) before any Review, gas
-estimate, Sponsorship request or wallet window, in Prompt mode and in Silent mode alike. An
-operation created before a logout keeps refusing after it. Nothing is routed to Direct login's
-signing instead.
+estimate, Sponsorship request or root signing, in Prompt mode and in Silent mode alike:
+`execute({ confirmation: "silent" })` and `execute({ confirmation: "prompt" })` both reject. A
+call the App's policy covers, with no grant kept, first opens [the consent window](#the-consent-window)
+and still rejects with `consent_required` once the grant is kept; with a grant kept it opens no
+window and rejects with `consent_required` at once. An operation created before a logout, or
+before the grant was kept, keeps refusing after it. Nothing is routed to Direct login's signing
+or to a redirect instead.
 
 An External wallet connected with the opt-in on is the Widget account as usual, and executes and
-signs as without the opt-in ([errors.md](errors.md#fluentautherror)).
+signs as without the opt-in, with no consent window ([errors.md](errors.md#fluentautherror)).
+
+## The consent window
+
+Once the App account is connected, the widget reads the App's policy from
+`GET /wallet/apps/{app_id}?chain_id=` (see [the testnet configuration](#the-testnet-configuration-for-consent)).
+A `createBatchOp(...).execute()` whose every call that policy covers, while no Session grant is
+kept for the session key, opens the wallet's consent page, the `/consent` path of the origin of
+`walletLoginUrl`, with `window.open` before `execute()` returns: call it inside the person's click,
+before any `await`, or the browser blocks the window. No URL of the window names the session key
+or the account. A login, a call the policy does not cover, and `signMessage()` or
+`signTypedData()` open no window.
+
+The window and the App page exchange version-1 messages with `postMessage` (the A.4 contract):
+
+1. The wallet page sends `{ "v": 1, "type": "ready" }` to its opener.
+2. The App page answers that window once, with `targetOrigin` set to the wallet origin:
+   `{ "v": 1, "type": "consent_request", "app_id", "chain_id", "account", "session_pubkey": { "x", "y" } }`.
+3. The wallet answers `{ "v": 1, "type": "granted", "grant": { … } }` with the Session grant, or
+   `{ "v": 1, "type": "refused", "code": 4001 }`.
+
+A message counts only when it comes from the window this request opened and from the wallet
+origin: a message from another frame, another origin or a window a later click replaced is
+ignored. A `granted` grant is kept only once it verifies (see [the Session grant](#the-session-grant));
+one that does not is ignored and the window stays open. A request settles once, removes its
+listener and timers, and closes its window when it ends early.
+
+How each outcome reaches the App, from the `execute()` that opened the window:
+
+| What happened | `execute()` rejects with | What the person sees |
+| --- | --- | --- |
+| The wallet granted, and the grant verified and was kept | `consent_required` (this stage does not execute) | The window closes as the wallet leaves it |
+| The wallet refused, or the person closed the window | `user_rejected`, with `cause` `4001` | Nothing more |
+| The browser blocked the window | `window_blocked` | A notice with "Click to continue", whose click opens the window again |
+| The browser cut the window's link to the App page | `opener_lost` | Nothing more; the message names `same-origin-allow-popups` |
+| The browser cannot keep a session key | `unsupported_host` | A notice with "Open in browser", whose click opens the page in a new browser tab |
+| No answer within ten minutes, or the session changed | `consent_required` | The window closes |
+
+`opener_lost` is how a page served with `Cross-Origin-Opener-Policy: same-origin` fails: the
+browser severs the window from its opener, so no message can reach the App. Serve the App page
+with `Cross-Origin-Opener-Policy: same-origin-allow-popups` (or none). The widget tells it from
+a person closing the window by its timing: a window that reads closed within about a second of
+opening, before its `ready`, lost its opener; one closed later is a refusal.
+
+A logout, or a change of the App, the network, the account or the session key, in this tab or
+another, while the window is open settles the call without success, closes the window and keeps
+nothing it returns; a "Click to continue" offered before the change opens nothing after it. No outcome falls back to a
+redirect, a wallet login or root signing.
+
+## The Session grant
+
+A Session grant is the wallet's consent to one session key: what the App account lets it do, on
+which chain, and until when. The wallet sends its twelve fields (the A.5 contract):
+
+| Field | What it holds |
+| --- | --- |
+| `app_id` | The App the grant is for |
+| `app_origin` | The App page origin the wallet saw; it must be this page's origin |
+| `chain_id` | The chain the grant is for |
+| `account` | The App account |
+| `session_pubkey` | The session key, `{ "x", "y" }` |
+| `revision` | The App's policy revision the grant was made under |
+| `policy` | The rules, the native value and token caps, the `period`, the `paymaster`, the `permission_flag` and the `valid_after`/`valid_until` window |
+| `permission_id` | The ZeroDev permission id of the policy and the session key |
+| `enable_signature` | The root signature that enables the permission |
+| `init_code` | The account's init code, or `0x` once deployed |
+| `action` | The executor action the permission runs |
+| `validity` | `valid_after` and `valid_until`, the policy's window |
+
+The widget keeps a grant, from the window or from recovery, only when it names this App, this
+page's origin, this chain, this App account and this session key, is valid now, carries exactly
+these fields, and its `permission_id` is the id the installed `@zerodev/permissions` derives from
+its policy and the session key with the `NOT_FOR_VALIDATE_SIG` flag: a changed rule, value,
+expiry, paymaster or flag, another id, key or account, a missing paymaster pin, or any extra
+field is refused. The policy's contracts are those of the App's `module_manifest`, the pinned
+ZeroDev and Kernel modules of the chain.
+
+The kept grant is stored in `localStorage` with the known grant record of the App account on its
+chain, which a logout removes, as does a login that replaces the session.
+
+## Recovering a lost Session grant
+
+When the window's answer is lost (the tab closed or reloaded before it arrived), the grant still
+lives at the service. A restored session whose key has no kept grant, while the App's policy is
+active, reads it back with the App's Auth token: `GET /me/grant?chain_id=<chainId>&pubkey=<0x04…>`,
+for the session key this browser still holds. A live and usable answer is verified as above and
+kept; an absent, ended, expired or unusable one, or one that does not verify, is not, and the next
+covered call opens the consent window again. A session key the browser lost is never looked up:
+its replacement has no grant, and asks again. A logout, or a change of the App, the
+network, the account or the session key while the lookup is in flight keeps nothing it returns, and a grant `localStorage` refuses to store is not kept either.
+Until this stage executes, a kept grant still leaves every call with `consent_required`.
+
+A logout ends the kept grant at the service with `DELETE /me/grant?chain_id=<chainId>&pubkey=<0x04…>`
+before it revokes the refresh credential (see [renewal and logout failures](#renewal-and-logout-failures)).
+
+## The testnet configuration for consent
+
+Consent runs on Fluent testnet, chain `20994`. It needs the App registered at
+fluent-connect-service with session keys on: `GET /wallet/apps/{app_id}?chain_id=20994` answers
+the App's `origins`, `session_keys: true`, an active `policy_revision` (its `rules`, caps,
+`period`, `max_grant_lifetime_seconds` and `paymaster`) and the chain's `module_manifest`. The
+App page origin must be one of its `origins`, and `walletLoginUrl` must point at the wallet whose
+`/consent` page answers. With no such App, or no active revision, no call is covered and every
+call rejects with `consent_required` without a window.
+
+No Session grant is ready for use on a chain yet. Before one is, the SDK requires every module of
+the `module_manifest` to match, by address, `code_hash` and `source_commit`, a table of reviewed
+modules the SDK pins for that chain. The table ships empty: the owner's reviewed values for each
+module are required before chain use, and neither the service's manifest nor the presence of code
+at an address replaces them.

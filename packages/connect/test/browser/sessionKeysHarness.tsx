@@ -5,6 +5,17 @@
  * does, with the config the runner injects as `window.__HARNESS__` before any script runs, and
  * exposes the public render context to the scenarios as `window.__harness`. It implements no
  * part of the SDK: every call below is a public call an App can make.
+ *
+ * The buttons below the widget make a Batch operation from a real click, as an App's button
+ * does: a scenario clicks them through the browser, so the call runs inside the click's user
+ * activation. Each click appends `click:start` and `click:end` to `window.__trace` around the
+ * synchronous part of the call, and its settled result to `window.__harness.clicks()`.
+ *
+ * `setConfig` renders the same widget again with a changed config, as an App does. The public
+ * config derives the chain and the service from one `network`, so no App can change only one of
+ * them: for that, a page whose config names `hook` renders the widget's own session hook from
+ * source instead of the widget, with the settings the scenario gives, and the same buttons call
+ * its `refuseExecution`.
  */
 import "@fluent.xyz/connect/styles.css";
 import {
@@ -12,7 +23,7 @@ import {
   type FluentWidgetConfig,
   type FluentWidgetRenderContext,
 } from "@fluent.xyz/connect";
-import { Component, type ReactNode, StrictMode } from "react";
+import { Component, type ReactNode, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 type HarnessConfig = {
@@ -20,17 +31,36 @@ type HarnessConfig = {
   /** How many widget instances the page mounts; the first one answers the calls below. */
   instances?: number;
   strict?: boolean;
+  /** Sends the widget's debug diagnostics to the console. */
+  debugLogging?: boolean;
+  /** Renders the session hook of this source module, with these settings, and no widget. */
+  hook?: { module: string; logger: string; settings: Record<string, unknown> };
+};
+
+/** The parts of the session hook the probe page drives. */
+type HookAuth = {
+  restored: boolean;
+  account: string | undefined;
+  refuseExecution: (calls: unknown) => Promise<Error>;
 };
 
 /** A settled public call: its value, or the error's name, code and message. */
 type Settled =
   | { ok: true; value: unknown }
-  | { ok: false; pending?: true; name?: string; code?: unknown; message?: string };
+  | {
+      ok: false;
+      pending?: true;
+      name?: string;
+      code?: unknown;
+      message?: string;
+      cause?: unknown;
+    };
 
 declare global {
   interface Window {
     __HARNESS__: HarnessConfig;
     __harness: Record<string, unknown>;
+    __trace?: unknown[];
   }
 }
 
@@ -41,6 +71,9 @@ let renderError: string | null = null;
 let captured: { execute: () => Promise<unknown> } | null = null;
 
 const CALL = { to: "0x000000000000000000000000000000000000dEaD", value: 0n, data: "0x" } as const;
+/** The testnet BLEND token and its staking vault: the two targets of the demo App's policy. */
+const BLEND = "0x83Fed707A8dDDC2535aE591CF19fB6C91D542D8E";
+const ST_BLEND = "0xcd78874E6625557C3C50891969ac1040DE26E097";
 const TYPED_DATA = {
   domain: { name: "Harness", version: "1", chainId: 20994 },
   types: { Note: [{ name: "text", type: "string" }] },
@@ -58,13 +91,95 @@ async function settle(run: () => Promise<unknown>): Promise<Settled> {
     try {
       return { ok: true, value: await run() };
     } catch (error) {
-      const err = error as { name?: string; code?: unknown; message?: string };
-      return { ok: false, name: err?.name, code: err?.code, message: err?.message };
+      return failure(error);
     }
   })();
   const winner = await Promise.race([result, pending]);
   clearTimeout(timer);
   return winner;
+}
+
+/** A rejection as the scenarios read it: the error's name, code, message and cause. */
+function failure(error: unknown): Settled {
+  const err = error as { name?: string; code?: unknown; message?: string; cause?: unknown };
+  return { ok: false, name: err?.name, code: err?.code, message: err?.message, cause: err?.cause };
+}
+
+const trace = (event: unknown) => {
+  window.__trace ??= [];
+  window.__trace.push(event);
+};
+
+const clicks: Settled[] = [];
+
+/** One 32-byte ABI word of an address. */
+const word = (address: string) => address.slice(2).toLowerCase().padStart(64, "0");
+const ZERO_WORD = "0".repeat(64);
+
+/** The calls each button makes for the connected account. */
+const BUTTON_CALLS = {
+  // `transfer(account, 0)` on BLEND and `deposit(0, account)` on stBlend: covered by the policy.
+  transfer: (account: string) => [
+    { to: BLEND, value: 0n, data: `0xa9059cbb${word(account)}${ZERO_WORD}` },
+  ],
+  deposit: (account: string) => [
+    { to: ST_BLEND, value: 0n, data: `0x6e553f65${ZERO_WORD}${word(account)}` },
+  ],
+  uncovered: () => [CALL],
+} as const;
+
+/** Makes and executes a Batch operation within the click that runs this, recording its result. */
+function clickExecute(kind: keyof typeof BUTTON_CALLS, confirmation?: "silent" | "prompt") {
+  const index = clicks.push({ ok: false, pending: true }) - 1;
+  trace("click:start");
+  let run: Promise<unknown>;
+  try {
+    const calls = BUTTON_CALLS[kind](current().widget.account.address ?? CALL.to);
+    run = current()
+      .widget.createBatchOp({ calls: calls as never })
+      .execute(confirmation ? { confirmation } : undefined);
+  } catch (error) {
+    run = Promise.reject(error);
+  }
+  trace("click:end");
+  run.then(
+    () => {
+      clicks[index] = { ok: true, value: "executed" };
+    },
+    (error) => {
+      clicks[index] = failure(error);
+    },
+  );
+}
+
+function Actions() {
+  return (
+    <div>
+      <button type="button" id="covered-transfer" onClick={() => clickExecute("transfer")}>
+        Transfer
+      </button>
+      <button type="button" id="covered-deposit" onClick={() => clickExecute("deposit")}>
+        Deposit
+      </button>
+      <button
+        type="button"
+        id="covered-transfer-silent"
+        onClick={() => clickExecute("transfer", "silent")}
+      >
+        Transfer silently
+      </button>
+      <button
+        type="button"
+        id="covered-transfer-prompt"
+        onClick={() => clickExecute("transfer", "prompt")}
+      >
+        Transfer with Review
+      </button>
+      <button type="button" id="uncovered" onClick={() => clickExecute("uncovered")}>
+        Uncovered call
+      </button>
+    </div>
+  );
 }
 
 function current(): FluentWidgetRenderContext {
@@ -73,8 +188,14 @@ function current(): FluentWidgetRenderContext {
   return context;
 }
 
+/** Changes the rendered config, or the hook's settings, once the page has rendered. */
+let applyChange: (change: Record<string, unknown>) => void = () => {
+  throw new Error("the page has not rendered yet");
+};
+
 window.__harness = {
   ready: false,
+  setConfig: (change: Record<string, unknown>) => applyChange(change),
   renderError: () => renderError,
   sessions: () => sessions.length,
   status: () => contexts[0]?.status ?? null,
@@ -98,12 +219,20 @@ window.__harness = {
     captured = current().widget.createBatchOp({ calls: [CALL] });
     return true;
   },
+  captureTransfer: () => {
+    captured = current().widget.createBatchOp({
+      calls: BUTTON_CALLS.transfer(current().widget.account.address ?? CALL.to) as never,
+    });
+    return true;
+  },
   executeCaptured: () =>
     settle(() => {
       if (!captured) throw new Error("no captured operation");
       return captured.execute();
     }),
   dialogs: () => document.querySelectorAll('[role="dialog"], [role="alertdialog"]').length,
+  clicks: () => clicks,
+  trace: () => window.__trace ?? [],
 };
 
 class Boundary extends Component<{ children: ReactNode }> {
@@ -121,9 +250,14 @@ class Boundary extends Component<{ children: ReactNode }> {
 }
 
 function Instance({ index }: { index: number }) {
+  const [config, setConfig] = useState(harnessConfig.config);
+  if (index === 0) {
+    applyChange = (change) => setConfig((before) => ({ ...before, ...change }));
+  }
   return (
     <FluentWidget
-      config={harnessConfig.config}
+      config={config}
+      debugLogging={harnessConfig.debugLogging ?? false}
       connectButton={false}
       onSessionChange={(session) => {
         if (index === 0) sessions.push(session);
@@ -137,14 +271,43 @@ function Instance({ index }: { index: number }) {
   );
 }
 
+/** Renders the session hook alone, answering the calls above through a context of its state. */
+function HookProbe({ useAuth }: { useAuth: (settings: unknown) => HookAuth }) {
+  const [settings, setSettings] = useState(harnessConfig.hook?.settings);
+  applyChange = (change) => setSettings((before) => ({ ...before, ...change }));
+  const auth = useAuth(settings);
+  contexts[0] = {
+    status: !auth.restored ? "restoring" : auth.account ? "connected" : "disconnected",
+    widget: {
+      account: { address: auth.account },
+      createBatchOp: ({ calls }: { calls: unknown }) => ({
+        execute: () =>
+          auth.refuseExecution(calls).then((error) => {
+            throw error;
+          }),
+      }),
+    },
+    // Only the members the buttons and the calls above read.
+  } as never;
+  window.__harness.ready = true;
+  return <span>{contexts[0]?.status}</span>;
+}
+
 const count = harnessConfig.instances ?? 1;
+const hook = harnessConfig.hook;
+// Vite rewrites an `import()` it sees to another URL, which would load a second logger module.
+const load = new Function("url", "return import(url)");
+if (hook) (await load(hook.logger)).setDebugLogging(true);
+const useAuth = hook && (await load(hook.module)).useSessionKeyAuthState;
 const tree = (
   <Boundary>
-    {Array.from({ length: count }, (_, index) => (
+    {useAuth ? <HookProbe useAuth={useAuth} /> : null}
+    {Array.from({ length: useAuth ? 0 : count }, (_, index) => (
       // The instances never reorder, so the index is a stable key.
       // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of identical instances
       <Instance key={index} index={index} />
     ))}
+    <Actions />
   </Boundary>
 );
 const root = document.getElementById("root");

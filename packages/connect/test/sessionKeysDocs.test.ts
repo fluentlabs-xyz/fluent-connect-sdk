@@ -107,6 +107,103 @@ describe(GUIDE, () => {
   });
 });
 
+describe(`${GUIDE}: consent and the Session grant`, () => {
+  const guide = readShipped(GUIDE);
+  const consent = section(guide, /consent/i);
+  const grant = section(guide, /grant/i);
+
+  it("has a section on the consent window, with the version-1 messages of its A.4 contract", () => {
+    for (const term of [
+      "/consent",
+      "window.open",
+      "ready",
+      "consent_request",
+      "granted",
+      "refused",
+      "4001",
+      "targetOrigin",
+      "app_id",
+      "chain_id",
+      "account",
+      "session_pubkey",
+    ]) {
+      expect(consent).toContain(term);
+    }
+    expect(consent).toMatch(/"?v"?: 1\b/);
+  });
+
+  it("names every field of the A.5 grant and how the SDK verifies it", () => {
+    for (const field of [
+      "app_id",
+      "app_origin",
+      "chain_id",
+      "account",
+      "session_pubkey",
+      "revision",
+      "policy",
+      "permission_id",
+      "enable_signature",
+      "init_code",
+      "action",
+      "validity",
+      "NOT_FOR_VALIDATE_SIG",
+      "module_manifest",
+    ]) {
+      expect(grant).toContain(field);
+    }
+  });
+
+  it("names every window and error path, with what the App shows", () => {
+    for (const term of [
+      "user_rejected",
+      "window_blocked",
+      "Click to continue",
+      "opener_lost",
+      "same-origin-allow-popups",
+      "unsupported_host",
+      "Open in browser",
+    ]) {
+      expect(consent).toContain(term);
+    }
+  });
+
+  it("has a section on recovering a grant, naming its lookup and the logout's deletion", () => {
+    const recovery = section(guide, /recover/i);
+    expect(recovery).toContain("GET /me/grant");
+    expect(recovery).toContain("chain_id");
+    expect(recovery).toContain("pubkey");
+    expect(recovery).toContain("DELETE /me/grant");
+    expect(recovery).toContain("consent_required");
+  });
+
+  it("says a grant does not execute yet: the partial-execution boundary", () => {
+    const body = section(guide, /execution/i);
+    expect(body).toMatch(/grant/i);
+    expect(body).toContain("consent_required");
+    expect(body).toContain('confirmation: "silent"');
+  });
+
+  it("has a section on the testnet configuration consent needs", () => {
+    const body = section(guide, /testnet/i);
+    for (const term of [
+      "20994",
+      "/wallet/apps/",
+      "policy_revision",
+      "module_manifest",
+      "paymaster",
+    ]) {
+      expect(body).toContain(term);
+    }
+  });
+
+  it("docs/errors.md has a row for window_blocked and for opener_lost", () => {
+    const errors = readShipped("docs/errors.md");
+    expect(errors).toMatch(/^\| `window_blocked` \|/m);
+    expect(errors).toMatch(/^\| `opener_lost` \|/m);
+    expect(errors).toContain("same-origin-allow-popups");
+  });
+});
+
 describe("the documents beside the guide", () => {
   it("README.md links to the session key guide and names none of its options", () => {
     const readme = readShipped("README.md");

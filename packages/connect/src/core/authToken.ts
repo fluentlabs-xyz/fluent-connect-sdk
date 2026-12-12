@@ -6,7 +6,10 @@ import { HttpError, postJson, requestJson } from "../utils/postJson";
 /**
  * The reason `getAuthToken()`, `linkX()`, `widget.signMessage()` or `widget.signTypedData()`
  * was refused; the two signing calls throw only `not_connected` and `root_signer_required`, and
- * with the experimental `sessionKeys` on, `consent_required` and `unsupported_host`.
+ * with the experimental `sessionKeys` on, `consent_required` and `unsupported_host`. With it on,
+ * a Batch operation of the App account also rejects with `user_rejected` when the person refuses
+ * or closes the wallet's consent window, `window_blocked` when the browser blocks that window and
+ * `opener_lost` when the browser cuts the window's link back to the App page.
  * The codes are the SDK's own, named for the product rather than for a vendor or a mechanism:
  * the SDK maps a service's code to one of them before it reaches the App, and a service code
  * the SDK does not name reaches `getAuthToken()` as `service_refused` and `linkX()` as
@@ -41,6 +44,8 @@ export type FluentAuthErrorCode =
   // client-side, the session key opt-in (`FluentWidgetConfig.sessionKeys`)
   | "consent_required"
   | "unsupported_host"
+  | "window_blocked"
+  | "opener_lost"
   // the service refused with a code this SDK does not name; the message carries that code
   | "service_refused"
   // client-side, linking an X account (`linkX()`)
@@ -432,6 +437,31 @@ export async function deleteSessionGrant(params: {
   try {
     await requestJson<unknown>(`${params.publicApiUrl}/me/grant?${query}`, {
       method: "DELETE",
+      headers: { Authorization: `Bearer ${params.authToken}` },
+    });
+  } catch (err) {
+    throw toAuthError(err);
+  }
+}
+
+/**
+ * Reads the service's record of the Session grant of one session key on one chain, with the Auth
+ * token of the Service session that holds it, and returns the answer as the service sent it.
+ *
+ * @throws `FluentAuthError` with `code` `request_failed` when the request does not reach the
+ * service, a code the service answered with for a refusal it names, or `service_refused` for one
+ * it does not.
+ */
+export async function requestSessionGrant(params: {
+  publicApiUrl: string;
+  authToken: string;
+  chainId: number;
+  pubkey: string;
+}): Promise<unknown> {
+  const query = new URLSearchParams({ chain_id: String(params.chainId), pubkey: params.pubkey });
+  try {
+    return await requestJson<unknown>(`${params.publicApiUrl}/me/grant?${query}`, {
+      method: "GET",
       headers: { Authorization: `Bearer ${params.authToken}` },
     });
   } catch (err) {

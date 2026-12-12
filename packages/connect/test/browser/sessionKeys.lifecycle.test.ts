@@ -10,7 +10,12 @@
  * database for `CryptoKey` values. A `core-` scenario is labelled `source-core`: it imports the
  * package's core modules from source on a blank page of the App's origin, for a context the public
  * widget cannot reach (a second chain, a callback without a pending key, the error a refused
- * consumption raises), and is evidence about those modules, not about the widget.
+ * consumption raises), and is evidence about those modules, not about the widget. The four
+ * `consent-` scenarios named `…-chain-change` and `…-service-change` render the widget's session
+ * hook from source for the same reason: no public config changes only the chain or the service.
+ *
+ * No scenario waits for time to pass: it waits for an event the page shows (a request, a message,
+ * a settled call, a debug line), or advances the page's own clock.
  *
  * The behaviour these scenarios hold the opt-in to (`sessionKeys: true`):
  * - a login answered after a logout, or after a newer login completed in another tab, stores
@@ -51,11 +56,84 @@
  * - a logout whose session end `localStorage` accepts but does not keep still retires the
  *   credentials at once, deletes the known grant and revokes the session, then rejects with
  *   `unsupported_host`: a login started before it cannot be refused in that browser.
+ *
+ * The `consent-` scenarios hold the Session grant to this, entering through the App page: a
+ * button's real click makes the Batch operation, and the wallet's consent page is played by the
+ * scenario through `FIXTURE_PAGE` (the runner), building each grant with the installed
+ * `@zerodev/permissions` the way the wallet does:
+ * - once the App account is connected, the widget reads the App's policy from
+ *   `GET /wallet/apps/{app_id}?chain_id=`; a call that policy covers, with no live grant, opens
+ *   the wallet's `/consent` with `window.open` inside the click, before anything is fetched, and
+ *   no URL of the window names the session key or the account; a login, or a call the policy
+ *   does not cover, opens no window;
+ * - the window's `ready` is answered with one `consent_request` naming the App, chain, account
+ *   and session key; a result counts only from the window that request opened and the wallet
+ *   origin: a hostile frame, another wallet-origin frame, the window after it left the wallet
+ *   origin, a window a later click replaced and a window of a session that ended are ignored;
+ * - a granted result is kept as the known grant of the session key, and the operation that asked
+ *   still rejects with `consent_required`; a refusal or a closed window rejects with
+ *   `user_rejected` whose `cause` is `4001`; a blocked window rejects with `window_blocked` and
+ *   offers "Click to continue", whose click opens it; a window whose opener is cut rejects with
+ *   `opener_lost` naming `same-origin-allow-popups`; a logout or an account change while the
+ *   window is open settles the call without success and closes the window; no outcome falls back
+ *   to a redirect, a wallet login or root signing;
+ * - a consent request, a "Click to continue" and an operation captured earlier end with the
+ *   context they were made in: when the App, the network, the chain, the service or the session
+ *   key under the same account changes, the open request settles with `consent_required`, its
+ *   window closes, the wallet's answer that still arrives is not kept, and none of them opens a
+ *   window; a window that answers as it closes settles by whether that answer verifies;
+ * - a grant, from the window or from recovery, is kept only when the permission id the installed
+ *   `@zerodev/permissions` derives from its policy, the App's own session key and
+ *   `NOT_FOR_VALIDATE_SIG` is its `permission_id` and it names this App account and key: a changed
+ *   rule, value, expiry, paymaster or flag, another id, key or account, a missing paymaster pin
+ *   and a serialized permission account are refused;
+ * - a grant whose window return was lost is read from `GET /me/grant` with the App's Auth token
+ *   for the surviving key and kept when it verifies; an absent, ended, unusable, expired or
+ *   mismatched grant, a refused write of the known grant, a lost key, or a logout or a change of
+ *   the account, App, network, chain, service or key during the read leave no grant, so the next
+ *   covered call asks again;
+ * - a logout ends the kept grant with `DELETE /me/grant` and reports its failure after the local
+ *   cleanup;
+ * - with a grant kept, execution, a silent or a forced Review operation, a captured operation and
+ *   both signatures still reject with `consent_required`, opening no window, calling no Privy or
+ *   root account function, reaching no bundler or paymaster, and tracking no
+ *   `wallet_gas_sponsored` with analytics on.
  */
 
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  PolicyFlags,
+  toPermissionValidator,
+  WEBAUTHN_SIGNER_CONTRACT_V0_0_4,
+} from "@zerodev/permissions";
+import {
+  CallPolicyVersion,
+  ParamCondition,
+  toCallPolicy,
+  toGasPolicy,
+  toTimestampPolicy,
+} from "@zerodev/permissions/policies";
+import {
+  createPublicClient,
+  custom,
+  encodeAbiParameters,
+  getAddress,
+  keccak256,
+  maxUint128,
+  parseAbi,
+} from "viem";
+
 /** A browser page and context as Playwright 1.65.1 hands them to the runner. */
+type Frame = {
+  url(): string;
+  waitForFunction(fn: string, arg?: unknown, options?: { timeout?: number }): Promise<unknown>;
+  evaluate<R, A = unknown>(fn: string | ((arg: A) => R | Promise<R>), arg?: A): Promise<R>;
+};
 type Page = {
   goto(url: string): Promise<unknown>;
+  click(selector: string, options: { timeout: number }): Promise<void>;
+  frames(): Frame[];
+  isClosed(): boolean;
   reload(): Promise<unknown>;
   url(): string;
   close(): Promise<void>;
@@ -78,11 +156,14 @@ type Page = {
 };
 type Context = {
   newPage(): Promise<Page>;
+  waitForEvent(event: "page", options: { timeout: number }): Promise<Page>;
   pages(): Page[];
   close(): Promise<void>;
   clock: {
     install(options: { time: number }): Promise<void>;
     setSystemTime(time: number): Promise<void>;
+    pauseAt(time: number): Promise<void>;
+    runFor(ms: number): Promise<void>;
   };
 };
 type Family = {
@@ -105,8 +186,14 @@ type Env = {
   baseUrl: string;
   serviceBase: string;
   walletLoginUrl: string;
+  walletOrigin: string;
+  hostileOrigin: string;
   service: {
     log: ServiceEntry[];
+    grantPlan: Array<{ status: number; code: string }>;
+    grantLookupPlan: Array<"hold" | { status: number; code: string }>;
+    apps: Record<string, unknown>;
+    grants: Map<string, unknown>;
     families: Family[];
     reuses: number;
     accounts: string[];
@@ -120,6 +207,8 @@ type Env = {
   wallet: {
     visits: Array<{ query: Record<string, string>; code: string | null }>;
     plan: Array<"redirect" | "hold">;
+    consentVisits: string[];
+    consentPlan: Array<"page" | "coop">;
   };
   external: Array<{ url: string; method: string }>;
   registerRedirect(appId: string, redirectUri: string): void;
@@ -134,6 +223,7 @@ type Settled = {
   name?: string;
   code?: unknown;
   message?: string;
+  cause?: unknown;
 };
 type KeyRecord = {
   cryptoKeys: Array<{ type: string; algorithm: string; namedCurve: string | null }>;
@@ -145,7 +235,9 @@ type KeyRecord = {
 type Credentials = { account: string; refreshToken: string; pubkey: string } | null;
 
 const APP_A = `app_${"a".repeat(32)}`;
+const APP_B = `app_${"b".repeat(32)}`;
 const CHAIN_ID = 20994;
+const OTHER_CHAIN_ID = 20993;
 /** A Privy client of the valid shape; the opt-in never needs it. */
 const LEGACY_CLIENT = "client-WY6TBjkNm49yhyWAPjW4cj7z8NyqpvFvdiDrgxAtC7ht1";
 const ACCOUNT = (digit: string) => `0x${digit.repeat(40)}`;
@@ -426,6 +518,11 @@ function noSecrets(text: string, secrets: string[], expectation: string) {
 /** Runs `step` on a blank page of the App's origin, with every other page of `context` closed. */
 async function onBlankPage(env: Env, context: Context, step: (page: Page) => Promise<void>) {
   for (const open of context.pages()) await open.close();
+  await withBlankPage(env, context, step);
+}
+
+/** Runs `step` on a blank page of the App's origin beside the pages `context` has open. */
+async function withBlankPage(env: Env, context: Context, step: (page: Page) => Promise<void>) {
   const page = await context.newPage();
   await page.route(`${env.baseUrl}/__blank`, (route) => {
     void route.fulfill({ contentType: "text/html", body: "<!doctype html><title>blank</title>" });
@@ -650,6 +747,868 @@ async function coreLogin(env: Env, page: Page, chainId: number): Promise<Credent
     },
   );
 }
+
+const BLEND = "0x83Fed707A8dDDC2535aE591CF19fB6C91D542D8E";
+const ST_BLEND = "0xcd78874E6625557C3C50891969ac1040DE26E097";
+const PAYMASTER = "0xC1f36BF0B66f8ac4Ac8a7477378fe9C718c57c56";
+const ENTRY_POINT = "0x0000000071727De22E5E9d8BAf0edAc6f37da032";
+
+/** The demo App's fixed policy revision, as fluent-connect-service freezes it. */
+const DEMO_RULES = [
+  {
+    target: BLEND,
+    signature: "transfer(address,uint256)",
+    selector: "0xa9059cbb",
+    arguments: [
+      { name: "to", type: "address", equals: "account" },
+      { name: "amount", type: "uint256", equals: "0" },
+    ],
+    native_value_per_call: "0",
+    registry_entry_id: "6f0e8d2a-4b1c-4e2f-9a3b-1c2d3e4f5a6b",
+  },
+  {
+    target: ST_BLEND,
+    signature: "deposit(uint256,address)",
+    selector: "0x6e553f65",
+    arguments: [
+      { name: "assets", type: "uint256", equals: "0" },
+      { name: "receiver", type: "address", equals: "account" },
+    ],
+    native_value_per_call: "0",
+    registry_entry_id: "7a1f9e3b-5c2d-4f3a-8b4c-2d3e4f5a6b7c",
+  },
+];
+const DEMO_CAPS = {
+  native_value_cap: { per_call: "0", per_period: "0" },
+  token_caps: [{ token: BLEND, symbol: "BLEND", per_call: "0", per_period: "0" }],
+  period: "utc_day",
+};
+
+const KERNEL_REPO = "https://github.com/zerodevapp/kernel";
+const PLUGINS_REPO = "https://github.com/zerodevapp/kernel-7579-plugins";
+
+/**
+ * The service's synthetic Module manifest fixture: the ZeroDev and Kernel constants the
+ * permission vectors were compiled against, with made-up code hashes and commits.
+ */
+const FIXTURE_MANIFEST = {
+  chain_id: CHAIN_ID,
+  kernel_version: "0.3.3",
+  entry_point_version: "0.7",
+  modules: [
+    ["root_validator", "0x845ADb2C711129d4f3966735eD98a9F09fC4cE57", KERNEL_REPO],
+    ["call_policy", "0x9a52283276A0ec8740DF50bF01B28A80D880eaf2", PLUGINS_REPO],
+    ["paymaster", PAYMASTER, "https://github.com/pimlicolabs/singleton-paymaster"],
+    ["gas_policy", "0xaeFC5AbC67FfD258abD0A3E54f65E70326F84b23", PLUGINS_REPO],
+    ["entry_point", ENTRY_POINT, "https://github.com/eth-infinitism/account-abstraction"],
+    ["webauthn_signer", "0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3", PLUGINS_REPO],
+    ["kernel_implementation", "0xd6CEDDe84be40893d153Be9d467CD6aD37875b28", KERNEL_REPO],
+    ["timestamp_policy", "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F", PLUGINS_REPO],
+    ["kernel_factory", "0x2577507b78c2008Ff367261CB6285d44ba5eF2E9", KERNEL_REPO],
+  ].map(([role, address, source_repo], index) => ({
+    role,
+    address,
+    code_hash: `0x${`f${index + 1}`.repeat(32)}`,
+    source_repo,
+    source_commit: `${index + 1}e`.repeat(20),
+  })),
+};
+
+/** What `GET /wallet/apps/{app_id}?chain_id=` answers for the harness App. */
+function demoMetadata(env: Env) {
+  return {
+    app_id: APP_A,
+    name: "Harness App",
+    logo_url: null,
+    origins: [env.baseUrl],
+    session_keys: true,
+    chain_id: CHAIN_ID,
+    policy_revision: {
+      status: "active",
+      revision: 1,
+      rules: DEMO_RULES,
+      ...DEMO_CAPS,
+      max_grant_lifetime_seconds: 86_400,
+      paymaster: PAYMASTER,
+    },
+    module_manifest: FIXTURE_MANIFEST,
+  };
+}
+
+type Grant = {
+  app_id: string;
+  account: string;
+  session_pubkey: { x: string; y: string };
+  permission_id: string;
+  enable_signature: string;
+  validity: { valid_after: number; valid_until: number };
+  [field: string]: unknown;
+};
+
+const OFFLINE = createPublicClient({
+  chain: {
+    id: CHAIN_ID,
+    name: "offline",
+    nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+    rpcUrls: { default: { http: [] } },
+  },
+  transport: custom({
+    request() {
+      throw new Error("the fixture wallet reaches no network");
+    },
+  }),
+});
+
+const DEMO_ABI = parseAbi([
+  "function transfer(address to, uint256 amount)",
+  "function deposit(uint256 assets, address receiver)",
+]);
+
+/**
+ * The permission id the wallet derives for the demo policy, `account` and the session key
+ * `(x, y)`, with the installed `@zerodev/permissions`: the WebAuthn signer data of the key, Call
+ * v0.0.4, Timestamp and Gas policies, and `flag`: `NOT_FOR_VALIDATE_SIG` as the wallet sets it.
+ */
+async function demoPermissionId(params: {
+  account: `0x${string}`;
+  x: `0x${string}`;
+  y: `0x${string}`;
+  validAfter: number;
+  validUntil: number;
+  flag: `0x${string}`;
+}): Promise<string> {
+  const x = BigInt(params.x);
+  const y = BigInt(params.y);
+  const point = [{ type: "uint256" }, { type: "uint256" }] as const;
+  const validator = await toPermissionValidator(OFFLINE, {
+    signer: {
+      signerContractAddress: WEBAUTHN_SIGNER_CONTRACT_V0_0_4,
+      getSignerData: () =>
+        encodeAbiParameters(
+          [...point, { type: "bytes32" }],
+          [x, y, keccak256(encodeAbiParameters(point, [x, y]))],
+        ),
+    } as never,
+    policies: [
+      toCallPolicy({
+        policyVersion: CallPolicyVersion.V0_0_4,
+        permissions: [
+          {
+            target: BLEND,
+            valueLimit: 0n,
+            abi: DEMO_ABI,
+            functionName: "transfer",
+            args: [
+              { condition: ParamCondition.EQUAL, value: params.account },
+              { condition: ParamCondition.EQUAL, value: 0n },
+            ],
+          },
+          {
+            target: ST_BLEND,
+            valueLimit: 0n,
+            abi: DEMO_ABI,
+            functionName: "deposit",
+            args: [
+              { condition: ParamCondition.EQUAL, value: 0n },
+              { condition: ParamCondition.EQUAL, value: params.account },
+            ],
+          },
+        ],
+      }),
+      toTimestampPolicy({ validAfter: params.validAfter, validUntil: params.validUntil }),
+      toGasPolicy({ allowed: maxUint128, enforcePaymaster: true, allowedPaymaster: PAYMASTER }),
+    ],
+    entryPoint: { address: ENTRY_POINT, version: "0.7" },
+    kernelVersion: "0.3.3",
+    flag: params.flag as never,
+  });
+  return validator.getIdentifier();
+}
+
+/**
+ * The Session grant the wallet sends for `account` and the session key `pubkey` (`0x04 || x || y`),
+ * valid from a minute before `now` for an hour, with a fresh Enable signature to tell it apart;
+ * `flag` other than `NOT_FOR_VALIDATE_SIG` makes a grant whose id is consistent with that flag.
+ */
+async function walletGrant(
+  env: Env,
+  account: string,
+  pubkey: string,
+  now = Math.floor(Date.now() / 1000),
+  flag: `0x${string}` = PolicyFlags.NOT_FOR_VALIDATE_SIG,
+): Promise<Grant> {
+  const x = `0x${pubkey.slice(4, 68)}` as const;
+  const y = `0x${pubkey.slice(68)}` as const;
+  const owner = getAddress(account);
+  const validity = { valid_after: now - 60, valid_until: now + 3_600 };
+  return {
+    app_id: APP_A,
+    app_origin: env.baseUrl,
+    chain_id: CHAIN_ID,
+    account: owner,
+    session_pubkey: { x, y },
+    revision: 1,
+    policy: {
+      rules: DEMO_RULES,
+      ...DEMO_CAPS,
+      paymaster: PAYMASTER,
+      permission_flag: flag,
+      ...validity,
+    },
+    permission_id: await demoPermissionId({
+      account: owner,
+      x,
+      y,
+      validAfter: validity.valid_after,
+      validUntil: validity.valid_until,
+      flag,
+    }),
+    enable_signature: `0x${randomBytes(65).toString("hex")}`,
+    init_code: "0x",
+    action: { address: "0x0000000000000000000000000000000000000000", selector: "0xe9ae5c53" },
+    validity,
+  };
+}
+
+/** The grant as `GET /me/grant` answers it once the wallet stored it: live and usable. */
+function liveGrant(grant: Grant, change: Record<string, unknown> = {}) {
+  return {
+    grant_id: randomUUID(),
+    status: "live",
+    end_reason: null,
+    usable: true,
+    unusable_reason: null,
+    expires_at: grant.validity.valid_until,
+    remaining: { period: "utc_day", native: "0", tokens: [{ token: BLEND, amount: "0" }] },
+    ...grant,
+    ...change,
+  };
+}
+
+const grantKey = (pubkey: string) => `${CHAIN_ID}:${pubkey.toLowerCase()}`;
+
+type TraceEvent =
+  | string
+  | { event: "open" | "fetch"; url: string; blocked?: boolean }
+  | { event: "result"; type: string; signature?: string }
+  | { event: "log"; text: string };
+
+/**
+ * Opens the harness App with the policy registered at the service and the widget's debug
+ * diagnostics on, and traces into `window.__trace` its `window.open` and `fetch` calls, every
+ * `granted` and `refused` message its window receives, and its console lines; the first
+ * `blockOpens` calls of `window.open` answer `null`, as a popup blocker does. The page answers a
+ * fixture's `fixture:ping` after the messages that came before it, and keeps the last window it
+ * opened as `window.__opened`. `harness` overrides what the harness page is given.
+ */
+async function openConsentApp(
+  env: Env,
+  context: Context,
+  blockOpens = 0,
+  harness: Record<string, unknown> = {},
+): Promise<Page> {
+  env.registerRedirect(APP_A, `${env.baseUrl}/`);
+  env.service.apps[APP_A] = demoMetadata(env);
+  const page = await context.newPage();
+  await page.addInitScript((blocked) => {
+    const traced = window as never as { __trace: TraceEvent[]; __opened: Window | null };
+    traced.__trace = [];
+    window.addEventListener("message", ({ data, source }) => {
+      if (data?.type === "fixture:ping") {
+        setTimeout(() => (source as Window).postMessage({ type: "fixture:pong" }, "*"), 0);
+      } else if (data?.type === "granted" || data?.type === "refused") {
+        const signature = data.grant?.enable_signature;
+        traced.__trace.push({ event: "result", type: data.type, signature });
+      }
+    });
+    for (const level of ["log", "warn", "error"] as const) {
+      const write = console[level];
+      console[level] = (...args: unknown[]) => {
+        traced.__trace.push({ event: "log", text: args.map(String).join(" ") });
+        write.apply(console, args);
+      };
+    }
+    let left = blocked as number;
+    const open = window.open;
+    window.open = function (this: Window, ...args: Parameters<typeof window.open>) {
+      const url = String(args[0] ?? "");
+      if (left > 0) {
+        left -= 1;
+        traced.__trace.push({ event: "open", url, blocked: true });
+        return null;
+      }
+      traced.__trace.push({ event: "open", url });
+      traced.__opened = open.apply(this, args);
+      return traced.__opened;
+    } as typeof window.open;
+    const fetchOriginal = window.fetch;
+    window.fetch = function (this: Window, ...args: Parameters<typeof fetch>) {
+      const [input] = args;
+      traced.__trace.push({
+        event: "fetch",
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      });
+      return fetchOriginal.apply(this, args);
+    } as typeof fetch;
+  }, blockOpens);
+  await page.addInitScript(
+    (config) => {
+      (window as never as { __HARNESS__: unknown }).__HARNESS__ = config;
+    },
+    { ...optIn(env), debugLogging: true, ...harness },
+  );
+  await page.goto(`${env.baseUrl}/`);
+  await waitReady(page);
+  return page;
+}
+
+/** The console lines of the page that contain `text`. */
+async function logged(page: Page, text: string): Promise<string[]> {
+  return (await read<TraceEvent[]>(page, "trace")).flatMap((event) =>
+    typeof event === "object" && event.event === "log" && event.text.includes(text)
+      ? [event.text]
+      : [],
+  );
+}
+
+/** How many Session grant recoveries the page has finished, kept or not. */
+async function recoveries(page: Page): Promise<number> {
+  return (
+    (await logged(page, "the Session grant recovery finished")).length +
+    (await logged(page, "the Session grant could not be recovered")).length
+  );
+}
+
+/** Waits until the page has finished `count` Session grant recoveries. */
+async function recoveryFinished(page: Page, count = 1) {
+  await until(
+    async () => (await recoveries(page)) >= count,
+    15_000,
+    `the page finishes ${count} Session grant recoveries`,
+  );
+}
+
+/**
+ * Waits until the App page has handled every message `target` posted before this call: browsers
+ * deliver one window's messages in order, and the page answers the ping in a later task.
+ */
+async function roundTrip(target: Page | Frame) {
+  await target.evaluate(() =>
+    (window as never as { __roundTrip(): Promise<unknown> }).__roundTrip(),
+  );
+}
+
+/** Waits until the App page reads the last window it opened as closed. */
+async function openedReadsClosed(page: Page) {
+  await page.waitForFunction("window.__opened === null || window.__opened.closed");
+}
+
+/** Makes the consent page post `message` to the App only as its window goes away. */
+async function postOnLeave(env: Env, popup: Page, message: unknown) {
+  await popup.evaluate(
+    ([data, origin]) =>
+      (window as never as { __postOnLeave(m: unknown, o: unknown): void }).__postOnLeave(
+        data,
+        origin,
+      ),
+    [message, env.baseUrl] as const,
+  );
+}
+
+/** Waits until the App page has received the result carrying `grant`. */
+async function resultArrived(page: Page, grant: Grant, expectation: string) {
+  await until(
+    async () =>
+      (await read<TraceEvent[]>(page, "trace")).some(
+        (event) =>
+          typeof event === "object" &&
+          event.event === "result" &&
+          event.signature === grant.enable_signature,
+      ),
+    10_000,
+    expectation,
+  );
+}
+
+async function keepsNoGrant(page: Page, expectation: string) {
+  check(!(await storageText(page)).includes("fluent:session-grant:"), expectation);
+}
+
+/** Removes every record of the origin's IndexedDB, from another page of `context`. */
+async function loseKeys(env: Env, context: Context) {
+  await withBlankPage(env, context, async (page) => {
+    await page.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) {
+        if (!name) continue;
+        await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const stores = Array.from(db.objectStoreNames);
+            const transaction = db.transaction(stores, "readwrite");
+            for (const store of stores) transaction.objectStore(store).clear();
+            transaction.oncomplete = () => {
+              db.close();
+              resolve(null);
+            };
+            transaction.onerror = () => reject(transaction.error);
+          };
+        });
+      }
+    });
+    check((await scanKeys(page)).length === 0, "the browser lost the session key");
+  });
+}
+
+/** What changes under a page whose consent or recovery is still out. */
+type ContextChange = "app" | "network" | "chain" | "service" | "key" | "key-loss";
+
+/**
+ * A connected App page whose context a scenario changes with `change`. The App, the network and
+ * the session key change through the public widget: a new `config`, or, for the key, another tab
+ * that finds the key gone and records a new one under the same account. The chain alone and the
+ * service alone change through the session hook (see `sessionKeysHarness.tsx`), with the account
+ * logged in on both chains. `beforeOpen` runs once the account and key are known, before the page
+ * that the scenario observes loads.
+ */
+async function changingPage(
+  env: Env,
+  kind: ContextChange,
+  beforeOpen: (session: { accountId: string; pubkey: string }) => Promise<void> = async () => {},
+) {
+  env.service.accounts.push(ACCOUNT("7"), ACCOUNT("7"));
+  const context = await env.newContext();
+  let page = await openConsentApp(env, context);
+  await connectWithPolicy(env, page);
+  const session = {
+    accountId: String(await account(page)),
+    pubkey: await currentKey(page, "after opt-in login"),
+  };
+  await recoveryFinished(page);
+  if (kind === "chain" || kind === "service") {
+    await page.close();
+    if (kind === "chain") {
+      const core = await corePage(env, context);
+      const other = await coreLogin(env, core, OTHER_CHAIN_ID);
+      check(
+        other?.account.toLowerCase() === session.accountId,
+        "the same account is logged in on the other chain",
+        other?.account,
+      );
+      await core.close();
+    }
+    await beforeOpen(session);
+    const policies = env.service.requests(`GET /wallet/apps/${APP_A}`).length;
+    page = await openConsentApp(env, context, 0, {
+      hook: {
+        module: env.coreModule("../widget/hooks/useSessionKeyAuth.ts"),
+        logger: env.coreModule("debugLogger.ts"),
+        settings: {
+          appId: APP_A,
+          publicApiUrl: env.serviceBase,
+          renewalOffsetSeconds: 60,
+          chainId: CHAIN_ID,
+          redirectUri: `${env.baseUrl}/`,
+          walletLoginUrl: env.walletLoginUrl,
+        },
+      },
+    });
+    await until(
+      () => env.service.requests(`GET /wallet/apps/${APP_A}`).length > policies,
+      10_000,
+      "the session hook reads the App's policy",
+    );
+  } else {
+    await beforeOpen(session);
+    await page.reload();
+    await waitReady(page);
+  }
+  await waitStatus(page, "connected", "the App account is restored");
+  const setConfig = async (change: Record<string, unknown>) => {
+    await page.evaluate((value) => {
+      (window as never as { __harness: { setConfig(v: unknown): void } }).__harness.setConfig(
+        value,
+      );
+    }, change);
+    const refused = await read<string | null>(page, "renderError");
+    if (refused) fail(`the page renders after the ${kind} change`, refused);
+  };
+  const change = async () => {
+    if (kind === "app") await setConfig({ appId: APP_B });
+    else if (kind === "network") await setConfig({ network: "mainnet", sessionKeys: false });
+    else if (kind === "chain") await setConfig({ chainId: OTHER_CHAIN_ID });
+    else if (kind === "service") {
+      await setConfig({ publicApiUrl: env.serviceBase.replace("/v1", "/v2") });
+    } else await loseKeys(env, context);
+    if (kind === "key") {
+      const other = await openConsentApp(env, context);
+      await waitStatus(other, "connected", "another tab restores the same account");
+      check((await account(other)) === session.accountId, "the account stays the same");
+      const fresh = await currentKey(other, "after the key was replaced");
+      check(fresh !== session.pubkey, "the other tab records a new session key", fresh);
+    }
+  };
+  return { context, page, change, ...session };
+}
+
+/**
+ * The wallet's answer to a consent request that the page's context changed under reaches the App
+ * after that change, is dropped, and the operation that asked settles without success.
+ */
+async function pendingConsentDropped(env: Env, kind: ContextChange) {
+  const { context, page, change, accountId, pubkey } = await changingPage(env, kind);
+  await recoveryFinished(page);
+  await read(page, "captureTransfer");
+  const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+  if (!popup) fail("a covered call opens the consent window");
+  await readyAndRequest(popup);
+  const grant = await walletGrant(env, accountId, pubkey);
+  await postOnLeave(env, popup, { v: 1, type: "granted", grant });
+  check(
+    (await read<Settled[]>(page, "clicks"))[0]?.pending === true,
+    "the covered call waits for the wallet before the change",
+  );
+  await change();
+  expectCode(
+    await clickResult(page, 0),
+    ["consent_required"],
+    `a ${kind} change settles the open consent request without success`,
+  );
+  await until(() => popup.isClosed(), 5_000, `a ${kind} change closes the consent window`);
+  await resultArrived(page, grant, `the old wallet answer arrives after the ${kind} change`);
+  await keepsNoGrant(page, `the old wallet answer is not kept after a ${kind} change`);
+  const opened = opens(await read<TraceEvent[]>(page, "trace")).length;
+  const captured = await call(page, "executeCaptured");
+  check(!captured.ok && !captured.pending, "the call captured before the change rejects", captured);
+  check(
+    opens(await read<TraceEvent[]>(page, "trace")).length === opened,
+    `a call captured before the ${kind} change opens no window after it`,
+  );
+  await keepsNoGrant(page, `nothing is kept once later calls settled after a ${kind} change`);
+  return { context, page, accountId, pubkey };
+}
+
+/** A lookup held across a change of the page's context restores nothing once it is answered. */
+async function pendingRecoveryDropped(env: Env, kind: ContextChange) {
+  let before = 0;
+  const { page, change, pubkey } = await changingPage(env, kind, async (session) => {
+    const grant = await walletGrant(env, session.accountId, session.pubkey);
+    env.service.grants.set(grantKey(session.pubkey), liveGrant(grant));
+    env.service.grantLookupPlan.push("hold");
+    before = env.service.requests("GET /me/grant").length;
+  });
+  await until(
+    () => env.service.requests("GET /me/grant").length > before,
+    10_000,
+    "a restored session reads GET /me/grant",
+  );
+  check((await recoveries(page)) === 0, "the recovery waits for the held lookup");
+  await change();
+  if (kind === "key") {
+    // The new key's own recovery finds no grant; the held one is the next to finish.
+    await recoveryFinished(page);
+    check(
+      env.service
+        .requests("GET /me/grant")
+        .slice(before + 1)
+        .every((entry) => new URL(entry.url).searchParams.get("pubkey")?.toLowerCase() !== pubkey),
+      "no lookup after the change names the replaced key",
+    );
+  }
+  const finished = await recoveries(page);
+  env.service.release();
+  await recoveryFinished(page, finished + 1);
+  await keepsNoGrant(page, `a grant answered after a ${kind} change is not kept`);
+}
+
+/**
+ * Logs in and waits until the widget has read the App's policy for its chain. The page's own
+ * Session grant recovery may still be out then: a scenario that counts or holds `GET /me/grant`
+ * awaits `recoveryFinished` first, or that recovery's lookup is taken for the one it waits for.
+ */
+async function connectWithPolicy(env: Env, page: Page) {
+  await login(env, page);
+  await awaitPolicyRead(env);
+}
+
+/**
+ * Gives the widget up to 10 s to read the App's policy, so a click is judged on it; it does not
+ * fail, so each scenario fails on the behaviour it is about. `policyRead` asserts the read.
+ */
+async function awaitPolicyRead(env: Env) {
+  await policyRead(env).catch(() => {});
+}
+
+async function policyRead(env: Env) {
+  await until(
+    () =>
+      env.service
+        .requests(`GET /wallet/apps/${APP_A}`)
+        .some((entry) => new URL(entry.url).searchParams.get("chain_id") === String(CHAIN_ID)),
+    10_000,
+    "once the App account is connected, the widget reads the App's policy from GET /wallet/apps/{app_id}?chain_id=",
+  );
+}
+
+const opens = (events: TraceEvent[]) =>
+  events.filter(
+    (event): event is { event: "open"; url: string; blocked?: boolean } =>
+      typeof event === "object" && event.event === "open",
+  );
+
+/**
+ * Runs `action` and answers the window it opened in `context`, or `null` after 5 s; a window that
+ * must not open is asserted with `clickOpensNoWindow`, which waits for no time to pass.
+ */
+async function popupFrom(context: Context, action: () => Promise<unknown>): Promise<Page | null> {
+  const next = context.waitForEvent("page", { timeout: 5_000 }).catch(() => null);
+  await action();
+  const popup = await next;
+  if (popup) {
+    await popup
+      .waitForFunction("typeof window.__post === 'function'", undefined, { timeout: 10_000 })
+      .catch(() => {});
+  }
+  return popup;
+}
+
+/** Clicks a harness button through the browser: a trusted click with user activation. */
+async function clickButton(page: Page, id: string) {
+  await page.click(`#${id}`, { timeout: 10_000 });
+}
+
+/** The settled result of the `index`-th button click, waiting up to `timeout` for it. */
+async function clickResult(page: Page, index: number, timeout = 15_000): Promise<Settled> {
+  let last: Settled | undefined;
+  await until(
+    async () => {
+      last = (await read<Settled[]>(page, "clicks"))[index];
+      return Boolean(last && !last.pending);
+    },
+    timeout,
+    `button click ${index + 1} settles`,
+    () => last,
+  );
+  return last as Settled;
+}
+
+const clickCount = async (page: Page) => (await read<Settled[]>(page, "clicks")).length;
+
+/** Posts `message` from the fixture page `target` (a window or a frame) to its opener or parent. */
+async function post(target: Page | Frame, message: unknown, targetOrigin = "*") {
+  await target.evaluate(
+    ([data, origin]) =>
+      (window as never as { __post(m: unknown, o: unknown): void }).__post(data, origin),
+    [message, targetOrigin] as const,
+  );
+}
+
+type Received = {
+  origin: string;
+  data: { type?: string; [field: string]: unknown };
+  fromPeer: boolean;
+};
+
+async function received(target: Page | Frame): Promise<Received[]> {
+  return await target.evaluate(() => (window as never as { __received: Received[] }).__received);
+}
+
+const consentRequests = async (target: Page | Frame) =>
+  (await received(target)).filter((message) => message.data?.type === "consent_request");
+
+/** Plays the wallet's `ready` and waits for the App's one `consent_request`; returns it. */
+async function readyAndRequest(popup: Page): Promise<Received> {
+  await post(popup, { v: 1, type: "ready" });
+  let requests: Received[] = [];
+  await until(
+    async () => {
+      requests = await consentRequests(popup);
+      return requests.length > 0;
+    },
+    10_000,
+    "the App answers the window's ready with a consent_request",
+  );
+  return requests[0];
+}
+
+/** The known grant record a logout deletes at the service, for the App account. */
+async function knownGrant(page: Page, accountId: string): Promise<{ pubkey?: string } | null> {
+  const raw = await page.evaluate(
+    (key) => localStorage.getItem(key),
+    `fluent:session-grant:v1:${APP_A}:${accountId.toLowerCase()}:${CHAIN_ID}`,
+  );
+  try {
+    return raw ? (JSON.parse(raw) as { pubkey?: string }) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function currentKey(page: Page, where: string): Promise<string> {
+  return String(expectOneDurableKey(await scanKeys(page), where).pubHex);
+}
+
+/**
+ * Logs in, opens the consent window from a covered click and plays the wallet granting the
+ * session key; returns the grant once the widget keeps it as the known grant.
+ */
+async function grantThroughWindow(env: Env, context: Context, page: Page) {
+  const accountId = String(await account(page));
+  const pubkey = await currentKey(page, "before consent");
+  const index = await clickCount(page);
+  const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+  if (!popup) fail("a covered click opens the consent window");
+  await readyAndRequest(popup);
+  const grant = await walletGrant(env, accountId, pubkey);
+  env.service.grants.set(grantKey(pubkey), liveGrant(grant));
+  await post(popup, { v: 1, type: "granted", grant }, env.baseUrl);
+  await popup.close();
+  await clickResult(page, index);
+  await until(
+    async () => (await knownGrant(page, accountId))?.pubkey?.toLowerCase() === pubkey,
+    10_000,
+    "a granted result from the opened window is kept as the session key's known grant",
+  );
+  return { grant, pubkey, accountId };
+}
+
+/**
+ * Clicks a button and answers its settled result, after checking the click opened no window: the
+ * App's `window.open` calls and the context's pages are the same once the call has settled.
+ */
+async function clickOpensNoWindow(
+  context: Context,
+  page: Page,
+  button: string,
+  expectation: string,
+): Promise<Settled> {
+  const index = await clickCount(page);
+  const opened = opens(await read<TraceEvent[]>(page, "trace")).length;
+  const pages = context.pages().length;
+  await clickButton(page, button);
+  const result = await clickResult(page, index);
+  check(
+    opens(await read<TraceEvent[]>(page, "trace")).length === opened &&
+      context.pages().length === pages,
+    `${expectation}: no window opens and window.open is not called`,
+    await read(page, "trace"),
+  );
+  return result;
+}
+
+/** Clicks a covered call and checks it opens no window and rejects with `consent_required`. */
+async function expectNoWindowAndConsentRequired(
+  context: Context,
+  page: Page,
+  button: string,
+  expectation: string,
+) {
+  expectCode(
+    await clickOpensNoWindow(context, page, button, expectation),
+    ["consent_required"],
+    expectation,
+  );
+}
+
+/** Clicks a covered call and checks it opens the consent window: no grant is kept. */
+async function expectConsentAskedAgain(context: Context, page: Page, expectation: string) {
+  const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+  check(popup, expectation);
+  return popup as Page;
+}
+
+/** Where a consent attempt starts from: what a redirect or a login fallback would change. */
+function fallbackMark(env: Env, page: Page) {
+  return { url: page.url(), logins: env.wallet.visits.length };
+}
+
+/**
+ * What the built entry called since the page loaded, as the runner's `boundaryRecorder` noted it:
+ * the packages it loaded, the Privy and root account functions it called, and the analytics
+ * events it captured.
+ */
+type BoundaryCalls = { loaded: string[]; calls: string[]; tracked: string[] };
+
+async function boundaryCalls(page: Page): Promise<BoundaryCalls> {
+  return await page.evaluate(() => (window as never as { __boundary: BoundaryCalls }).__boundary);
+}
+
+/**
+ * No redirect consent or wallet login followed the attempt `mark` started, and since the page
+ * loaded nothing signed as root, was sponsored or executed: no call of a Privy or root account
+ * function, no Privy, bundler or paymaster request, no Privy frame or storage entry, no
+ * `wallet_gas_sponsored` event, and none of the diagnostics an execution writes.
+ */
+async function expectNoFallback(
+  env: Env,
+  page: Page,
+  mark: ReturnType<typeof fallbackMark>,
+  expectation: string,
+) {
+  const now = fallbackMark(env, page);
+  check(
+    now.url === mark.url && now.logins === mark.logins,
+    `${expectation}: nothing falls back to a redirect or a wallet login`,
+    { before: mark, after: now },
+  );
+  const { loaded, calls, tracked } = await boundaryCalls(page);
+  check(
+    loaded.includes("@privy-io/react-auth") && loaded.includes("@zerodev/sdk"),
+    "the page's Privy and root account functions are recorded",
+    loaded,
+  );
+  check(
+    calls.length === 0,
+    `${expectation}: zero calls that initialize or sign through Privy or the root account`,
+    calls,
+  );
+  check(
+    !tracked.includes("wallet_gas_sponsored"),
+    `${expectation}: zero wallet_gas_sponsored events`,
+    tracked,
+  );
+  const requests = env.external.filter((entry) => ROOT_AND_SPONSORSHIP.test(entry.url));
+  check(requests.length === 0, `${expectation}: zero root and sponsorship requests`, requests);
+  const frames = page.frames().filter((frame) => ROOT_AND_SPONSORSHIP.test(frame.url()));
+  const entries = await page.evaluate(() => [
+    ...Object.keys(localStorage),
+    ...Object.keys(sessionStorage),
+  ]);
+  check(
+    frames.length === 0 && !entries.some((key) => /privy/i.test(key)),
+    `${expectation}: zero Privy initializations`,
+    { frames: frames.map((frame) => frame.url()), entries },
+  );
+  const timings = [
+    ...(await logged(page, "[fluent execution")),
+    ...(await logged(page, "[fluent inclusion")),
+  ];
+  check(timings.length === 0, `${expectation}: zero execution timing diagnostics`, timings);
+  const executed = (await read<Settled[]>(page, "clicks")).filter((click) => click.ok);
+  check(executed.length === 0, `${expectation}: zero executed operations`, executed);
+}
+
+function expectUserRejected(result: Settled, expectation: string) {
+  expectCode(result, ["user_rejected"], expectation);
+  check(result.cause === 4001, `${expectation}, with the rejection 4001 as its cause`, result);
+}
+
+/** Deletes every IndexedDB database of the App's origin, as a browser evicting site data does. */
+async function evictKeys(page: Page) {
+  await page.evaluate(async () => {
+    for (const info of await indexedDB.databases()) {
+      if (!info.name) continue;
+      const name = info.name;
+      await new Promise((resolve) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = request.onerror = request.onblocked = () => resolve(null);
+      });
+    }
+  });
+}
+
+const ROOT_AND_SPONSORSHIP = /privy|zerodev|bundler|paymaster|sponsor/i;
 
 export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
   async "late-token-after-logout-stays-cleared"(env) {
@@ -1973,5 +2932,1005 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       env.service.issuedSecrets(),
       "storage keeps no token or credential of the logged-out session",
     );
+  },
+  async "consent-bind-opens-in-the-click"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const appUrl = page.url();
+    const traced = (await read<TraceEvent[]>(page, "trace")).length;
+    const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    check(popup, "a covered call with no live grant opens a window from the click");
+    const events = (await read<TraceEvent[]>(page, "trace")).slice(traced);
+    const start = events.indexOf("click:start");
+    const end = events.indexOf("click:end");
+    const open = events.findIndex((event) => typeof event === "object" && event.event === "open");
+    check(
+      start >= 0 && start < open && open < end,
+      "window.open is called inside the click, before the click handler returns",
+      events,
+    );
+    check(
+      !events
+        .slice(start, open)
+        .some((event) => typeof event === "object" && event.event === "fetch"),
+      "nothing is fetched between the click and window.open",
+      events,
+    );
+    const opened = new URL((events[open] as { url: string }).url, env.baseUrl);
+    check(
+      opened.origin === env.walletOrigin && opened.pathname === "/consent",
+      "the window opens the wallet's /consent",
+      opened.href,
+    );
+    const secrets = [pubkey.slice(4), pubkey.slice(4, 68), pubkey.slice(68), accountId.slice(2)];
+    const urls = [opened.href, ...env.wallet.consentVisits, (popup as Page).url()];
+    check(
+      urls.every((url) => secrets.every((secret) => !url.toLowerCase().includes(secret))),
+      "no URL of the consent window names the session key or the account",
+      urls,
+    );
+    check(page.url() === appUrl, "the App page is not navigated by a covered call", page.url());
+    await (popup as Page).close();
+    await clickResult(page, 0);
+    const again = await popupFrom(context, () => clickButton(page, "covered-deposit"));
+    check(again, "another call the policy covers opens the consent window too");
+  },
+
+  async "consent-bind-no-window-on-login-or-uncovered-call"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await login(env, page);
+    await policyRead(env);
+    check(
+      opens(await read<TraceEvent[]>(page, "trace")).length === 0 &&
+        env.wallet.consentVisits.length === 0,
+      "a login opens no consent window",
+      await read(page, "trace"),
+    );
+    const result = await clickOpensNoWindow(
+      context,
+      page,
+      "uncovered",
+      "a call the policy does not cover",
+    );
+    check(!result.ok, "a call the policy does not cover is not executed", result);
+    check(
+      opens(await read<TraceEvent[]>(page, "trace")).length === 0 &&
+        env.wallet.consentVisits.length === 0,
+      "a call the policy does not cover never calls window.open",
+      await read(page, "trace"),
+    );
+  },
+
+  async "consent-bind-request-to-opened-wallet-window"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!popup) fail("a covered call opens the consent window");
+    await roundTrip(popup);
+    check(
+      (await consentRequests(popup)).length === 0,
+      "the App sends no consent_request before the window's ready",
+      await received(popup),
+    );
+    const request = await readyAndRequest(popup);
+    check(
+      request.origin === env.baseUrl && request.fromPeer,
+      "the consent_request comes from the App window that opened it",
+      request,
+    );
+    const data = request.data as Record<string, unknown>;
+    check(
+      Object.keys(data).sort().join() ===
+        ["account", "app_id", "chain_id", "session_pubkey", "type", "v"].join() &&
+        data.v === 1 &&
+        data.app_id === APP_A &&
+        data.chain_id === CHAIN_ID &&
+        String(data.account).toLowerCase() === accountId &&
+        JSON.stringify(data.session_pubkey) ===
+          JSON.stringify({ x: `0x${pubkey.slice(4, 68)}`, y: `0x${pubkey.slice(68)}` }),
+      "the consent_request names exactly the App, chain, account and session key",
+      data,
+    );
+    await roundTrip(popup);
+    check(
+      (await consentRequests(popup)).length === 1,
+      "the App sends one consent_request for one ready",
+      await received(popup),
+    );
+  },
+
+  async "consent-bind-ignores-forged-responses"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!popup) fail("a covered call opens the consent window");
+    await readyAndRequest(popup);
+    const grant = await walletGrant(env, accountId, pubkey);
+    for (const source of [`${env.hostileOrigin}/frame`, `${env.walletOrigin}/consent`]) {
+      await page.evaluate(
+        (src) =>
+          new Promise((resolve) => {
+            const frame = document.createElement("iframe");
+            frame.src = src;
+            frame.onload = () => resolve(null);
+            document.body.append(frame);
+          }),
+        source,
+      );
+      const frame = page.frames().find((candidate) => candidate.url() === source);
+      if (!frame) fail(`the forging frame ${source} loads`);
+      await frame.waitForFunction("typeof window.__post === 'function'");
+      await post(frame, { v: 1, type: "granted", grant });
+      await post(frame, { v: 1, type: "refused", code: 4001 });
+      await roundTrip(frame);
+    }
+    check(
+      (await knownGrant(page, accountId)) === null,
+      "a grant posted by a hostile frame or another wallet-origin frame is not kept",
+    );
+    check(
+      (await read<Settled[]>(page, "clicks"))[0]?.pending === true,
+      "a refusal posted by another frame does not settle the covered call",
+      await read(page, "clicks"),
+    );
+    await popup.goto(`${env.hostileOrigin}/consent`);
+    await popup.waitForFunction("typeof window.__post === 'function'");
+    await post(popup, { v: 1, type: "granted", grant });
+    await roundTrip(popup);
+    check(
+      (await knownGrant(page, accountId)) === null,
+      "a grant posted by the window after it left the wallet origin is not kept",
+    );
+  },
+
+  async "consent-bind-ignores-replaced-and-stale-windows"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const first = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!first) fail("a covered call opens the consent window");
+    await readyAndRequest(first);
+    const late = await walletGrant(env, accountId, pubkey);
+    await postOnLeave(env, first, { v: 1, type: "granted", grant: late });
+    const second = await popupFrom(context, () => clickButton(page, "covered-deposit"));
+    if (!second) fail("a second covered click opens a new consent window");
+    await resultArrived(page, late, "the replaced window's answer arrives as it closes");
+    await roundTrip(second);
+    check(
+      (await knownGrant(page, accountId)) === null,
+      "a grant from a window a later click replaced is not kept",
+    );
+    await readyAndRequest(second);
+    const grant = await walletGrant(env, accountId, pubkey);
+    await post(second, { v: 1, type: "granted", grant }, env.baseUrl);
+    await until(
+      async () => (await knownGrant(page, accountId))?.pubkey?.toLowerCase() === pubkey,
+      10_000,
+      "a grant from the window that replaced it is kept",
+    );
+
+    const staleContext = await env.newContext();
+    const stalePage = await openConsentApp(env, staleContext);
+    await connectWithPolicy(env, stalePage);
+    const staleAccount = String(await account(stalePage));
+    const staleKey = await currentKey(stalePage, "after opt-in login");
+    const stale = await popupFrom(staleContext, () => clickButton(stalePage, "covered-transfer"));
+    if (!stale) fail("a covered call opens the consent window");
+    await readyAndRequest(stale);
+    const staleGrant = await walletGrant(env, staleAccount, staleKey);
+    await postOnLeave(env, stale, { v: 1, type: "granted", grant: staleGrant });
+    const out = await call(stalePage, "disconnect");
+    check(out.ok, "the logout succeeds while the consent window is open", out);
+    await resultArrived(stalePage, staleGrant, "the window of the ended session still answers");
+    await clickResult(stalePage, 0);
+    await keepsNoGrant(stalePage, "a grant from the window of a session that ended is not kept");
+  },
+
+  async "consent-bind-drops-answer-after-app-change"(env) {
+    await pendingConsentDropped(env, "app");
+  },
+
+  async "consent-bind-drops-answer-after-network-change"(env) {
+    await pendingConsentDropped(env, "network");
+  },
+
+  async "consent-bind-drops-answer-after-chain-change"(env) {
+    await pendingConsentDropped(env, "chain");
+  },
+
+  async "consent-bind-drops-answer-after-service-change"(env) {
+    await pendingConsentDropped(env, "service");
+  },
+
+  async "consent-bind-drops-answer-after-key-change"(env) {
+    const { context, page, accountId, pubkey } = await pendingConsentDropped(env, "key");
+    const fresh = await currentKey(page, "after the key was replaced");
+    const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!popup) fail("the next covered call asks consent for the new key");
+    const { data } = await readyAndRequest(popup);
+    check(
+      JSON.stringify(data.session_pubkey) ===
+        JSON.stringify({ x: `0x${fresh.slice(4, 68)}`, y: `0x${fresh.slice(68)}` }),
+      "the next consent_request names the new session key",
+      data,
+    );
+    const old = await walletGrant(env, accountId, pubkey);
+    await post(popup, { v: 1, type: "granted", grant: old }, env.baseUrl);
+    await roundTrip(popup);
+    await keepsNoGrant(page, "a grant for the replaced key is not kept from the new window");
+    await post(
+      popup,
+      { v: 1, type: "granted", grant: await walletGrant(env, accountId, fresh) },
+      env.baseUrl,
+    );
+    await until(
+      async () => (await knownGrant(page, accountId))?.pubkey?.toLowerCase() === fresh,
+      10_000,
+      "a grant for the new key is kept",
+    );
+  },
+
+  async "consent-settle-refusal-and-close-are-user-rejected"(env) {
+    const context = await env.newContext();
+    await context.clock.install({ time: Date.now() });
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const mark = fallbackMark(env, page);
+    const refusing = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!refusing) fail("a covered call opens the consent window");
+    await readyAndRequest(refusing);
+    await post(refusing, { v: 1, type: "refused", code: 4001 }, env.baseUrl);
+    expectUserRejected(
+      await clickResult(page, 0),
+      "a refusal from the consent window rejects the covered call with user_rejected",
+    );
+    const closing = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!closing) fail("the next covered call opens the consent window again");
+    await readyAndRequest(closing);
+    await closing.close();
+    await openedReadsClosed(page);
+    await context.clock.runFor(2_000);
+    expectUserRejected(
+      await clickResult(page, 1),
+      "closing the consent window rejects the covered call with user_rejected within 2 s",
+    );
+    const early = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!early) fail("the next covered call opens the consent window again");
+    // The person closes it by hand, seconds after it opened, before the wallet page sent ready.
+    await context.clock.runFor(3_000);
+    await early.close();
+    await openedReadsClosed(page);
+    await context.clock.runFor(2_000);
+    expectUserRejected(
+      await clickResult(page, 2),
+      "closing the consent window before its ready rejects the covered call with user_rejected",
+    );
+    check(
+      (await knownGrant(page, accountId)) === null,
+      "a refused or closed consent keeps no grant",
+    );
+    await expectNoFallback(env, page, mark, "after a refused and a closed consent window");
+  },
+
+  async "consent-settle-blocked-window-click-to-continue"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context, 1);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const mark = fallbackMark(env, page);
+    await clickButton(page, "covered-transfer");
+    expectCode(
+      await clickResult(page, 0),
+      ["window_blocked"],
+      "a covered call whose window is blocked rejects with window_blocked",
+    );
+    check(
+      env.wallet.consentVisits.length === 0 && context.pages().length === 1,
+      "the blocked window does not open",
+      env.wallet.consentVisits,
+    );
+    await expectNoFallback(env, page, mark, "after a blocked consent window");
+    const popup = await popupFrom(context, async () => {
+      try {
+        await page
+          .getByRole("button", { name: "Click to continue", exact: true })
+          .click({ timeout: 10_000 });
+      } catch {
+        fail('a blocked consent window offers "Click to continue"');
+      }
+    });
+    if (!popup) fail('"Click to continue" opens the consent window from its own click');
+    await readyAndRequest(popup);
+    const grant = await walletGrant(env, accountId, pubkey);
+    await post(popup, { v: 1, type: "granted", grant }, env.baseUrl);
+    await until(
+      async () => (await knownGrant(page, accountId))?.pubkey?.toLowerCase() === pubkey,
+      10_000,
+      'the grant from the window "Click to continue" opened is kept',
+    );
+  },
+
+  async "consent-settle-coop-opener-lost"(env) {
+    const context = await env.newContext();
+    const start = Date.now();
+    await context.clock.install({ time: start });
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const mark = fallbackMark(env, page);
+    env.wallet.consentPlan.push("coop");
+    // The page's time stands still while the window loads, so only its checks of it pass time.
+    await context.clock.pauseAt(start + 120_000);
+    await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    await openedReadsClosed(page);
+    await context.clock.runFor(1_000);
+    const result = await clickResult(page, 0);
+    expectCode(
+      result,
+      ["opener_lost"],
+      "a consent window whose opener is cut rejects with opener_lost",
+    );
+    check(
+      String(result.message).includes("same-origin-allow-popups"),
+      "the opener_lost message names same-origin-allow-popups",
+      result,
+    );
+    await expectNoFallback(env, page, mark, "after a cut opener");
+  },
+
+  async "consent-settle-ends-on-session-change"(env) {
+    env.service.accounts.push(ACCOUNT("5"), ACCOUNT("6"));
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!popup) fail("a covered call opens the consent window");
+    await readyAndRequest(popup);
+    const other = await openConsentApp(env, context);
+    await waitSettled(other, "a second tab finishes restoring");
+    await login(env, other);
+    check((await account(other)) === ACCOUNT("6"), "the second tab connects another account");
+    await until(
+      async () => (await account(page)) !== accountId,
+      10_000,
+      "the first tab follows the account change",
+    );
+    const changed = await clickResult(page, 0, 5_000);
+    check(
+      !changed.ok,
+      "a consent request open across an account change settles without success",
+      changed,
+    );
+    await until(
+      () => popup.isClosed(),
+      5_000,
+      "the consent window of an account that changed is closed",
+    );
+    check(
+      (await knownGrant(page, accountId)) === null,
+      "a consent request open across an account change keeps no grant",
+    );
+
+    const leaving = await env.newContext();
+    const leavingPage = await openConsentApp(env, leaving);
+    await connectWithPolicy(env, leavingPage);
+    const leavingPopup = await popupFrom(leaving, () =>
+      clickButton(leavingPage, "covered-transfer"),
+    );
+    if (!leavingPopup) fail("a covered call opens the consent window");
+    await readyAndRequest(leavingPopup);
+    await call(leavingPage, "disconnect");
+    const ended = await clickResult(leavingPage, 0, 5_000);
+    check(!ended.ok, "a consent request open across a logout settles without success", ended);
+    await until(
+      () => leavingPopup.isClosed(),
+      5_000,
+      "the consent window of a session that ended is closed",
+    );
+  },
+
+  async "consent-settle-key-change-ends-retry-and-captured-call"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context, 1);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    await read(page, "captureTransfer");
+    await clickButton(page, "covered-transfer");
+    expectCode(
+      await clickResult(page, 0),
+      ["window_blocked"],
+      "a covered call whose window is blocked rejects with window_blocked",
+    );
+    const offered = () =>
+      page.evaluate(() => (document.body.textContent ?? "").includes("Click to continue"));
+    await until(offered, 10_000, 'a blocked consent window offers "Click to continue"');
+    await loseKeys(env, context);
+    const other = await openConsentApp(env, context);
+    await waitStatus(other, "connected", "another tab restores the same account");
+    const fresh = await currentKey(other, "after the key was replaced");
+    check(fresh !== pubkey, "the other tab records a new session key under the same account");
+    await until(
+      async () => !(await offered()),
+      10_000,
+      'a key change takes back the "Click to continue" of the old key',
+    );
+    const opened = opens(await read<TraceEvent[]>(page, "trace")).length;
+    expectCode(
+      await call(page, "executeCaptured"),
+      ["consent_required"],
+      "a call captured under the old key rejects with consent_required",
+    );
+    check(
+      opens(await read<TraceEvent[]>(page, "trace")).length === opened,
+      "a call captured under the old key opens no window",
+    );
+    check((await account(page)) === accountId, "the App account stays connected");
+    const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!popup) fail("a call made under the new key opens the consent window");
+    await readyAndRequest(popup);
+    await post(popup, { v: 1, type: "refused", code: 4001 }, env.baseUrl);
+    expectUserRejected(await clickResult(page, 1), "the new key's refusal settles its own call");
+    await keepsNoGrant(page, "nothing is kept for either key");
+  },
+
+  async "consent-settle-close-races-verification"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const mark = fallbackMark(env, page);
+    // The window answers and closes in one task, so the App verifies the grant of a closed window.
+    const answerAndClose = async (grant: Grant) => {
+      const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+      if (!popup) fail("a covered call opens the consent window");
+      await readyAndRequest(popup);
+      await postOnLeave(env, popup, { v: 1, type: "granted", grant });
+      await popup.close();
+      await resultArrived(page, grant, "the answer of the closing window arrives");
+    };
+    const grant = await walletGrant(env, accountId, pubkey);
+    await answerAndClose({ ...grant, permission_id: "0xdeadbeef" });
+    expectUserRejected(
+      await clickResult(page, 0),
+      "a window closed with a grant that does not verify settles as its refusal",
+    );
+    await keepsNoGrant(page, "the grant that does not verify is not kept");
+    const valid = await walletGrant(env, accountId, pubkey);
+    await answerAndClose(valid);
+    expectCode(
+      await clickResult(page, 1),
+      ["consent_required"],
+      "a window closed while its valid grant verifies settles as granted, not as a refusal",
+    );
+    check(
+      (await knownGrant(page, accountId))?.pubkey?.toLowerCase() === pubkey &&
+        (await storageText(page)).includes(valid.enable_signature),
+      "the valid grant of the closed window is kept",
+    );
+    await expectNoFallback(env, page, mark, "after windows closed during verification");
+  },
+
+  async "consent-verify-refuses-changed-grants"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    await recoveryFinished(page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const mark = fallbackMark(env, page);
+    const grant = await walletGrant(env, accountId, pubkey);
+    type Policy = {
+      rules: Array<{
+        target: string;
+        selector: string;
+        arguments: Array<{ equals: string }>;
+        native_value_per_call: string;
+      }>;
+      paymaster?: string;
+      permission_flag: string;
+      valid_until: number;
+    };
+    const changed = (change: (copy: Grant, policy: Policy) => void): Grant => {
+      const copy = structuredClone(grant);
+      change(copy, copy.policy as Policy);
+      return copy;
+    };
+    const rule = (policy: Policy) => policy.rules[0] as Policy["rules"][number];
+    const variants: Array<[string, unknown]> = [
+      [
+        "another rule target",
+        changed((_, policy) => {
+          rule(policy).target = "0x1111111111111111111111111111111111111111";
+        }),
+      ],
+      [
+        "another rule selector",
+        changed((_, policy) => {
+          rule(policy).selector = "0x23b872dd";
+        }),
+      ],
+      [
+        "another argument value",
+        changed((_, policy) => {
+          (rule(policy).arguments[1] as { equals: string }).equals = "1";
+        }),
+      ],
+      [
+        "a native value",
+        changed((_, policy) => {
+          rule(policy).native_value_per_call = "1";
+        }),
+      ],
+      ["a rule removed", changed((_, policy) => void policy.rules.pop())],
+      [
+        "a later expiry",
+        changed((copy, policy) => {
+          policy.valid_until += 1;
+          copy.validity.valid_until += 1;
+        }),
+      ],
+      [
+        "another paymaster",
+        changed((_, policy) => {
+          policy.paymaster = "0x0000000000000000000000000000000000000001";
+        }),
+      ],
+      [
+        "no paymaster pin",
+        changed((_, policy) => {
+          delete policy.paymaster;
+        }),
+      ],
+      [
+        "another flag under the same id",
+        changed((_, policy) => {
+          policy.permission_flag = "0x0000";
+        }),
+      ],
+      [
+        "another permission id",
+        changed((copy) => {
+          copy.permission_id = "0xdeadbeef";
+        }),
+      ],
+      [
+        "a serialized permission account beside the fields",
+        { ...grant, permission_account: Buffer.from(JSON.stringify(grant)).toString("base64") },
+      ],
+      [
+        "a self-consistent grant for another session key",
+        await walletGrant(
+          env,
+          accountId,
+          "0x046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+        ),
+      ],
+      ["a self-consistent grant for another account", await walletGrant(env, ACCOUNT("9"), pubkey)],
+      [
+        "a self-consistent grant without NOT_FOR_VALIDATE_SIG",
+        await walletGrant(env, accountId, pubkey, undefined, "0x0000"),
+      ],
+    ];
+    for (const [what, view] of variants) {
+      env.service.grants.set(grantKey(pubkey), liveGrant(view as Grant));
+      const before = env.service.requests("GET /me/grant").length;
+      await page.reload();
+      await waitReady(page);
+      await waitStatus(
+        page,
+        "connected",
+        `the App account is restored with ${what} at the service`,
+      );
+      await until(
+        () => env.service.requests("GET /me/grant").length > before,
+        10_000,
+        `a restored session reads GET /me/grant with ${what} at the service`,
+      );
+      await recoveryFinished(page);
+      check(
+        (await knownGrant(page, accountId)) === null,
+        `a recovered grant with ${what} is not kept`,
+      );
+    }
+    env.service.grants.delete(grantKey(pubkey));
+    const popup = await popupFrom(context, () => clickButton(page, "covered-transfer"));
+    if (!popup) fail("a covered call with no kept grant opens the consent window");
+    await readyAndRequest(popup);
+    await post(
+      popup,
+      {
+        v: 1,
+        type: "granted",
+        grant: await walletGrant(env, accountId, pubkey, undefined, "0x0000"),
+      },
+      env.baseUrl,
+    );
+    await until(
+      async () => (await logged(page, "the consent window's Session grant does not")).length === 1,
+      10_000,
+      "the widget finishes verifying the granted result",
+    );
+    check(
+      (await knownGrant(page, accountId)) === null,
+      "a granted result whose id was derived without NOT_FOR_VALIDATE_SIG is not kept",
+    );
+    await post(popup, { v: 1, type: "granted", grant }, env.baseUrl);
+    await until(
+      async () => (await knownGrant(page, accountId))?.pubkey?.toLowerCase() === pubkey,
+      10_000,
+      "the unchanged grant from the same window is kept",
+    );
+    await expectNoFallback(env, page, mark, "while changed grants are refused");
+  },
+
+  async "consent-recovery-restores-same-grant"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    await recoveryFinished(page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const grant = await walletGrant(env, accountId, pubkey);
+    env.service.grants.set(grantKey(pubkey), liveGrant(grant));
+    const before = env.service.requests("GET /me/grant").length;
+    await page.reload();
+    await waitReady(page);
+    await waitStatus(page, "connected", "the App account is restored after a reload");
+    await until(
+      () => env.service.requests("GET /me/grant").length > before,
+      10_000,
+      "a restored session with no kept grant reads GET /me/grant",
+    );
+    const lookup = env.service.requests("GET /me/grant")[before];
+    const query = new URL(lookup.url).searchParams;
+    const family = familyOf(env, accountId);
+    check(
+      query.get("chain_id") === String(CHAIN_ID) &&
+        query.get("pubkey")?.toLowerCase() === pubkey &&
+        [...query.keys()].length === 2,
+      "the lookup names exactly the chain and the surviving session key",
+      lookup.url,
+    );
+    check(
+      family.tokens.some((token) => lookup.authorization === `Bearer ${token}`),
+      "the lookup carries the App's Auth token",
+      lookup.authorization,
+    );
+    await until(
+      async () => (await knownGrant(page, accountId))?.pubkey?.toLowerCase() === pubkey,
+      10_000,
+      "a verified grant read from GET /me/grant is kept for the session key",
+    );
+    await expectNoWindowAndConsentRequired(
+      context,
+      page,
+      "covered-transfer",
+      "with the recovered grant kept, a covered call",
+    );
+  },
+
+  async "consent-recovery-refuses-unusable-grants"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    await recoveryFinished(page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    const now = Math.floor(Date.now() / 1000);
+    const grant = await walletGrant(env, accountId, pubkey);
+    const old = await walletGrant(env, accountId, pubkey, now - 7_200);
+    const variants: Array<[string, unknown]> = [
+      [
+        "an ended grant",
+        liveGrant(grant, {
+          status: "ended",
+          end_reason: "revoked",
+          usable: false,
+          unusable_reason: "grant_ended",
+        }),
+      ],
+      [
+        "a grant of a disabled App",
+        liveGrant(grant, { usable: false, unusable_reason: "app_disabled" }),
+      ],
+      ["an absent grant", undefined],
+      ["a grant whose validity ended", liveGrant(old)],
+      [
+        "a grant whose permission id does not match",
+        liveGrant(grant, { permission_id: "0xdeadbeef" }),
+      ],
+    ];
+    for (const [what, view] of variants) {
+      if (view) env.service.grants.set(grantKey(pubkey), view);
+      else env.service.grants.delete(grantKey(pubkey));
+      const before = env.service.requests("GET /me/grant").length;
+      await page.reload();
+      await waitReady(page);
+      await waitStatus(page, "connected", `the App account is restored with ${what}`);
+      await until(
+        () => env.service.requests("GET /me/grant").length > before,
+        10_000,
+        `a restored session reads GET /me/grant with ${what}`,
+      );
+      await recoveryFinished(page);
+      check((await knownGrant(page, accountId)) === null, `${what} is not kept`);
+      const popup = await expectConsentAskedAgain(
+        context,
+        page,
+        `with ${what} at the service, the next covered call opens the consent window`,
+      );
+      await popup.close();
+    }
+  },
+
+  async "consent-recovery-storage-failure-not-ready"(env) {
+    const context = await env.newContext({ storageFault: "grantRecordWritesFail" });
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    await recoveryFinished(page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    env.service.grants.set(grantKey(pubkey), liveGrant(await walletGrant(env, accountId, pubkey)));
+    const before = env.service.requests("GET /me/grant").length;
+    await page.reload();
+    await waitReady(page);
+    await waitStatus(page, "connected", "the App account is restored after a reload");
+    await until(
+      () => env.service.requests("GET /me/grant").length > before,
+      10_000,
+      "a restored session reads GET /me/grant",
+    );
+    await recoveryFinished(page);
+    check(
+      (await knownGrant(page, accountId)) === null,
+      "a grant whose record storage refuses is not kept",
+    );
+    const popup = await expectConsentAskedAgain(
+      context,
+      page,
+      "a grant storage could not keep is not treated as ready: the next covered call asks again",
+    );
+    await popup.close();
+  },
+
+  async "consent-recovery-key-loss-asks-again"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    await recoveryFinished(page);
+    const accountId = String(await account(page));
+    const lost = await currentKey(page, "after opt-in login");
+    env.service.grants.set(grantKey(lost), liveGrant(await walletGrant(env, accountId, lost)));
+    await onBlankPage(env, context, evictKeys);
+    const before = env.service.requests("GET /me/grant").length;
+    const reopened = await openConsentApp(env, context);
+    await waitSettled(reopened, "the App finishes restoring after its keys were evicted");
+    if ((await read(reopened, "status")) !== "connected") await login(env, reopened);
+    await recoveryFinished(reopened);
+    check(
+      !env.service
+        .requests("GET /me/grant")
+        .slice(before)
+        .some((entry) => new URL(entry.url).searchParams.get("pubkey")?.toLowerCase() === lost),
+      "no grant is read for a session key the browser lost",
+    );
+    const fresh = await currentKey(reopened, "after the key was lost");
+    check(fresh !== lost, "a new session key replaces the lost one", { lost, fresh });
+    const popup = await expectConsentAskedAgain(
+      context,
+      reopened,
+      "with the key lost, the next covered call opens the consent window",
+    );
+    const request = await readyAndRequest(popup);
+    check(
+      JSON.stringify(request.data.session_pubkey) ===
+        JSON.stringify({ x: `0x${fresh.slice(4, 68)}`, y: `0x${fresh.slice(68)}` }),
+      "the new consent_request names the new session key",
+      request.data,
+    );
+  },
+
+  async "consent-recovery-dropped-on-logout"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    await recoveryFinished(page);
+    const accountId = String(await account(page));
+    const pubkey = await currentKey(page, "after opt-in login");
+    env.service.grants.set(grantKey(pubkey), liveGrant(await walletGrant(env, accountId, pubkey)));
+    const before = env.service.requests("GET /me/grant").length;
+    env.service.grantLookupPlan.push("hold");
+    await page.reload();
+    await waitReady(page);
+    await until(
+      () => env.service.requests("GET /me/grant").length > before,
+      10_000,
+      "a restored session reads GET /me/grant",
+    );
+    const out = await call(page, "disconnect");
+    check(out.ok || out.name === "FluentAuthError", "the logout settles during the lookup", out);
+    env.service.release();
+    await recoveryFinished(page);
+    await keepsNoGrant(page, "a grant read during a logout is not kept");
+  },
+
+  async "consent-recovery-dropped-on-account-change"(env) {
+    env.service.accounts.push(ACCOUNT("5"), ACCOUNT("6"));
+    const context = await env.newContext();
+    const tabA = await openConsentApp(env, context);
+    await connectWithPolicy(env, tabA);
+    await recoveryFinished(tabA);
+    const accountId = String(await account(tabA));
+    const pubkey = await currentKey(tabA, "after opt-in login");
+    env.service.grants.set(grantKey(pubkey), liveGrant(await walletGrant(env, accountId, pubkey)));
+    const before = env.service.requests("GET /me/grant").length;
+    env.service.grantLookupPlan.push("hold");
+    await tabA.reload();
+    await waitReady(tabA);
+    await until(
+      () => env.service.requests("GET /me/grant").length > before,
+      10_000,
+      "a restored session reads GET /me/grant",
+    );
+    const tabB = await openConsentApp(env, context);
+    await waitSettled(tabB, "the second tab finishes restoring");
+    await login(env, tabB);
+    check((await account(tabB)) === ACCOUNT("6"), "the second tab connects another account");
+    env.service.release();
+    await recoveryFinished(tabA);
+    check(
+      (await knownGrant(tabA, accountId)) === null &&
+        !(await storageText(tabA)).includes(`fluent:session-grant:v1:${APP_A}:${accountId}`),
+      "a grant read for an account another tab replaced is not kept",
+    );
+  },
+
+  async "consent-recovery-dropped-on-app-change"(env) {
+    await pendingRecoveryDropped(env, "app");
+  },
+
+  async "consent-recovery-dropped-on-network-change"(env) {
+    await pendingRecoveryDropped(env, "network");
+  },
+
+  async "consent-recovery-dropped-on-chain-change"(env) {
+    await pendingRecoveryDropped(env, "chain");
+  },
+
+  async "consent-recovery-dropped-on-service-change"(env) {
+    await pendingRecoveryDropped(env, "service");
+  },
+
+  async "consent-recovery-dropped-on-key-change"(env) {
+    await pendingRecoveryDropped(env, "key");
+  },
+
+  async "consent-recovery-dropped-on-key-loss"(env) {
+    await pendingRecoveryDropped(env, "key-loss");
+  },
+
+  async "consent-recovery-logout-ends-grant"(env) {
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context);
+    await connectWithPolicy(env, page);
+    const { pubkey, accountId } = await grantThroughWindow(env, context, page);
+    const family = familyOf(env, accountId);
+    const out = await call(page, "disconnect");
+    check(out.ok, "the logout of a session with a kept grant succeeds", out);
+    const deletes = env.service.requests("DELETE /me/grant");
+    const query = deletes.length ? new URL(deletes[0].url).searchParams : null;
+    check(
+      deletes.length === 1 &&
+        query?.get("chain_id") === String(CHAIN_ID) &&
+        query?.get("pubkey")?.toLowerCase() === pubkey &&
+        family.tokens.some((token) => deletes[0].authorization === `Bearer ${token}`),
+      "the logout ends the kept grant with DELETE /me/grant for its chain and key",
+      deletes.map((entry) => entry.url),
+    );
+    check(
+      (env.service.grants.get(grantKey(pubkey)) as { status?: string })?.status === "ended",
+      "the kept grant is ended at the service",
+    );
+
+    const failing = await env.newContext();
+    const second = await openConsentApp(env, failing);
+    await connectWithPolicy(env, second);
+    const kept = await grantThroughWindow(env, failing, second);
+    env.service.grantPlan.push({ status: 503, code: "service_unavailable" });
+    const refused = await call(second, "disconnect");
+    check(
+      !refused.ok && !refused.pending && refused.name === "FluentAuthError",
+      "a logout whose grant deletion fails reports that failure",
+      refused,
+    );
+    check(
+      (await read(second, "status")) === "disconnected" &&
+        (await scanKeys(second)).length === 0 &&
+        (await knownGrant(second, kept.accountId)) === null,
+      "the failed grant deletion is reported after the local cleanup",
+      { status: await read(second, "status"), keys: pubkeys(await scanKeys(second)) },
+    );
+  },
+
+  async "consent-gate-granted-execution-stays-closed"(env) {
+    // The default widget first, on a page of its own: the recorder notes the Privy calls it
+    // makes, so zero on the opt-in page below means none was made.
+    const legacy = await openConsentApp(env, await env.newContext(), 0, {
+      config: { ...optIn(env).config, sessionKeys: false },
+    });
+    const { calls: started } = await boundaryCalls(legacy);
+    check(
+      started.includes("PrivyProvider") && started.includes("usePrivy"),
+      "the default widget's Privy initialization is recorded",
+      started,
+    );
+    await legacy.close();
+    env.external.length = 0;
+    const context = await env.newContext();
+    const page = await openConsentApp(env, context, 0, {
+      config: { ...optIn(env).config, disableAnalytics: false },
+    });
+    await connectWithPolicy(env, page);
+    // Captured before the grant, as an App keeps an operation it built earlier.
+    await read(page, "captureTransfer");
+    await grantThroughWindow(env, context, page);
+    const mark = fallbackMark(env, page);
+    const consentLoads = env.wallet.consentVisits.length;
+    for (const button of [
+      "covered-transfer",
+      "covered-transfer-silent",
+      "covered-transfer-prompt",
+    ]) {
+      await expectNoWindowAndConsentRequired(
+        context,
+        page,
+        button,
+        `with a grant kept, the ${button} call`,
+      );
+    }
+    check(
+      (await read<number>(page, "dialogs")) === 0,
+      "with a grant kept, no Review dialog opens",
+      await read(page, "dialogs"),
+    );
+    for (const name of ["signMessage", "signTypedData"]) {
+      expectCode(
+        await call(page, name),
+        ["consent_required"],
+        `with a grant kept, ${name} rejects with consent_required`,
+      );
+    }
+    await until(
+      async () => (await boundaryCalls(page)).tracked.includes("widget_loaded"),
+      10_000,
+      "the page's analytics are live, so a sponsored execution would be tracked",
+    );
+    expectCode(
+      await call(page, "executeCaptured"),
+      ["consent_required"],
+      "with a grant kept, a covered operation captured before the grant rejects with consent_required",
+    );
+    check(
+      env.wallet.consentVisits.length === consentLoads,
+      "with a grant kept, no call loads the consent page",
+      env.wallet.consentVisits,
+    );
+    await expectNoFallback(env, page, mark, "with a grant kept");
   },
 };

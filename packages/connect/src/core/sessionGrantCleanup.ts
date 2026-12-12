@@ -3,8 +3,9 @@ import { readStoredValue, removeStoredValue, resolveLocalStorage } from "./brows
 /**
  * Prefix of the key a known session grant is kept under, followed by
  * `<appId>:<account, lowercase>:<chainId>`, holding `{ "chainId": <chainId>, "pubkey": "0x04…" }`:
- * the session key a grant of that App account on that chain was given to. A logout deletes the
- * grant at the service when it names the current session key.
+ * the session key a Session grant of that App account on that chain was given to, and beside it,
+ * as `grant`, the verified grant itself (`storeSessionGrant`). A logout deletes the grant at the
+ * service when it names the current session key, and removing the record drops both.
  */
 export const FLUENT_SESSION_GRANT_STORAGE_PREFIX = "fluent:session-grant:v1";
 

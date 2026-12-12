@@ -523,6 +523,8 @@ export function completeWalletLogin(params: {
             "This browser's storage did not keep the App's credentials, so the login opened no session.",
           );
         }
+        // The replaced session's key is gone, so a Session grant kept for it is of no use.
+        if (replaced) forgetKnownSessionGrant(appId, replaced.account, chainId);
       });
     } catch (error) {
       await revokeAbandoned(publicApiUrl, redeemed.refreshToken);

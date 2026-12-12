@@ -1068,6 +1068,7 @@ export function FluentWidgetContent({
     refreshBalances,
     track,
     appAccountRefusal: sessionKeyAuth?.refusal ?? null,
+    appAccountExecution: sessionKeyAuth?.refuseExecution ?? null,
   });
 
   // Transfers the widget has sent and is still waiting on. Held above the

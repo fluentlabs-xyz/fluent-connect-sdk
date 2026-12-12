@@ -1,0 +1,483 @@
+/**
+ * Whether a verified Session grant is ready for use on the chain: only when the App's metadata
+ * (`GET /wallet/apps/{app_id}?chain_id=`) carries a complete Module manifest whose modules are the
+ * ones the grant's permission was rebuilt with and whose paymaster is the grant's, every address,
+ * code hash and source commit in it is the one the SDK's trust table holds for that chain and
+ * role, and an active policy revision the grant repeats exactly. Missing or mismatched data
+ * answers `false`: the grant stays stored, and nothing may use it on the chain.
+ *
+ * The metadata is fluent-connect-service at 3bce7a922a8fb214c71b60cd13c71cd674477ec3
+ * (`docs/session-grants.md`, `wire: metadata-response`). The manifest is that service's synthetic
+ * fixture (`internal/servers/connect/testdata/session_module_manifests.fixture.json`): its
+ * addresses are the ZeroDev and Kernel constants the permission vectors were compiled against,
+ * and every code hash and commit is made up, so it proves nothing about deployed code. The trust
+ * table the cases inject repeats that made-up provenance only to prove the comparison; the table
+ * the SDK ships is empty, and the cases that inject none read that one.
+ */
+import { describe, expect, it } from "vitest";
+
+import { isSessionGrantReadyForChain } from "./sessionGrantManifest";
+
+type Grant = Parameters<typeof isSessionGrantReadyForChain>[0];
+
+const APP_ID = "app_8908941315934a06b738c6804ce26132";
+const APP_ORIGIN = "http://localhost:5173";
+const ACCOUNT = "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838";
+const BLEND = "0x83Fed707A8dDDC2535aE591CF19fB6C91D542D8E";
+const ST_BLEND = "0xcd78874E6625557C3C50891969ac1040DE26E097";
+const PAYMASTER = "0xC1f36BF0B66f8ac4Ac8a7477378fe9C718c57c56";
+const KERNEL_FACTORY = "0x2577507b78c2008Ff367261CB6285d44ba5eF2E9";
+const ONE = "0x0000000000000000000000000000000000000001";
+
+/** The item at `index` of a fixture list, which every case here names by position. */
+function at<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  expect(item, `fixture item ${index}`).toBeDefined();
+  return item as T;
+}
+
+const RULES = [
+  {
+    target: BLEND,
+    signature: "transfer(address,uint256)",
+    selector: "0xa9059cbb",
+    arguments: [
+      { name: "to", type: "address", equals: "account" },
+      { name: "amount", type: "uint256", equals: "0" },
+    ],
+    native_value_per_call: "0",
+    registry_entry_id: "6f0e8d2a-4b1c-4e2f-9a3b-1c2d3e4f5a6b",
+  },
+  {
+    target: ST_BLEND,
+    signature: "deposit(uint256,address)",
+    selector: "0x6e553f65",
+    arguments: [
+      { name: "assets", type: "uint256", equals: "0" },
+      { name: "receiver", type: "address", equals: "account" },
+    ],
+    native_value_per_call: "0",
+    registry_entry_id: "7a1f9e3b-5c2d-4f3a-8b4c-2d3e4f5a6b7c",
+  },
+];
+
+const GRANT = {
+  app_id: APP_ID,
+  app_origin: APP_ORIGIN,
+  chain_id: 20994,
+  account: ACCOUNT,
+  session_pubkey: {
+    x: "0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    y: "0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+  },
+  revision: 1,
+  policy: {
+    rules: RULES,
+    native_value_cap: { per_call: "0", per_period: "0" },
+    token_caps: [{ token: BLEND, symbol: "BLEND", per_call: "0", per_period: "0" }],
+    period: "utc_day",
+    paymaster: PAYMASTER,
+    permission_flag: "0x0002",
+    valid_after: 1_800_000_000,
+    valid_until: 1_800_003_600,
+  },
+  permission_id: "0xd41134e3",
+  enable_signature: `0x${"ab".repeat(65)}`,
+  init_code: "0x",
+  action: { address: "0x0000000000000000000000000000000000000000", selector: "0xe9ae5c53" },
+  validity: { valid_after: 1_800_000_000, valid_until: 1_800_003_600 },
+};
+
+const MODULES = [
+  [
+    "root_validator",
+    "0x845ADb2C711129d4f3966735eD98a9F09fC4cE57",
+    "https://github.com/zerodevapp/kernel",
+  ],
+  [
+    "call_policy",
+    "0x9a52283276A0ec8740DF50bF01B28A80D880eaf2",
+    "https://github.com/zerodevapp/kernel-7579-plugins",
+  ],
+  ["paymaster", PAYMASTER, "https://github.com/pimlicolabs/singleton-paymaster"],
+  [
+    "gas_policy",
+    "0xaeFC5AbC67FfD258abD0A3E54f65E70326F84b23",
+    "https://github.com/zerodevapp/kernel-7579-plugins",
+  ],
+  [
+    "entry_point",
+    "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+    "https://github.com/eth-infinitism/account-abstraction",
+  ],
+  [
+    "webauthn_signer",
+    "0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3",
+    "https://github.com/zerodevapp/kernel-7579-plugins",
+  ],
+  [
+    "kernel_implementation",
+    "0xd6CEDDe84be40893d153Be9d467CD6aD37875b28",
+    "https://github.com/zerodevapp/kernel",
+  ],
+  [
+    "timestamp_policy",
+    "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F",
+    "https://github.com/zerodevapp/kernel-7579-plugins",
+  ],
+  ["kernel_factory", KERNEL_FACTORY, "https://github.com/zerodevapp/kernel"],
+].map(([role, address, source_repo], index) => ({
+  role,
+  address,
+  code_hash: `0x${`f${index + 1}`.repeat(32)}`,
+  source_repo,
+  source_commit: `${index + 1}e`.repeat(20),
+}));
+
+const METADATA = {
+  app_id: APP_ID,
+  name: "Demo App",
+  logo_url: null,
+  origins: ["http://127.0.0.1:5173", APP_ORIGIN],
+  session_keys: true,
+  chain_id: 20994,
+  policy_revision: {
+    status: "active",
+    revision: 1,
+    rules: RULES,
+    native_value_cap: { per_call: "0", per_period: "0" },
+    token_caps: [{ token: BLEND, symbol: "BLEND", per_call: "0", per_period: "0" }],
+    period: "utc_day",
+    max_grant_lifetime_seconds: 86_400,
+    paymaster: PAYMASTER,
+  },
+  module_manifest: {
+    chain_id: 20994,
+    kernel_version: "0.3.3",
+    entry_point_version: "0.7",
+    modules: MODULES,
+  },
+};
+
+/** A fictional trust table of one chain: the fixture's own made-up hashes and commits. */
+const FICTIONAL_MODULES = Object.fromEntries(
+  MODULES.map(({ role, address, code_hash, source_commit }) => [
+    role as string,
+    { address: address as string, code_hash, source_commit },
+  ]),
+);
+const FICTIONAL_TRUST = { 20994: FICTIONAL_MODULES };
+
+type Metadata = typeof METADATA;
+type Module = (typeof MODULES)[number];
+
+function metadataWith(change: (metadata: Metadata) => void): Metadata {
+  const metadata = structuredClone(METADATA);
+  change(metadata);
+  return metadata;
+}
+
+function grantWith(change: (grant: typeof GRANT) => void): Grant {
+  const grant = structuredClone(GRANT);
+  change(grant);
+  return grant as Grant;
+}
+
+const moduleOf = (metadata: Metadata, role: string) =>
+  metadata.module_manifest.modules.find((module) => module.role === role) as Module;
+
+/** Readiness against the fictional trust table. */
+const ready = (grant: Grant, metadata: unknown) =>
+  isSessionGrantReadyForChain(grant, metadata, FICTIONAL_TRUST);
+
+/** The fictional trust table with one role's record changed. */
+const trustWith = (role: string, change: Partial<(typeof FICTIONAL_MODULES)[string]>) => ({
+  20994: {
+    ...FICTIONAL_MODULES,
+    [role]: { ...(FICTIONAL_MODULES[role] as (typeof FICTIONAL_MODULES)[string]), ...change },
+  },
+});
+
+const ROLES = Object.keys(FICTIONAL_MODULES);
+
+describe("isSessionGrantReadyForChain with the trust table the SDK ships", () => {
+  it("is not ready, whatever the manifest says", () => {
+    expect(ready(GRANT as Grant, METADATA), "the same data with a trusted provenance").toBe(true);
+    expect(isSessionGrantReadyForChain(GRANT as Grant, METADATA)).toBe(false);
+  });
+});
+
+describe("isSessionGrantReadyForChain against a trust table", () => {
+  it("is not ready when the table holds another chain only", () => {
+    const trusted = { 20993: FICTIONAL_MODULES };
+    expect(isSessionGrantReadyForChain(GRANT as Grant, METADATA, trusted)).toBe(false);
+  });
+
+  it.each(ROLES)("is not ready when the table lacks %s", (role) => {
+    const trusted = {
+      20994: Object.fromEntries(
+        Object.entries(FICTIONAL_MODULES).filter(([name]) => name !== role),
+      ),
+    };
+    expect(isSessionGrantReadyForChain(GRANT as Grant, METADATA, trusted)).toBe(false);
+  });
+
+  it.each(ROLES)("is not ready when the trusted address of %s is another one", (role) => {
+    const trusted = trustWith(role, { address: ONE });
+    expect(isSessionGrantReadyForChain(GRANT as Grant, METADATA, trusted)).toBe(false);
+  });
+
+  it.each(ROLES)("is not ready when the manifest's well-formed code hash of %s differs", (role) => {
+    const metadata = metadataWith((changed) => {
+      moduleOf(changed, role).code_hash = `0x${"ab".repeat(32)}`;
+    });
+    expect(ready(GRANT as Grant, metadata)).toBe(false);
+  });
+
+  it.each(ROLES)(
+    "is not ready when the manifest's well-formed source commit of %s differs",
+    (role) => {
+      const metadata = metadataWith((changed) => {
+        moduleOf(changed, role).source_commit = "ab".repeat(20);
+      });
+      expect(ready(GRANT as Grant, metadata)).toBe(false);
+    },
+  );
+
+  it.each(["code_hash", "source_commit"] as const)(
+    "is ready again once the table's %s matches the manifest's",
+    (field) => {
+      const value = field === "code_hash" ? `0x${"ab".repeat(32)}` : "ab".repeat(20);
+      const metadata = metadataWith((changed) => {
+        moduleOf(changed, "call_policy")[field] = value;
+      });
+      const trusted = trustWith("call_policy", { [field]: value });
+      expect(isSessionGrantReadyForChain(GRANT as Grant, metadata, trusted)).toBe(true);
+    },
+  );
+});
+
+describe("isSessionGrantReadyForChain", () => {
+  it("is ready with a complete manifest of the rebuilt modules and the active revision the grant repeats", () => {
+    expect(ready(GRANT as Grant, METADATA)).toBe(true);
+  });
+
+  it("is ready for an undeployed account whose init code calls the manifest's Kernel factory", () => {
+    const grant = grantWith((changed) => {
+      changed.init_code = `${KERNEL_FACTORY}ea6d13ac${"00".repeat(64)}`;
+    });
+    expect(ready(grant, METADATA)).toBe(true);
+  });
+
+  it.each([undefined, null, "metadata", {}])("is not ready with metadata %j", (metadata) => {
+    expect(ready(GRANT as Grant, metadata)).toBe(false);
+  });
+
+  it("is not ready without a Module manifest", () => {
+    const metadata: Partial<Metadata> = structuredClone(METADATA);
+    delete metadata.module_manifest;
+    expect(ready(GRANT as Grant, metadata)).toBe(false);
+  });
+
+  it.each(MODULES.map((module) => module.role))(
+    "is not ready when the manifest lacks %s",
+    (role) => {
+      const metadata = metadataWith((changed) => {
+        changed.module_manifest.modules = changed.module_manifest.modules.filter(
+          (module) => module.role !== role,
+        );
+      });
+      expect(ready(GRANT as Grant, metadata)).toBe(false);
+    },
+  );
+
+  it.each<[string, (metadata: Metadata) => void]>([
+    [
+      "names a role twice",
+      (metadata) =>
+        void metadata.module_manifest.modules.push({ ...at(metadata.module_manifest.modules, 1) }),
+    ],
+    [
+      "names another chain",
+      (metadata) => {
+        metadata.module_manifest.chain_id = 20993;
+      },
+    ],
+    [
+      "names another Kernel version",
+      (metadata) => {
+        metadata.module_manifest.kernel_version = "0.3.1";
+      },
+    ],
+    [
+      "names another EntryPoint version",
+      (metadata) => {
+        metadata.module_manifest.entry_point_version = "0.6";
+      },
+    ],
+    [
+      "has a zero module address",
+      (metadata) => {
+        moduleOf(metadata, "gas_policy").address = "0x0000000000000000000000000000000000000000";
+      },
+    ],
+    [
+      "has a zero code hash",
+      (metadata) => {
+        moduleOf(metadata, "call_policy").code_hash = `0x${"00".repeat(32)}`;
+      },
+    ],
+    [
+      "has a code hash that is not 32 bytes",
+      (metadata) => {
+        moduleOf(metadata, "call_policy").code_hash = "0xf2f2";
+      },
+    ],
+    [
+      "has a source commit that is not 40 lowercase hex",
+      (metadata) => {
+        moduleOf(metadata, "webauthn_signer").source_commit =
+          "6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E";
+      },
+    ],
+    [
+      "has a source repository that is not https",
+      (metadata) => {
+        moduleOf(metadata, "timestamp_policy").source_repo =
+          "http://github.com/zerodevapp/kernel-7579-plugins";
+      },
+    ],
+    [
+      "names another Call policy module",
+      (metadata) => {
+        moduleOf(metadata, "call_policy").address = ONE;
+      },
+    ],
+    [
+      "names another Timestamp policy module",
+      (metadata) => {
+        moduleOf(metadata, "timestamp_policy").address = ONE;
+      },
+    ],
+    [
+      "names another Gas policy module",
+      (metadata) => {
+        moduleOf(metadata, "gas_policy").address = ONE;
+      },
+    ],
+    [
+      "names another WebAuthn signer",
+      (metadata) => {
+        moduleOf(metadata, "webauthn_signer").address = ONE;
+      },
+    ],
+    [
+      "names another EntryPoint",
+      (metadata) => {
+        moduleOf(metadata, "entry_point").address = ONE;
+      },
+    ],
+    [
+      "names another paymaster than the grant's",
+      (metadata) => {
+        moduleOf(metadata, "paymaster").address = ONE;
+      },
+    ],
+  ])("is not ready when the manifest %s", (_name, change) => {
+    expect(ready(GRANT as Grant, metadataWith(change))).toBe(false);
+  });
+
+  it.each<[string, (metadata: Metadata) => void]>([
+    [
+      "is for another App",
+      (metadata) => {
+        metadata.app_id = "app_00000000000000000000000000000000";
+      },
+    ],
+    [
+      "is for another chain",
+      (metadata) => {
+        metadata.chain_id = 20993;
+      },
+    ],
+    [
+      "has session keys off",
+      (metadata) => {
+        metadata.session_keys = false;
+      },
+    ],
+    [
+      "does not register the grant's App origin",
+      (metadata) => {
+        metadata.origins = ["http://127.0.0.1:5173"];
+      },
+    ],
+    [
+      "has no active revision",
+      (metadata) => {
+        metadata.policy_revision = { status: "absent" } as Metadata["policy_revision"];
+      },
+    ],
+    [
+      "has another active revision",
+      (metadata) => {
+        metadata.policy_revision.revision = 2;
+      },
+    ],
+    [
+      "allows a shorter lifetime than the grant's",
+      (metadata) => {
+        metadata.policy_revision.max_grant_lifetime_seconds = 3_599;
+      },
+    ],
+    [
+      "has another paymaster",
+      (metadata) => {
+        metadata.policy_revision.paymaster = ONE;
+      },
+    ],
+    [
+      "has another rule",
+      (metadata) => {
+        metadata.policy_revision.rules = [at(RULES, 0)];
+      },
+    ],
+  ])("is not ready when the App's metadata %s", (_name, change) => {
+    expect(ready(GRANT as Grant, metadataWith(change))).toBe(false);
+  });
+
+  it.each<[string, (grant: typeof GRANT) => void]>([
+    [
+      "a native value the revision does not allow",
+      (grant) => {
+        grant.policy.rules[0] = { ...at(RULES, 0), native_value_per_call: "1" };
+      },
+    ],
+    [
+      "a native value cap the revision does not set",
+      (grant) => {
+        grant.policy.native_value_cap.per_call = "1";
+      },
+    ],
+    [
+      "a token cap the revision does not set",
+      (grant) => {
+        at(grant.policy.token_caps, 0).per_period = "1";
+      },
+    ],
+    [
+      "another period",
+      (grant) => {
+        grant.policy.period = "utc_week";
+      },
+    ],
+    [
+      "an init code that calls another factory",
+      (grant) => {
+        grant.init_code = `${ONE}ea6d13ac${"00".repeat(64)}`;
+      },
+    ],
+  ])("is not ready for a grant with %s", (_name, change) => {
+    expect(ready(grantWith(change), METADATA)).toBe(false);
+  });
+});
