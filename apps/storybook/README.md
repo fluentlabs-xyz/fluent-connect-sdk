@@ -276,7 +276,7 @@ pnpm --filter app-storybook run test:stories -- --coverage   # also writes cover
 `packages/connect/src/components/ui/` and this app's `src/`. The `test:stories` script drops the
 `--` pnpm passes on, so Vitest reads the flags after it.
 
-CI runs it on Node 24 only, in `.github/workflows/ci.yml` before the release tests:
+CI runs it in its own Node 24 job in `.github/workflows/ci.yml`:
 `pnpm --filter app-storybook exec playwright install --with-deps chromium`, then
 `pnpm --filter app-storybook run test:stories -- --coverage`. `pnpm exec turbo run test` stays the
 jsdom render test and starts no browser.

@@ -326,7 +326,7 @@ packages:
   '@fluent.xyz/connect-ui@file:vendor/fluent.xyz-connect-ui-0.1.0.tgz':
     resolution: {integrity: sha512-wQsazWaixWiGD93wnX7suT7EFnKsS+7Gql0buCmHLN5I7mUdJvAZ5bfjYJKX2VB4Dezq6mS+fWztO02XV+bZhQ==, tarball: file:vendor/fluent.xyz-connect-ui-0.1.0.tgz}
     version: 0.1.0
-    engines: {node: '>=20'}
+    engines: {node: ^22 || ^24}
     peerDependencies:
       react: '>=18.0.0'
       react-dom: '>=18.0.0'

@@ -57,12 +57,17 @@ export const CI_COMMANDS = [
   "pnpm --filter @fluent.xyz/connect run lint:pack",
   "pnpm --filter app-storybook exec playwright install --with-deps chromium",
   "pnpm --filter app-storybook run test:stories -- --coverage",
-  "pnpm --filter @fluent.xyz/connect run test:session-keys-browser",
+  "pnpm --filter @fluent.xyz/connect run test:session-keys-browser 2>&1 | tee session-key-browser.log",
   "pnpm --filter @fluent.xyz/connect-ui run lint:pack",
   "pnpm --filter @fluent.xyz/connect-ui run test:artifact",
   "pnpm --filter @fluent.xyz/connect-ui run test:consumer-browser",
   "pnpm exec turbo run test:e2e --filter=app-e2e-harness",
   "pnpm run test:release",
+  "pnpm exec turbo run build --filter=app-storybook...",
+  "pnpm exec turbo run build --filter=@fluent.xyz/connect...",
+  "pnpm exec turbo run build --filter=@fluent.xyz/connect-ui...",
+  "pnpm exec turbo run build --filter=app-e2e-harness...",
+  "node scripts/ci/check-results.mjs",
 ];
 
 export const VERIFY_COMMANDS = [
@@ -588,12 +593,14 @@ export async function runWorkflow(
       if (!condition(step.if, context, stepStatus)) continue;
       const outputs: Record<string, string> = {};
       let ok = true;
-      const withArgs = Object.fromEntries(
-        Object.entries<unknown>(step.with ?? {}).map(([key, value]) => [
-          key,
-          interpolate(value, context, stepStatus),
-        ]),
-      );
+      const withArgs = step.uses?.startsWith("actions/cache@")
+        ? {}
+        : Object.fromEntries(
+            Object.entries<unknown>(step.with ?? {}).map(([key, value]) => [
+              key,
+              interpolate(value, context, stepStatus),
+            ]),
+          );
 
       if (typeof step.uses === "string") {
         const action = step.uses.split("@")[0];
@@ -661,7 +668,9 @@ export async function runWorkflow(
               writeFileSync(join(root, rel), bytes);
             }
           }
-        } else if (!["pnpm/action-setup", "actions/setup-node"].includes(action ?? "")) {
+        } else if (
+          !["pnpm/action-setup", "actions/setup-node", "actions/cache"].includes(action ?? "")
+        ) {
           job.unsupported.push(`uses: ${step.uses}`);
         }
       } else if (typeof step.run === "string") {
@@ -744,7 +753,19 @@ export async function runWorkflow(
           }
         } else if (only && (CI_COMMANDS.includes(only) || VERIFY_COMMANDS.includes(only))) {
           job.commands.push({ command: only, manifestVersion: manifestVersion(workspace) });
-          ok = !world.failingCommands.has(only);
+          ok =
+            !world.failingCommands.has(only) &&
+            (only !== "node scripts/ci/check-results.mjs" ||
+              [
+                "LINT_RESULT",
+                "NODE22_RESULT",
+                "NODE_RESULT",
+                "STORIES_RESULT",
+                "SESSION_KEYS_RESULT",
+                "CONNECT_UI_RESULT",
+                "E2E_RESULT",
+                "PACKAGE_RESULT",
+              ].every((name) => env[name] === "success"));
         } else if (only && NPM_SETUP.test(only)) {
           job.commands.push({ command: only, manifestVersion: manifestVersion(workspace) });
         } else {
