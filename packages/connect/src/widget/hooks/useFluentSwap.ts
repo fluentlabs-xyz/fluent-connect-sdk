@@ -57,6 +57,11 @@ export type FluentSwap = {
    * its swap would be two transactions, each with gas of its own.
    */
   available: boolean;
+  /**
+   * A swap this Widget account sent earlier is still out while `state` no longer shows it: the
+   * person left for another Widget account and came back. No other swap is sent until it ends.
+   */
+  busy: boolean;
   /** The Widget account the swap is sent by and credited to. */
   account: FluentWidgetAccount;
   /** The Gas token a Fluent ID pays the swap in, from User settings. */
@@ -68,7 +73,8 @@ export type FluentSwap = {
   draft?: { sell: string; buy: string; amountText: string };
   /**
    * Sends one Fluent swap for the Widget account through its own Review. Does nothing while
-   * another is being sent, or when the Swap form is not offered. The outcome is `state`.
+   * another of the same Widget account is being sent, or when the Swap form is not offered. The
+   * outcome is `state`.
    */
   send: (request: FluentSwapRequest) => Promise<void>;
   dropDraft: () => void;
@@ -123,15 +129,25 @@ export function useFluentSwap({
     return true;
   }, []);
 
-  // Guards a second press in the same tick: a phase is a state update that press has not seen
-  // yet, and a ref is written and read synchronously.
-  const inFlight = useRef(false);
+  // The subjects with a send out. Kept per subject, so one Widget account's pending swap does
+  // not swallow the press of the account that replaced it. The ref guards a second press in the
+  // same tick, which a state update that press has not seen yet cannot; the state draws `busy`.
+  const inFlight = useRef<ReadonlySet<string>>(new Set());
+  const [pending, setPending] = useState<ReadonlySet<string>>(inFlight.current);
+  const setInFlight = useCallback((key: string, out: boolean) => {
+    const next = new Set(inFlight.current);
+    if (out) next.add(key);
+    else next.delete(key);
+    inFlight.current = next;
+    setPending(next);
+  }, []);
   const available = Boolean(contracts) && connected && type === "smart";
 
   const send = useCallback<FluentSwap["send"]>(
     async ({ quote, amountText }) => {
-      if (!contracts || !available || !address || !subjectKey || inFlight.current) return;
-      inFlight.current = true;
+      if (!contracts || !available || !address || !subjectKey) return;
+      if (inFlight.current.has(subjectKey)) return;
+      setInFlight(subjectKey, true);
       const { tokenIn, tokenOut } = quote;
       const leg: FluentSwapLeg = {
         from: { symbol: tokenIn.symbol, decimals: tokenIn.decimals, amount: quote.amountIn },
@@ -185,10 +201,21 @@ export function useFluentSwap({
           error: describeFluentExecutionFailure(error, gasSymbol, "The swap was not sent."),
         });
       } finally {
-        inFlight.current = false;
+        setInFlight(subjectKey, false);
       }
     },
-    [address, available, commit, contracts, gasSymbol, refreshBalances, subjectKey, track, widget],
+    [
+      address,
+      available,
+      commit,
+      contracts,
+      gasSymbol,
+      refreshBalances,
+      setInFlight,
+      subjectKey,
+      track,
+      widget,
+    ],
   );
 
   const dropDraft = useCallback(() => setDraft(undefined), []);
@@ -198,8 +225,9 @@ export function useFluentSwap({
   }, [commit]);
 
   const { account } = widget;
+  const busy = state.phase === "idle" && subjectKey !== undefined && pending.has(subjectKey);
   return useMemo(
-    () => ({ state, available, account, gasSymbol, draft, send, dropDraft, reset }),
-    [state, available, account, gasSymbol, draft, send, dropDraft, reset],
+    () => ({ state, available, busy, account, gasSymbol, draft, send, dropDraft, reset }),
+    [state, available, busy, account, gasSymbol, draft, send, dropDraft, reset],
   );
 }

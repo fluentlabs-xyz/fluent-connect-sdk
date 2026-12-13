@@ -329,7 +329,8 @@ export function BridgeSwapForm({
   const amountOf = (wei: bigint, token: FluentSwapToken) =>
     `${formatAmount(wei, token.decimals, token.symbol)} ${token.symbol}`;
   const quoteLoading = validated.wei !== undefined && !shownError && !quote;
-  const canSubmit = Boolean(sender) && account.executionReady && !shownError && quote !== undefined;
+  const canSubmit =
+    Boolean(sender) && account.executionReady && !swap.busy && !shownError && quote !== undefined;
 
   const submit = () => {
     if (!quote) return;
@@ -473,6 +474,11 @@ export function BridgeSwapForm({
           <>
             <Spinner className="size-4" />
             Preparing your account…
+          </>
+        ) : swap.busy ? (
+          <>
+            <Spinner className="size-4" />
+            Finishing your last swap…
           </>
         ) : quoteLoading ? (
           <>

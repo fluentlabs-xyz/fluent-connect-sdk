@@ -177,16 +177,19 @@ function renderPage({
   execute?: () => Promise<unknown>;
 } = {}) {
   const stub = widgetStub(account, execute);
-  render(
-    <WagmiProvider config={widgetConfig(network, ethBalance)} reconnectOnMount={false}>
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
-        <Page widget={stub.widget} network={network} />
+  const config = widgetConfig(network, ethBalance);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = (widget: FluentBatchApi) => (
+    <WagmiProvider config={config} reconnectOnMount={false}>
+      <QueryClientProvider client={queryClient}>
+        <Page widget={widget} network={network} />
       </QueryClientProvider>
-    </WagmiProvider>,
+    </WagmiProvider>
   );
-  return stub;
+  const { rerender } = render(page(stub.widget));
+  /** Hands the same page another batch API, as the widget does when the Widget account changes. */
+  const show = (widget: FluentBatchApi) => rerender(page(widget));
+  return { ...stub, show };
 }
 
 /** Opens the Swap form, which starts on USDnr sold for ETH on mainnet. */
@@ -338,6 +341,47 @@ describe("BridgeScreen with a Fluent swap held above it", () => {
 
     expect(await screen.findByText("the bundler refused the operation")).toBeTruthy();
     expect(screen.getByLabelText("Amount to swap in USDnr")).toBeTruthy();
+  });
+
+  it("sends another Fluent ID's swap while the previous one's is still out", async () => {
+    let mine: (() => void) | undefined;
+    const first = renderPage({
+      execute: () =>
+        new Promise((resolve) => {
+          mine = () => resolve(mined());
+        }),
+    });
+    const press = await quoted(openSwap(), "10", "Swap USDnr to ETH");
+    await act(async () => {
+      fireEvent.click(press);
+    });
+    expect(screen.getByText("Swapping")).toBeTruthy();
+
+    const second = widgetStub({ address: WALLET, type: "smart" }, mined);
+    first.show(second.widget);
+    const pressAgain = await quoted(
+      screen.getByLabelText("Amount to swap in USDnr"),
+      "20",
+      "Swap USDnr to ETH",
+    );
+    await act(async () => {
+      fireEvent.click(pressAgain);
+    });
+
+    expect(second.created).toHaveLength(1);
+    expect(await screen.findByText("Swap complete")).toBeTruthy();
+
+    // Back on the first Fluent ID, whose swap is still out: the form says so and sends nothing.
+    first.show(first.widget);
+    const busy = await screen.findByRole("button", { name: /Finishing your last swap…/ });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      mine?.();
+    });
+
+    expect(await screen.findByText("Swap complete")).toBeTruthy();
+    expect(first.created).toHaveLength(1);
   });
 
   it("refuses more than the account holds", async () => {
