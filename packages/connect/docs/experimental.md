@@ -83,9 +83,10 @@ Deposit or a Withdrawal is made, as an element for the App to place: in a modal,
   inside any element, a Deposit started in the App's element is the one the drawer follows, and a
   Two-step deposit keeps its place in `localStorage` as it does there. The page connects the
   External wallet that pays by itself. A Withdrawal made there is the one the drawer follows
-  too ([concepts.md](concepts.md#a-withdrawal-from-the-bridge-page)). `onClose` is called by
+  too ([concepts.md](concepts.md#a-withdrawal-from-the-bridge-page)), and so is a Fluent swap
+  ([concepts.md](concepts.md#a-fluent-swap-from-the-bridge-page)). `onClose` is called by
   the page's own ways back to the wallet: "Back to wallet" once a Deposit or a Withdrawal has
-  landed or while its funds are on their way, and "Back to Home" on a Two-step deposit's
+  landed or while its funds are on their way and once a Fluent swap is mined, and "Back to Home" on a Two-step deposit's
   status screen. The form itself offers no way back,
   which the App's own element provides.
 - **Default**: none. An App that does not call it gets the page in the drawer alone.

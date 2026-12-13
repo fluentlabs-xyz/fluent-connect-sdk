@@ -136,7 +136,11 @@ function canRun(state: FluentDepositSwapState): boolean {
   return state.phase === "ready" || state.phase === "declined" || state.phase === "error";
 }
 
-function isInclusionTimeout(error: unknown): boolean {
+/**
+ * Reports whether `error` is the bundler's receipt wait running out: the operation was taken
+ * and may still be mined, so what it carried is not known to have failed.
+ */
+export function isInclusionTimeout(error: unknown): boolean {
   if (error instanceof WaitForUserOperationReceiptTimeoutError) return true;
   return (
     error instanceof BaseError &&

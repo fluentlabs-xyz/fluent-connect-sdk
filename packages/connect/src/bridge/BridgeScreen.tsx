@@ -6,34 +6,45 @@ import type { FluentAnalyticsTrack } from "../core/analytics";
 import { resolveFluentWidgetConfig, type FluentWidgetConfig } from "../core/config";
 import { buildFluentBridgeUrl } from "../utils";
 import type { FluentDepositSwap } from "../widget/hooks/useFluentDepositSwap";
+import type { FluentSwap } from "../widget/hooks/useFluentSwap";
 import type { FluentWithdrawal } from "../widget/hooks/useFluentWithdrawal";
 import { BridgeForm } from "./BridgeForm";
+import { BridgeSwapForm } from "./BridgeSwapForm";
 import { BridgeWalletPicker } from "./BridgeWalletPicker";
 import { BridgeWithdrawForm } from "./BridgeWithdrawForm";
 import type { SentBridgeDeposit } from "./historyRows";
 import { getFluentBridgeRoute } from "./route";
 
-type BridgeDirection = "deposit" | "withdraw";
+type BridgeDirection = "deposit" | "withdraw" | "swap";
 
 const DIRECTION_LABELS: Record<BridgeDirection, string> = {
   deposit: "Deposit",
   withdraw: "Withdraw",
+  swap: "Swap",
 };
 
-/** The Bridge page's switch between a Deposit and a Withdrawal, drawn above either form. */
+/**
+ * The Bridge page's switch between the forms it offers, drawn above whichever is on screen: a
+ * Deposit, a Withdrawal and a Fluent swap.
+ */
 function DirectionSwitch({
   value,
+  directions,
   onChange,
 }: {
   value: BridgeDirection;
+  /** The forms offered, in the order they are drawn. */
+  directions: readonly BridgeDirection[];
   onChange: (next: BridgeDirection) => void;
 }) {
   return (
     <fieldset
       aria-label="Bridge direction"
-      className="m-0 grid min-w-auto grid-cols-2 gap-1 rounded-xl border-0 bg-foreground/5 p-1"
+      className={`m-0 grid min-w-auto gap-1 rounded-xl border-0 bg-foreground/5 p-1 ${
+        directions.length === 3 ? "grid-cols-3" : "grid-cols-2"
+      }`}
     >
-      {(Object.keys(DIRECTION_LABELS) as BridgeDirection[]).map((direction) => (
+      {directions.map((direction) => (
         <button
           key={direction}
           type="button"
@@ -53,8 +64,8 @@ function DirectionSwitch({
 }
 
 /**
- * The whole Bridge page: its own wallet picker, the Deposit form, the Withdrawal form where
- * one is offered, and the way out to the Portal. Transfer history is not here — the wallet
+ * The whole Bridge page: its own wallet picker, the Deposit form, the Withdrawal form and the
+ * Swap form where each is offered, and the way out to the Portal. Transfer history is not here — the wallet
  * menu's Activity panel lists it (`WalletMenuActivity`).
  *
  * Nothing here reaches into the wallet menu, and the wallet menu holds no bridge
@@ -70,6 +81,7 @@ export function BridgeScreen({
   track,
   depositSwap,
   withdrawal,
+  swap,
   onDepositSent,
   onGoHome,
 }: {
@@ -90,6 +102,11 @@ export function BridgeScreen({
    * page. Without it the page offers the Deposit alone.
    */
   withdrawal?: FluentWithdrawal;
+  /**
+   * A Fluent swap from its press on, held above the drawer because its Review replaces this
+   * page. Without it, or where it is not `available`, the page offers no Swap form.
+   */
+  swap?: FluentSwap;
   /** Told of every Deposit signed here that no Two-step deposit takes over. */
   onDepositSent?: (deposit: SentBridgeDeposit) => void;
   /** Leaves the Bridge page for the wallet menu's Home. */
@@ -105,23 +122,38 @@ export function BridgeScreen({
   // mount this card alone. Neither crashes the page; both lose the form.
   const hasWagmi = useContext(WagmiContext) !== undefined;
   const withdrawalOffered = Boolean(withdrawal?.available);
-  // A Withdrawal's Review unmounts this page, so it comes back on the Withdrawal it left: one
-  // in flight, one that failed, or one whose Review was refused.
-  const [direction, setDirection] = useState<BridgeDirection>(() =>
-    withdrawal && (withdrawal.state.phase !== "idle" || withdrawal.state.error || withdrawal.draft)
-      ? "withdraw"
-      : "deposit",
+  const swapOffered = Boolean(swap?.available);
+  // A Review unmounts this page, so it comes back on the form it left: a Withdrawal or a Fluent
+  // swap in flight, one that failed, or one whose Review was refused.
+  const [picked, setDirection] = useState<BridgeDirection>(() =>
+    swap && (swap.state.phase !== "idle" || swap.state.error || swap.draft)
+      ? "swap"
+      : withdrawal &&
+          (withdrawal.state.phase !== "idle" || withdrawal.state.error || withdrawal.draft)
+        ? "withdraw"
+        : "deposit",
   );
-  const directionSwitch = withdrawalOffered ? (
-    <DirectionSwitch
-      value={direction}
-      onChange={(next) => {
-        // Leaving for a Deposit drops what was typed, or the next visit would open on it.
-        if (next === "deposit") withdrawal?.reset();
-        setDirection(next);
-      }}
-    />
-  ) : undefined;
+  const directions: BridgeDirection[] = [
+    "deposit",
+    ...(withdrawalOffered ? (["withdraw"] as const) : []),
+    ...(swapOffered ? (["swap"] as const) : []),
+  ];
+  // A form that stopped being offered, as the Swap form is when the Widget account changes,
+  // gives way to the Deposit.
+  const direction = directions.includes(picked) ? picked : "deposit";
+  const directionSwitch =
+    directions.length > 1 ? (
+      <DirectionSwitch
+        value={direction}
+        directions={directions}
+        onChange={(next) => {
+          // Leaving a form drops what was typed in it, or the next visit would open on it.
+          if (next !== "withdraw") withdrawal?.reset();
+          if (next !== "swap") swap?.reset();
+          setDirection(next);
+        }}
+      />
+    ) : undefined;
 
   const openPortal = () => {
     const url = buildFluentBridgeUrl(resolvedConfig.bridgeUrl, recipient);
@@ -138,7 +170,15 @@ export function BridgeScreen({
     <div className="flex w-full flex-col gap-4 flex-1 *:flex-1 *:flex *:flex-col">
       {route && hasWagmi ? (
         <BridgeWalletPicker route={route}>
-          {withdrawal && withdrawalOffered && direction === "withdraw" ? (
+          {swap && direction === "swap" ? (
+            <BridgeSwapForm
+              fluent={route.destination}
+              network={resolvedConfig.network}
+              swap={swap}
+              onGoHome={onGoHome}
+              header={directionSwitch}
+            />
+          ) : withdrawal && direction === "withdraw" ? (
             <BridgeWithdrawForm
               route={route}
               network={resolvedConfig.network}

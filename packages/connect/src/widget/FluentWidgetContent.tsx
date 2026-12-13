@@ -97,6 +97,7 @@ import { useFluentSession } from "./hooks/useFluentSession";
 import { useWidgetExecution } from "./hooks/useWidgetExecution";
 import { FLUENT_SWAP_OP_ID } from "../swap/calls";
 import { useFluentDepositSwap } from "./hooks/useFluentDepositSwap";
+import { useFluentSwap } from "./hooks/useFluentSwap";
 import { useFluentWithdrawal } from "./hooks/useFluentWithdrawal";
 import { useTokenTransfer } from "./hooks/useTokenTransfer";
 import { useFluentSendRetry, withFluentInsufficientGasTokenNotice } from "./gasTokenFee";
@@ -1192,13 +1193,24 @@ export function FluentWidgetContent({
     refreshBalances,
     orderDepositUrl: resolvedConfig.orderDepositUrl,
   });
-  // A finished Two-step deposit or Withdrawal is shown once: leaving the Bridge page clears it.
+  // Held here for the same reason: a Fluent swap's own Review unmounts the Bridge page.
+  const swap = useFluentSwap({
+    widget: widgetApi,
+    network: resolvedConfig.network,
+    gasSymbol: gasPaymentToken,
+    track,
+    refreshBalances,
+  });
+  // A finished Two-step deposit, Withdrawal or Fluent swap is shown once: leaving the Bridge
+  // page clears it.
   // Keyed to what is on screen, not to the page unmounting, which StrictMode and the Review
   // page also cause.
   const depositSwapRef = useRef(depositSwap);
   depositSwapRef.current = depositSwap;
   const withdrawalRef = useRef(withdrawal);
   withdrawalRef.current = withdrawal;
+  const swapRef = useRef(swap);
+  swapRef.current = swap;
   const bridgeOnScreen = accountOpen && isBridgeTab(walletMenuTab);
   const bridgeWasOnScreenRef = useRef(bridgeOnScreen);
   useEffect(() => {
@@ -1206,6 +1218,7 @@ export function FluentWidgetContent({
     bridgeWasOnScreenRef.current = bridgeOnScreen;
     if (left && depositSwapRef.current.state.phase === "settled") depositSwapRef.current.reset();
     if (left && withdrawalRef.current.state.phase === "settled") withdrawalRef.current.reset();
+    if (left && swapRef.current.state.phase === "settled") swapRef.current.reset();
   }, [bridgeOnScreen]);
   const gasContext = useMemo(
     () =>
@@ -2022,6 +2035,7 @@ export function FluentWidgetContent({
             track={track}
             depositSwap={bridgeDepositSwap}
             withdrawal={withdrawal}
+            swap={swap}
             onDepositSent={addSentDeposit}
             onGoHome={onClose}
           />
@@ -2050,6 +2064,7 @@ export function FluentWidgetContent({
       track,
       bridgeDepositSwap,
       withdrawal,
+      swap,
       addSentDeposit,
       requestDisconnect,
       hasConnectedAccount,
@@ -2190,6 +2205,7 @@ export function FluentWidgetContent({
                 track={track}
                 depositSwap={bridgeDepositSwap}
                 withdrawal={withdrawal}
+                swap={swap}
                 onDepositSent={addSentDeposit}
                 onGoHome={() => setWalletMenuTab("home")}
               />

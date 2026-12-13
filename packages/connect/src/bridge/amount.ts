@@ -56,8 +56,8 @@ export function validateBridgeAmount({
   decimals?: number;
   /** The chain's own coin pays its fee and gas; an ERC-20 does not, so its copy must not claim so. */
   native?: boolean;
-  /** Which transfer the copy names: a Deposit unless told otherwise. */
-  action?: "deposit" | "withdrawal";
+  /** What the amount is for, which the copy names: a Deposit unless told otherwise. */
+  action?: "deposit" | "withdrawal" | "swap";
 }): BridgeAmount {
   const trimmed = input.trim();
   if (!trimmed || trimmed === ".") return { incomplete: true };
@@ -83,7 +83,7 @@ export function validateBridgeAmount({
       return {
         error: native
           ? `Not enough ${symbol} to cover the ${action} and its gas`
-          : `You have no ${symbol} to ${action === "deposit" ? "deposit" : "withdraw"}`,
+          : `You have no ${symbol} to ${action === "withdrawal" ? "withdraw" : action}`,
         incomplete: false,
       };
     }
