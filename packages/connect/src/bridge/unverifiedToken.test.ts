@@ -27,6 +27,8 @@ import { getBridgeToken } from "./tokens";
 import {
   lookUpUnverifiedToken,
   readStoredUnverifiedTokens,
+  forgetUnverifiedToken,
+  sameUnverifiedToken,
   storeUnverifiedToken,
   type UnverifiedBridgeToken,
 } from "./unverifiedToken";
@@ -200,5 +202,22 @@ describe("the Unverified tokens a browser keeps", () => {
   it("answers with the list when the browser refuses storage", () => {
     expect(storeUnverifiedToken("mainnet", usdt, null)).toEqual([usdt]);
     expect(readStoredUnverifiedTokens("mainnet", null)).toEqual([]);
+  });
+
+  it("forgets one token and keeps the others", () => {
+    const storage = memoryStorage();
+    const second = { ...usdt, symbol: "SECOND", l1Address: ORIGIN };
+    storeUnverifiedToken("mainnet", usdt, storage);
+    storeUnverifiedToken("mainnet", second, storage);
+
+    expect(forgetUnverifiedToken("mainnet", usdt.l1Address, storage)).toEqual([second]);
+    expect(readStoredUnverifiedTokens("mainnet", storage)).toEqual([second]);
+  });
+
+  it("tells a token from one that differs in any field the form shows", () => {
+    expect(sameUnverifiedToken(usdt, { ...usdt })).toBe(true);
+    expect(sameUnverifiedToken(usdt, { ...usdt, decimals: 18 })).toBe(false);
+    expect(sameUnverifiedToken(usdt, { ...usdt, symbol: "USDnr" })).toBe(false);
+    expect(sameUnverifiedToken(usdt, { ...usdt, l2Address: ORIGIN })).toBe(false);
   });
 });

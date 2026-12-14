@@ -45,8 +45,10 @@ import {
   type BridgeTokenSymbol,
 } from "./tokens";
 import {
+  forgetUnverifiedToken,
   lookUpUnverifiedToken,
   readStoredUnverifiedTokens,
+  sameUnverifiedToken,
   storeUnverifiedToken,
   type UnverifiedBridgeToken,
 } from "./unverifiedToken";
@@ -616,10 +618,15 @@ export function BridgeForm({
   // An address typed into the Send list's search is looked up on Ethereum as an Unverified token.
   const [tokenQuery, setTokenQuery] = useState("");
   const typedAddress = tokenQuery.trim();
-  const lookupAddress =
+  const typedLookupAddress =
     picking === "send" && route.erc20Gateway && isAddress(typedAddress, { strict: false })
       ? typedAddress
       : undefined;
+  // With no list open the picked Unverified token is looked up itself: it may have come from
+  // browser storage, which any script of the App's origin can write, and what it is called,
+  // how it counts and where it arrives are Ethereum's to say. A token the search just found is
+  // answered from that same lookup, and asks nothing again.
+  const lookupAddress = typedLookupAddress ?? (picking ? undefined : unverified?.l1Address);
   const ethereumClient = usePublicClient({ chainId: route.source.id });
   const lookup = useQuery({
     queryKey: ["fluent-bridge-unverified-token", route.source.id, lookupAddress?.toLowerCase()],
@@ -638,6 +645,27 @@ export function BridgeForm({
     staleTime: 5 * 60_000,
     retry: false,
   });
+  const recheck = picking || !unverified ? undefined : lookup;
+  const recheckData = recheck?.data;
+  useEffect(() => {
+    if (!recheckData || !unverified) return;
+    if (recheckData.kind === "unverified") {
+      if (sameUnverifiedToken(recheckData.token, unverified)) return;
+      // The stored fields were not the chain's: the form goes on with what Ethereum answers.
+      setUnverified(recheckData.token);
+      setStoredUnverified(storeUnverifiedToken(network, recheckData.token));
+      return;
+    }
+    setUnverified(undefined);
+    setStoredUnverified(forgetUnverifiedToken(network, unverified.l1Address));
+    if (recheckData.kind === "listed") setSymbol(recheckData.symbol);
+  }, [recheckData, unverified, network]);
+  // Nothing is approved or deposited for an Unverified token until Ethereum has answered for
+  // it with the very fields the form shows.
+  const unverifiedChecked =
+    !unverified ||
+    (recheckData?.kind === "unverified" && sameUnverifiedToken(recheckData.token, unverified));
+  const unverifiedCheckFailed = Boolean(unverified && recheck?.isError);
   // The fee coin and the token being sent, priced as the token list prices balances: only a
   // Default token has a price. Hooks stay above the status early-return below, or a deposit
   // leaving idle changes the hook count.
@@ -784,7 +812,7 @@ export function BridgeForm({
       trusted: false,
       address: candidate.l1Address,
     }));
-    const emptyState = !lookupAddress
+    const emptyState = !typedLookupAddress
       ? undefined
       : lookup.isError
         ? {
@@ -902,7 +930,11 @@ export function BridgeForm({
   const approvalStep: 1 | 2 =
     Number(form.amount) > 0 && !bridge.needsApproval && !bridge.approving ? 2 : 1;
   const canApprove =
-    !bridge.approving && Number(form.amount) > 0 && !form.validationError && !bridge.feeLoading;
+    !bridge.approving &&
+    Number(form.amount) > 0 &&
+    !form.validationError &&
+    !bridge.feeLoading &&
+    unverifiedChecked;
   // As the Portal sums it: whatever is known so far, unknown only when nothing is.
   const totalFee =
     bridge.fee === undefined && bridge.gasFee === undefined
@@ -1153,6 +1185,14 @@ export function BridgeForm({
                 `usually in ${fillTime}. ` +
                 `Gas is paid in ${ethSymbol}.`}
             </span>
+          ) : unverified && !unverifiedChecked ? (
+            <span className="text-xs text-foreground/60">
+              {unverifiedCheckFailed
+                ? `The token at ${formatAddress(unverified.l1Address)} could not be checked: ` +
+                  `${route.source.name} did not answer. It cannot be deposited until it is.`
+                : `Checking the token at ${formatAddress(unverified.l1Address)} on ` +
+                  `${route.source.name}…`}
+            </span>
           ) : unverified ? (
             <span className="text-xs text-foreground/60">
               {`${unverified.symbol} is not a token Fluent lists, and any token can carry any ` +
@@ -1268,7 +1308,7 @@ export function BridgeForm({
               // A Two-step deposit waits for its swap to be priced: the person
               // asked for the other token, and a deposit that cannot deliver it
               // is not the deposit they asked for.
-              disabled={!form.canSubmit || swapUnpriced}
+              disabled={!form.canSubmit || swapUnpriced || !unverifiedChecked}
               onClick={bridge.submit}
             >
               {bridge.connecting ? (

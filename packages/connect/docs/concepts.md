@@ -209,7 +209,10 @@ picked and deposited over the canonical bridge: an **Unverified token**.
   USDnr alone.
 - **The pick is remembered in `localStorage`.** The last 12 are kept per network
   under `fluent-connect:bridge-unverified-tokens:v1:<network>` in your page's
-  origin and listed again without the address. Where the browser refuses
+  origin and listed again without the address. A stored token is only a row to
+  pick: once picked it is looked up on Ethereum again, the form goes on with
+  what the chain answers, and nothing is approved or deposited until it has. A
+  stored address no token answers for is dropped. Where the browser refuses
   storage, a token is picked by its address each time.
 - **Both networks.** The lookup runs wherever the bridge has an ERC-20 gateway.
 

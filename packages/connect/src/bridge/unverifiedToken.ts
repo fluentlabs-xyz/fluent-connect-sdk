@@ -188,6 +188,53 @@ export function readStoredUnverifiedTokens(
   return tokens.slice(0, MAX_STORED);
 }
 
+function writeStored(
+  network: FluentWidgetNetwork,
+  tokens: readonly UnverifiedBridgeToken[],
+  storage: Storage,
+) {
+  writeStoredValue(
+    storage,
+    storageKey(network),
+    JSON.stringify(
+      tokens.map(({ symbol, name, decimals, l1Address, l2Address }) => ({
+        symbol,
+        name,
+        decimals,
+        l1Address,
+        l2Address,
+      })),
+    ),
+  );
+}
+
+/**
+ * Drops the token at `l1Address` from the Unverified tokens kept for `network` and returns the
+ * list as it now stands: Ethereum no longer answers for it as a token the bridge can carry.
+ */
+export function forgetUnverifiedToken(
+  network: FluentWidgetNetwork,
+  l1Address: Address,
+  storage: Storage = resolveLocalStorage(),
+): UnverifiedBridgeToken[] {
+  const next = readStoredUnverifiedTokens(network, storage).filter(
+    (stored) => stored.l1Address.toLowerCase() !== l1Address.toLowerCase(),
+  );
+  writeStored(network, next, storage);
+  return next;
+}
+
+/** Reports whether two Unverified tokens are the same token with the same fields. */
+export function sameUnverifiedToken(a: UnverifiedBridgeToken, b: UnverifiedBridgeToken): boolean {
+  return (
+    a.l1Address === b.l1Address &&
+    a.l2Address === b.l2Address &&
+    a.symbol === b.symbol &&
+    a.name === b.name &&
+    a.decimals === b.decimals
+  );
+}
+
 /**
  * Keeps `token` as the latest Unverified token picked on `network` and returns the list as it
  * now stands, whether or not the browser accepted the write.
@@ -201,18 +248,6 @@ export function storeUnverifiedToken(
     (stored) => stored.l1Address.toLowerCase() !== token.l1Address.toLowerCase(),
   );
   const next = [token, ...others].slice(0, MAX_STORED);
-  writeStoredValue(
-    storage,
-    storageKey(network),
-    JSON.stringify(
-      next.map(({ symbol, name, decimals, l1Address, l2Address }) => ({
-        symbol,
-        name,
-        decimals,
-        l1Address,
-        l2Address,
-      })),
-    ),
-  );
+  writeStored(network, next, storage);
   return next;
 }

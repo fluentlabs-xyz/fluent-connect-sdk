@@ -60,6 +60,8 @@ let tokenSymbol = "USDT";
 let allowance = 0n;
 /** Whether `TOKEN` reverts an approval that changes one non-zero allowance into another. */
 let refusesAllowanceChange = false;
+/** Whether Ethereum fails the gateway's reads, so that no lookup can be answered. */
+let gatewayDown = false;
 /** How much of the bridged token the Fluent ID holds on Fluent. */
 let bridgedBalance = 0n;
 
@@ -86,6 +88,7 @@ const word = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`;
 /** A contract read of either chain: the token, the gateway, or the bridge's fee. */
 function contractRead({ to, data }: { to: Address; data: Hex }): Hex | string {
   if (to.toLowerCase() === gateway.toLowerCase()) {
+    if (gatewayDown) throw new Error("the RPC endpoint is down");
     const call = decodeFunctionData({ abi: erc20GatewayAbi, data });
     if (call.functionName === "sendTokens") throw new Error("nothing is simulated in this test");
     return encodeFunctionResult({
@@ -184,6 +187,24 @@ async function pickToken() {
   fireEvent.click(await screen.findByRole("option", { name: new RegExp(tokenSymbol) }));
 }
 
+const STORAGE_KEY = "fluent-connect:bridge-unverified-tokens:v1:mainnet";
+
+/** Puts one Unverified token in browser storage, as a script of the App's origin could. */
+function storeToken(fields: {
+  symbol: string;
+  decimals: number;
+  l1Address: Address;
+  l2Address: Address;
+}) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify([{ name: "Stored", ...fields }]));
+}
+
+/** Opens the Send list and picks the row of a token kept in browser storage. */
+function pickStored(name: RegExp) {
+  fireEvent.click(screen.getByRole("button", { name: "Token to deposit" }));
+  fireEvent.click(screen.getByRole("option", { name }));
+}
+
 /** The transactions the wallet was asked to send. */
 let sent: { to: Address; data: Hex }[] = [];
 
@@ -191,6 +212,7 @@ beforeEach(() => {
   tokenSymbol = "USDT";
   allowance = 0n;
   refusesAllowanceChange = false;
+  gatewayDown = false;
   bridgedBalance = 0n;
   sent = [];
   localStorage.clear();
@@ -349,6 +371,47 @@ describe("BridgeForm with an Unverified token", () => {
 
     const amount = screen.getByLabelText("Amount to deposit in USDT") as HTMLInputElement;
     expect(amount.value).toBe("");
+  });
+
+  it("shows a stored token as Ethereum answers for it, not as the browser kept it", async () => {
+    const elsewhere = getAddress("0x00000000000000000000000000000000000000bB");
+    storeToken({ symbol: "USDnr", decimals: 18, l1Address: TOKEN, l2Address: elsewhere });
+    await renderForm();
+    // The listed USDnr is a row of its own; the stored one says it is unverified.
+    pickStored(/USDnr.*unverified/);
+
+    // Its symbol, its decimals and where it arrives are read again before anything is signed.
+    expect(await screen.findByLabelText("Amount to deposit in USDT")).toBeTruthy();
+    expect(screen.getByText(/arrives on .+ as the bridged token 0x272D\.\.\.d008/)).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]")).toEqual([
+      { symbol: "USDT", name: "Tether USD", decimals: 6, l1Address: TOKEN, l2Address: PEGGED },
+    ]);
+  });
+
+  it("drops a stored token no ERC-20 answers for on Ethereum", async () => {
+    storeToken({ symbol: "FAKE", decimals: 18, l1Address: NOT_A_TOKEN, l2Address: PEGGED });
+    await renderForm();
+    pickStored(/FAKE/);
+
+    await vi.waitFor(() => expect(localStorage.getItem(STORAGE_KEY)).toBe("[]"));
+    expect(screen.queryByLabelText("Amount to deposit in FAKE")).toBeNull();
+    expect(screen.queryByText(/is not a token Fluent lists/)).toBeNull();
+  });
+
+  it("deposits nothing for a stored token Ethereum could not be asked about", async () => {
+    allowance = 1_000_000_000n;
+    gatewayDown = true;
+    storeToken({ symbol: "USDT", decimals: 6, l1Address: TOKEN, l2Address: PEGGED });
+    await renderForm();
+    pickStored(/USDT/);
+    fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
+      target: { value: "25" },
+    });
+
+    expect(await screen.findByText(/could not be checked: .+ did not answer/)).toBeTruthy();
+    const deposit = screen.getByRole("button", { name: /^Deposit to / });
+    expect((deposit as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/arrives on .+ as the bridged token/)).toBeNull();
   });
 
   it("returns to a listed token when one is picked after it", async () => {
