@@ -26,6 +26,12 @@ export type BridgeHistoryRow = {
   /** Present once the transfer has landed on the target chain. */
   receivedTxHash?: string;
   tokenSymbol?: string;
+  /**
+   * The symbol is a stranger contract's own claim: an Unverified token, or a token the indexer
+   * names that the Bridge page does not list. Such a row is lent no glyph and no USD price that
+   * a Default token of the same symbol has.
+   */
+  unverified?: true;
   amount?: bigint;
   decimals?: number;
 };
@@ -41,7 +47,28 @@ const INDEXER_STATUS: Record<BridgeTxItem["status"], BridgeHistoryStatus> = {
   failed: "failed",
 };
 
-export function rowFromIndexer(item: BridgeTxItem): BridgeHistoryRow {
+/**
+ * Reports whether the indexer's symbol names a token the Bridge page lists on the canonical
+ * bridge. The indexer answers a symbol and no contract address, so the symbol is trusted only
+ * where nothing else could carry it: the chain's own coin, which no contract can pose as in a
+ * `native` transfer, and a listed token of the `canonical` route. USDnr and USDC never cross
+ * this bridge, so a row calling itself either is another token's.
+ */
+function indexerSymbolIsListed(item: BridgeTxItem, tokens: readonly BridgeToken[]): boolean {
+  if (item.asset_type === "native") return true;
+  return tokens.some(
+    (token) =>
+      token.route === "canonical" && !token.unverified && token.symbol === item.token_symbol,
+  );
+}
+
+/**
+ * @param tokens The tokens the Bridge page lists on the row's Network.
+ */
+export function rowFromIndexer(
+  item: BridgeTxItem,
+  tokens: readonly BridgeToken[],
+): BridgeHistoryRow {
   return {
     id: `indexer:${item.sent_tx_hash}:${item.nonce ?? ""}`,
     source: "indexer",
@@ -51,6 +78,7 @@ export function rowFromIndexer(item: BridgeTxItem): BridgeHistoryRow {
     sentTxHash: item.sent_tx_hash,
     receivedTxHash: item.received_tx_hash || undefined,
     tokenSymbol: item.token_symbol,
+    ...(item.token_symbol && !indexerSymbolIsListed(item, tokens) ? { unverified: true } : {}),
     amount: item.amount ? BigInt(item.amount) : undefined,
     decimals: item.token_decimals,
   };
@@ -67,6 +95,8 @@ export type SentBridgeDeposit = {
   /** The External wallet that signed it: the indexer lists deposits by sender. */
   sender: Address;
   tokenSymbol: string;
+  /** Set where the Deposit carries an Unverified token, whose symbol names nothing listed. */
+  unverified?: true;
   /** In the Delivered token's smallest unit. */
   amount: bigint;
   decimals: number;
@@ -83,6 +113,7 @@ export function rowFromSentDeposit(deposit: SentBridgeDeposit): BridgeHistoryRow
     direction: "l1_to_l2",
     sentTxHash: deposit.sentTxHash,
     tokenSymbol: deposit.tokenSymbol,
+    ...(deposit.unverified ? { unverified: true } : {}),
     amount: deposit.amount,
     decimals: deposit.decimals,
   };

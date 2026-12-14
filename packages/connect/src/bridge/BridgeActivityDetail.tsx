@@ -146,7 +146,11 @@ export function BridgeActivityDetail({
   return (
     <div className="flex w-full flex-col gap-2.5">
       <div className="flex flex-col items-center gap-3 py-3">
-        <ActivityTokenTile tokenSymbol={row.tokenSymbol} badge={row.direction} />
+        <ActivityTokenTile
+          tokenSymbol={row.tokenSymbol}
+          unverified={row.unverified}
+          badge={row.direction}
+        />
         <div className="flex flex-col items-center gap-0">
           <span className="min-w-0 truncate text-2xl font-medium" title={formatRowExactAmount(row)}>
             {amount ?? rowTitle(row)}

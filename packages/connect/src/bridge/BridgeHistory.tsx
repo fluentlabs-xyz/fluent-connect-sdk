@@ -64,7 +64,12 @@ export function HistoryRow({
         onClick={onOpen}
         className="group flex w-full items-center gap-3 p-2.5 rounded-xl text-left hover:bg-white/10"
       >
-        <ActivityTokenTile tokenSymbol={row.tokenSymbol} badge={row.direction} surface="row" />
+        <ActivityTokenTile
+          tokenSymbol={row.tokenSymbol}
+          unverified={row.unverified}
+          badge={row.direction}
+          surface="row"
+        />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-center gap-1.5 text-sm font-medium leading-4">
             {rowTitle(row)}

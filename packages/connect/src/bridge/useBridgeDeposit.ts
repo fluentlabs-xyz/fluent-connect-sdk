@@ -313,10 +313,11 @@ export function useBridgeDeposit({
   const viaFacility = isSwap && !isOrder && !routeChecking;
 
   // Switching tokens invalidates the typed amount: the decimals differ, and so
-  // does what "max" means.
-  const [amountSymbol, setAmountSymbol] = useState(token.symbol);
-  if (amountSymbol !== token.symbol) {
-    setAmountSymbol(token.symbol);
+  // does what "max" means. Keyed on the address too: two Unverified tokens may share a symbol.
+  const amountTokenKey = `${token.symbol}:${token.l1Address?.toLowerCase() ?? ""}`;
+  const [amountToken, setAmountToken] = useState(amountTokenKey);
+  if (amountToken !== amountTokenKey) {
+    setAmountToken(amountTokenKey);
     setAmount("");
   }
 

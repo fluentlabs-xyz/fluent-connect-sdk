@@ -43,6 +43,8 @@ import { getFluentBridgeRoute } from "./route";
 const WALLET = getAddress("0x8077c0aa108B77A4c0848471B88f97f4fB8fA4Df");
 const FLUENT_ID = getAddress("0x1ccF23916C572379630b067e9a0CbBddb56C5e72");
 const TOKEN = getAddress("0xdAC17F958D2ee523a2206206994597C13D831ec7");
+/** Another contract that calls itself what `TOKEN` does. */
+const TOKEN_TWIN = getAddress("0x3A63DE3572c69a1307ff08394f3Ee7702C16d25d");
 const PEGGED = getAddress("0x272D16013823935eD0D32a77131014b26bd9d008");
 const NOT_A_TOKEN = getAddress("0x00000000000000000000000000000000000000Aa");
 const APPROVAL_HASH = `0x${"ab".repeat(32)}`;
@@ -90,7 +92,7 @@ function contractRead({ to, data }: { to: Address; data: Hex }): Hex | string {
       result: call.functionName === "getTokenMapping" ? zeroAddress : PEGGED,
     });
   }
-  if (to.toLowerCase() === TOKEN.toLowerCase()) {
+  if ([TOKEN, TOKEN_TWIN].some((token) => token.toLowerCase() === to.toLowerCase())) {
     const { functionName } = decodeFunctionData({ abi: erc20Abi, data });
     if (functionName === "symbol") {
       return encodeFunctionResult({ abi: erc20Abi, functionName, result: tokenSymbol });
@@ -284,6 +286,20 @@ describe("BridgeForm with an Unverified token", () => {
     const row = screen.getByRole("option", { name: /USDT/ });
     expect(row.getAttribute("aria-selected")).toBe("true");
     expect(row.textContent).toContain("unverified");
+  });
+
+  it("clears the amount when another token of the same symbol is picked", async () => {
+    await renderForm();
+    await pickToken();
+    fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
+      target: { value: "25" },
+    });
+
+    search(TOKEN_TWIN);
+    fireEvent.click(await screen.findByRole("option", { name: /3A63\.\.\.d25d/ }));
+
+    const amount = screen.getByLabelText("Amount to deposit in USDT") as HTMLInputElement;
+    expect(amount.value).toBe("");
   });
 
   it("returns to a listed token when one is picked after it", async () => {

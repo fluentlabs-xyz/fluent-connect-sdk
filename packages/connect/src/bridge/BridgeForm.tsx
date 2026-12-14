@@ -589,6 +589,7 @@ export function BridgeForm({
         sentTxHash: deposit.hash,
         sender: deposit.sender,
         tokenSymbol: bridge.deliveredToken.symbol,
+        ...(bridge.deliveredToken.unverified ? { unverified: true as const } : {}),
         amount: deposit.delivered,
         decimals: bridge.deliveredToken.decimals,
         sentAt: new Date().toISOString(),

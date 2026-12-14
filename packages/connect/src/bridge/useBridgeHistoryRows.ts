@@ -85,8 +85,20 @@ export function useBridgeHistoryRows({
   const orders = useOrderDepositHistory({ address: wallet, route, refetchInterval });
 
   const rows = useMemo(() => {
+    // The indexer names a token by its symbol alone. A Deposit this widget saw signed is known
+    // by its address too, so its row stays unverified when the indexer's takes over.
+    const sentUnverified = new Set(
+      (sent ?? [])
+        .filter((deposit) => deposit.unverified)
+        .map((deposit) => deposit.sentTxHash.toLowerCase()),
+    );
     const fromIndexer = (history.data?.pages ?? []).flatMap((page) =>
-      page.items.map(rowFromIndexer),
+      page.items.map((item): BridgeHistoryRow => {
+        const row = rowFromIndexer(item, tokens);
+        return sentUnverified.has(row.sentTxHash.toLowerCase())
+          ? { ...row, unverified: true }
+          : row;
+      }),
     );
     const fromHyperlane = (hyperlane.data ?? []).map((t) =>
       rowFromHyperlane(t, route, hyperlaneToken),

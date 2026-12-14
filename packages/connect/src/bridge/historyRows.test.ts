@@ -5,17 +5,20 @@ import {
   rowFromHyperlane,
   rowFromIndexer,
   rowFromOrder,
+  rowFromSentDeposit,
   rowTargetUrl,
   sortRows,
 } from "./historyRows";
 import type { HyperlaneTransfer } from "./hyperlaneHistory";
 import type { OrderDeposit } from "./orderDepositApi";
 import { getFluentBridgeRoute } from "./route";
-import { getBridgeToken } from "./tokens";
+import { getBridgeToken, getBridgeTokens } from "./tokens";
 import type { BridgeTxItem } from "./txHistory";
 
 const route = getFluentBridgeRoute("mainnet")!;
 const usdnr = getBridgeToken("mainnet", "USDnr");
+/** An indexer row on mainnet, read against the tokens the Bridge page lists there. */
+const indexerRow = (item: BridgeTxItem) => rowFromIndexer(item, getBridgeTokens("mainnet"));
 
 const indexerItem: BridgeTxItem = {
   amount: "1000000000000000000",
@@ -67,15 +70,30 @@ const order: OrderDeposit = {
 };
 
 describe("rowFromIndexer", () => {
+  it("trusts the symbol of the chain's own coin and of a listed canonical token", () => {
+    expect(indexerRow(indexerItem).unverified).toBeUndefined();
+    expect(
+      indexerRow({ ...indexerItem, asset_type: "token", token_symbol: "BLEND" }).unverified,
+    ).toBeUndefined();
+  });
+
+  it("marks a token that calls itself ETH, USDnr or anything unlisted as unverified", () => {
+    for (const token_symbol of ["ETH", "USDnr", "USDC", "MDT"]) {
+      expect(indexerRow({ ...indexerItem, asset_type: "token", token_symbol }).unverified).toBe(
+        true,
+      );
+    }
+  });
+
   it("maps the indexer's statuses, including its misspelt one", () => {
-    expect(rowFromIndexer(indexerItem).status).toBe("completed");
-    expect(rowFromIndexer({ ...indexerItem, status: "unconrirmed" }).status).toBe("confirming");
-    expect(rowFromIndexer({ ...indexerItem, status: "pending" }).status).toBe("pending");
-    expect(rowFromIndexer({ ...indexerItem, status: "failed" }).status).toBe("failed");
+    expect(indexerRow(indexerItem).status).toBe("completed");
+    expect(indexerRow({ ...indexerItem, status: "unconrirmed" }).status).toBe("confirming");
+    expect(indexerRow({ ...indexerItem, status: "pending" }).status).toBe("pending");
+    expect(indexerRow({ ...indexerItem, status: "failed" }).status).toBe("failed");
   });
 
   it("treats an empty received hash as not yet arrived", () => {
-    expect(rowFromIndexer({ ...indexerItem, received_tx_hash: "" }).receivedTxHash).toBeUndefined();
+    expect(indexerRow({ ...indexerItem, received_tx_hash: "" }).receivedTxHash).toBeUndefined();
   });
 });
 
@@ -143,7 +161,7 @@ describe("rowTargetUrl", () => {
 
   it("has nothing to link while the transfer is in flight", () => {
     expect(
-      rowTargetUrl(rowFromIndexer({ ...indexerItem, received_tx_hash: "" }), route),
+      rowTargetUrl(indexerRow({ ...indexerItem, received_tx_hash: "" }), route),
     ).toBeUndefined();
   });
 });
@@ -151,7 +169,7 @@ describe("rowTargetUrl", () => {
 describe("sortRows", () => {
   it("interleaves both sources newest first", () => {
     const rows = sortRows([
-      rowFromIndexer(indexerItem),
+      indexerRow(indexerItem),
       rowFromHyperlane(hyperlaneTransfer, route, usdnr),
     ]);
     expect(rows.map((r) => r.source)).toEqual(["hyperlane", "indexer"]);
@@ -162,7 +180,7 @@ describe("groupRowsByDay", () => {
   // 15 minutes apart at 09:30 UTC: no offset in [-12, +14] puts local midnight
   // between them, so the pair shares a day everywhere the tests run.
   const sentOn = (sent_at: string, sent_tx_hash: `0x${string}`) =>
-    rowFromIndexer({ ...indexerItem, sent_at, sent_tx_hash });
+    indexerRow({ ...indexerItem, sent_at, sent_tx_hash });
   const rows = sortRows([
     sentOn("2026-09-10T09:30:00Z", "0x1"),
     sentOn("2026-09-11T09:30:00Z", "0x2"),
@@ -186,5 +204,21 @@ describe("groupRowsByDay", () => {
 
   it("returns nothing for no rows", () => {
     expect(groupRowsByDay([])).toEqual([]);
+  });
+});
+
+describe("rowFromSentDeposit", () => {
+  const deposit = {
+    sentTxHash: "0xaaaa",
+    sender: "0x8077c0aa108B77A4c0848471B88f97f4fB8fA4Df",
+    tokenSymbol: "USDnr",
+    amount: 25_000_000n,
+    decimals: 6,
+    sentAt: "2026-09-10T10:00:00Z",
+  } as const;
+
+  it("keeps the mark of an Unverified token, whatever it calls itself", () => {
+    expect(rowFromSentDeposit({ ...deposit, unverified: true }).unverified).toBe(true);
+    expect(rowFromSentDeposit(deposit).unverified).toBeUndefined();
   });
 });
