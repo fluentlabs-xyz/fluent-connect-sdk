@@ -8,6 +8,7 @@
  * - browser storage, a `Map` behind `getItem` and `setItem`.
  */
 import {
+  HttpRequestError,
   createPublicClient,
   custom,
   decodeFunctionData,
@@ -70,6 +71,18 @@ function ethereum(token: Erc20, origin: Address = zeroAddress, pegged: Address =
     },
   });
   // No retries: a reverted read is this fake's answer, and a retry would wait out its delay.
+  const once = (options: Parameters<typeof transport>[0]) =>
+    transport({ ...options, retryCount: 0 });
+  return createPublicClient({ chain: route.source, transport: once }) as PublicClient;
+}
+
+/** A client of an Ethereum endpoint that cannot be reached. */
+function unreachableEthereum() {
+  const transport = custom({
+    async request() {
+      throw new HttpRequestError({ url: "https://ethereum.invalid", status: 503 });
+    },
+  });
   const once = (options: Parameters<typeof transport>[0]) =>
     transport({ ...options, retryCount: 0 });
   return createPublicClient({ chain: route.source, transport: once }) as PublicClient;
@@ -145,6 +158,10 @@ describe("lookUpUnverifiedToken", () => {
       kind: "unverified",
       token: { symbol: "USDTXXXXXXXXXXXX", name: "USDTXXXXXXXXXXXX" },
     });
+  });
+
+  it("throws where Ethereum cannot be reached, and does not call the address no token", async () => {
+    await expect(lookUp(unreachableEthereum())).rejects.toThrow();
   });
 
   it("answers none on a route without an ERC-20 gateway", async () => {

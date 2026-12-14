@@ -60,6 +60,8 @@ let tokenSymbol = "USDT";
 let allowance = 0n;
 /** Whether `TOKEN` reverts an approval that changes one non-zero allowance into another. */
 let refusesAllowanceChange = false;
+/** Whether `TOKEN` has stopped answering as an ERC-20: its metadata reads revert. */
+let tokenGone = false;
 /** Whether Ethereum fails the gateway's reads, so that no lookup can be answered. */
 let gatewayDown = false;
 /** How much of the bridged token the Fluent ID holds on Fluent. */
@@ -102,6 +104,9 @@ function contractRead({ to, data }: { to: Address; data: Hex }): Hex | string {
     if (functionName === "approve" && refusesAllowanceChange && allowance > 0n && args[1] > 0n) {
       // What a node answers for a call that reverts without a reason.
       throw Object.assign(new Error("execution reverted"), { code: 3 });
+    }
+    if (tokenGone && functionName !== "balanceOf" && functionName !== "allowance") {
+      throw new Error("execution reverted");
     }
     if (functionName === "symbol") {
       return encodeFunctionResult({ abi: erc20Abi, functionName, result: tokenSymbol });
@@ -151,11 +156,10 @@ function widgetConfig(): Config {
  */
 async function renderForm(onTokenArrived?: Parameters<typeof BridgeForm>[0]["onTokenArrived"]) {
   const config = widgetConfig();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <WagmiProvider config={config} reconnectOnMount={false}>
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
+      <QueryClientProvider client={queryClient}>
         <BridgeWalletPicker route={route}>
           <BridgeForm
             route={route}
@@ -173,6 +177,7 @@ async function renderForm(onTokenArrived?: Parameters<typeof BridgeForm>[0]["onT
   await act(async () => {
     await connect(config, { connector, chainId: route.source.id });
   });
+  return { queryClient };
 }
 
 /** Opens the Send list and types `text` into its search. */
@@ -213,6 +218,7 @@ beforeEach(() => {
   allowance = 0n;
   refusesAllowanceChange = false;
   gatewayDown = false;
+  tokenGone = false;
   bridgedBalance = 0n;
   sent = [];
   localStorage.clear();
@@ -469,6 +475,41 @@ describe("BridgeForm with an Unverified token", () => {
 
     expect(await screen.findByText("Success")).toBeTruthy();
     expect(onTokenArrived).toHaveBeenCalledTimes(1);
+    expect(onTokenArrived).toHaveBeenCalledWith({
+      chainId: route.destination.id,
+      address: PEGGED,
+    });
+  });
+
+  it("follows a signed Deposit as the token it was signed for, whatever a later lookup says", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    allowance = 1_000_000_000n;
+    const onTokenArrived = vi.fn();
+    const { queryClient } = await renderForm(onTokenArrived);
+    await pickToken();
+    fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
+      target: { value: "25" },
+    });
+    const deposit = await screen.findByRole("button", { name: /^Deposit to / });
+    await vi.waitFor(() => expect((deposit as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(deposit);
+    });
+    expect(await screen.findByText("Funds on the way")).toBeTruthy();
+
+    // The lookup goes stale and would now answer that no token is there.
+    tokenGone = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["fluent-bridge-unverified-token"] });
+    });
+    // Time for a lookup to be answered, were one asked, before the funds land.
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.getByText("Funds on the way")).toBeTruthy();
+    bridgedBalance = 25_000_000n;
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+
+    expect(await screen.findByText("Success")).toBeTruthy();
+    expect(screen.getByText(/Your USDT has landed/)).toBeTruthy();
     expect(onTokenArrived).toHaveBeenCalledWith({
       chainId: route.destination.id,
       address: PEGGED,

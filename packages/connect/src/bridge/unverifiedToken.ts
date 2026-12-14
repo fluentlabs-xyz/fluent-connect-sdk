@@ -1,4 +1,7 @@
 import {
+  BaseError,
+  HttpRequestError,
+  TimeoutError,
   erc20Abi,
   getAddress,
   isAddress,
@@ -43,6 +46,19 @@ function cleanText(value: unknown, maxLength: number): string {
   return printable.join("").trim().slice(0, maxLength);
 }
 
+/**
+ * Answers `undefined` for a read the contract itself refused or answered in another shape, and
+ * throws where the node could not be reached: an endpoint that is down says nothing about
+ * whether the address is a token.
+ */
+function absentUnlessUnreachable(error: unknown): undefined {
+  const unreachable =
+    error instanceof BaseError &&
+    error.walk((cause) => cause instanceof HttpRequestError || cause instanceof TimeoutError);
+  if (unreachable instanceof HttpRequestError || unreachable instanceof TimeoutError) throw error;
+  return undefined;
+}
+
 /** What a lookup of an address typed into the Bridge page's token search found. */
 export type UnverifiedTokenLookup =
   /** The address is a token the page lists already, which is picked by its symbol. */
@@ -57,8 +73,9 @@ export type UnverifiedTokenLookup =
  * from Fluent, and otherwise the pegged token the gateway deploys for it there.
  *
  * Answers `none` for an address with no `symbol` or `decimals`, for a token of more than 18
- * decimals, and on a route without an ERC-20 gateway. A failed read of the gateway throws the
- * client's own error: where a token arrives is not guessed.
+ * decimals, and on a route without an ERC-20 gateway. A read the node could not be reached for,
+ * and any failed read of the gateway, throws the client's own error: neither what the address
+ * is nor where a token arrives is guessed.
  */
 export async function lookUpUnverifiedToken({
   client,
@@ -82,9 +99,9 @@ export async function lookUpUnverifiedToken({
 
   const read = { address, abi: erc20Abi } as const;
   const [symbol, decimals, name] = await Promise.all([
-    client.readContract({ ...read, functionName: "symbol" }).catch(() => undefined),
-    client.readContract({ ...read, functionName: "decimals" }).catch(() => undefined),
-    client.readContract({ ...read, functionName: "name" }).catch(() => undefined),
+    client.readContract({ ...read, functionName: "symbol" }).catch(absentUnlessUnreachable),
+    client.readContract({ ...read, functionName: "decimals" }).catch(absentUnlessUnreachable),
+    client.readContract({ ...read, functionName: "name" }).catch(absentUnlessUnreachable),
   ]);
   const shownSymbol = cleanText(symbol, MAX_SYMBOL_LENGTH);
   if (!shownSymbol || typeof decimals !== "number" || decimals > MAX_DECIMALS) {

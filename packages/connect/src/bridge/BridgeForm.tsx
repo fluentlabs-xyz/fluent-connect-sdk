@@ -625,8 +625,12 @@ export function BridgeForm({
   // With no list open the picked Unverified token is looked up itself: it may have come from
   // browser storage, which any script of the App's origin can write, and what it is called,
   // how it counts and where it arrives are Ethereum's to say. A token the search just found is
-  // answered from that same lookup, and asks nothing again.
-  const lookupAddress = typedLookupAddress ?? (picking ? undefined : unverified?.l1Address);
+  // answered from that same lookup, and asks nothing again. Only while the form is idle: from
+  // the first signature on the token is the one that was signed for, and a later answer, or a
+  // read that failed, must not turn the Deposit being followed into one of another token.
+  const editable = state.phase === "idle";
+  const lookupAddress =
+    typedLookupAddress ?? (picking || !editable ? undefined : unverified?.l1Address);
   const ethereumClient = usePublicClient({ chainId: route.source.id });
   const lookup = useQuery({
     queryKey: ["fluent-bridge-unverified-token", route.source.id, lookupAddress?.toLowerCase()],
@@ -645,7 +649,7 @@ export function BridgeForm({
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const recheck = picking || !unverified ? undefined : lookup;
+  const recheck = picking || !editable || !unverified ? undefined : lookup;
   const recheckData = recheck?.data;
   useEffect(() => {
     if (!recheckData || !unverified) return;
