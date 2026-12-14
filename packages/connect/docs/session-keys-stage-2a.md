@@ -11,9 +11,11 @@ login. The widget redeems the code for the App account's Auth token, keeps a Ses
 account in the browser, and renews and ends the App's session itself. The terms are defined in
 [concepts.md](concepts.md) and the repository's glossary.
 
-This stage covers the login, the credentials and the Session grant: the wallet's consent to the
-session key, which a covered call asks for in [the consent window](#the-consent-window). The App
-account cannot execute or sign yet: see [the incomplete execution gate](#the-incomplete-execution-gate).
+This stage covers the login, the credentials, the Session grant, which is the wallet's consent to
+the session key and which a covered call asks for in [the consent window](#the-consent-window), and
+the execution of covered calls with that grant. No call executes in the package as it ships: the
+SDK trusts no module of a chain yet, so every call is refused with `consent_required`. See
+[the incomplete execution gate](#the-incomplete-execution-gate).
 
 ## Turn the opt-in on
 
@@ -93,7 +95,7 @@ key whose login never completes is deleted only when the App's session on that c
 logout or by a renewal that ends it. When the browser evicts the current
 key, or the stored key no longer signs, the App account stays connected and the widget creates a
 new key in its place on the next page load. Nothing restores the old key: anything granted to it is lost, and
-`execute()`, `signMessage()` and `signTypedData()` keep rejecting with `consent_required`. Logging
+`execute()` rejects with `consent_required` until the wallet grants the new one. Logging
 out, or logging in as another account, also ends with a new key.
 
 ## Private tabs and refused storage
@@ -103,8 +105,8 @@ browser that refuses IndexedDB (site data blocked, or storage that fails its tra
 `FluentAuthError` `unsupported_host` from `getAuthToken()`, `execute()`, `signMessage()`,
 `signTypedData()` and from the login itself, which never reaches the wallet login page. A browser
 without Web Locks (`navigator.locks`), which the App's tabs share one session through, gets
-`unsupported_host` from the login, before it leaves the page, and from every `getAuthToken()` that
-needs a renewal; nothing is sent then. No private
+`unsupported_host` from the login, before it leaves the page, from every `getAuthToken()` that
+needs a renewal, and from an `execute()` about to send; nothing is sent then. No private
 key is written anywhere else, and nothing falls back to Direct login.
 
 A private window that keeps IndexedDB for its lifetime logs in normally; its Session key and
@@ -165,20 +167,122 @@ refresh credential, and rejects with `unsupported_host`.
 
 ## The incomplete execution gate
 
-The App account is shown as connected, but `widget.account.executionReady` stays `false`: this
-stage obtains and keeps a Session grant, and does not execute with it. So
-`createBatchOp(...).execute()`, `signMessage()` and `signTypedData()` reject with
-`FluentAuthError` `consent_required` (or `unsupported_host`, as above) before any Review, gas
-estimate, Sponsorship request or root signing, in Prompt mode and in Silent mode alike:
-`execute({ confirmation: "silent" })` and `execute({ confirmation: "prompt" })` both reject. A
-call the App's policy covers, with no grant kept, first opens [the consent window](#the-consent-window)
-and still rejects with `consent_required` once the grant is kept; with a grant kept it opens no
-window and rejects with `consent_required` at once. An operation created before a logout, or
-before the grant was kept, keeps refusing after it. Nothing is routed to Direct login's signing
-or to a redirect instead.
+A `createBatchOp(...).execute()` of the App account executes with the session key when all of these
+hold, read again before each Sponsorship request, before the signature and before the operation is
+sent:
+
+- the App's session, its account and its Session key are the ones the operation started with;
+- a Session grant is kept for that key, is valid now and verifies as in [the Session
+  grant](#the-session-grant);
+- the grant is ready for the chain: it repeats the App's active policy revision, and every module
+  of the App's `module_manifest` is one the SDK's table of reviewed modules trusts;
+- the grant covers every call of the operation.
+
+**The table ships empty, so the third condition never holds and every call is refused with
+`consent_required`**, covered or not, before any estimate, Sponsorship request or signature
+([the testnet configuration](#the-testnet-configuration-for-consent)). The rest of this guide
+describes what execution does once the SDK adopts the reviewed modules of a chain.
+`widget.account.executionReady` stays `false` for the App account, and `execute()` does not read it.
+
+Execution is always silent and always paid by the App's Sponsorship: `execute()` and
+`execute({ confirmation: "silent" })` show no Review, whatever the widget's Quick sign says.
+`signMessage()`, `signTypedData()` and an `execute()` that asks for anything else,
+`confirmation: "prompt"`, a Gas token, `sponsorship: "never"` in its options or in the config, or
+`userOperationGas`, reject with `consent_required` (or `unsupported_host`, as above) and open no
+window. The Gas token a person picked in the widget is not read.
+
+A call the App's policy covers, with no grant kept, first opens [the consent window](#the-consent-window)
+and rejects with `consent_required` once the grant is kept; the next `execute()` uses it. An
+operation created before a logout, or before the account changed, keeps refusing after it. Nothing
+is routed to Direct login's signing, to a redirect or to the account paying its own gas instead.
 
 An External wallet connected with the opt-in on is the Widget account as usual, and executes and
 signs as without the opt-in, with no consent window ([errors.md](errors.md#fluentautherror)).
+
+### One operation at a time
+
+The first operation under a grant also enables the grant's permission on the account, and deploys
+the account when it has no code. Two such operations must not race, so the operations of one
+permission are sent one after another, across the App's tabs, and each waits for the inclusion of
+the one before it. `localStorage` keeps the hash of the last operation sent, so a reload continues
+the wait. An operation the chain has not included within 150 seconds of its approval cannot be
+included any more, since its approval lasts 120: the next one then uses a fresh nonce key.
+
+`execute()` resolves once the operation is included, with `atomic: true`, `sponsored: true` and the
+`userOpHash`. When the included operation reverted, it rejects with `request_failed`, whose `cause`
+holds the `transactionHash`; none of the calls took effect, and nothing is sent again.
+
+## The signature envelope
+
+The operation is a user operation of EntryPoint 0.7 whose nonce selects the grant's permission on
+Kernel v3.3. The Session key signs it as a WebAuthn assertion made in the page, with no
+authenticator prompt. The account signature is `0xff` followed by the ABI encoding of:
+
+| Field | Value |
+| --- | --- |
+| `authenticatorData` | 37 bytes: 32 zero bytes, the flags `0x05` (user present, user verified) and a zero 4-byte counter |
+| `clientDataJSON` | `{"type":"webauthn.get","challenge":"<hash>"}`, the operation's hash as base64url; `"type"` is at byte 1 and `"challenge"` at byte 23 |
+| `responseTypeLocation` | `1`, the byte `"type"` is at |
+| `r`, `s` | the ECDSA P-256 signature over `authenticatorData` and the SHA-256 of `clientDataJSON`, with a low `s` |
+| `usePrecompiled` | `true`: the signer verifies with the chain's P-256 precompile |
+
+While the permission is not installed yet, that signature travels inside Kernel's enable envelope,
+beside the grant's `enable_signature` and the permission's data.
+
+## Session gas
+
+The gas of an operation is the sum of five limits: `callGasLimit`, `verificationGasLimit`,
+`preVerificationGas`, `paymasterVerificationGasLimit` and `paymasterPostOpGasLimit`. The service
+refuses a sum above its ceiling, and so does the SDK before it signs:
+
+| Operation | Ceiling |
+| --- | --- |
+| deploys the account and enables the permission | 1,500,000 |
+| enables the permission of a deployed account | 1,200,000 |
+| any later operation | 600,000 |
+
+The SDK estimates the whole operation at the bundler with a stub in place of the signature, as long
+as the real one and wrapped in the enable envelope when the real one is, and with the grant's
+paymaster. It then asks `POST /paymaster/{app_id}` with the App account's Auth token, stating the
+estimated `verificationGasLimit`, and `callGasLimit` only for an operation that deploys the account.
+The service decides the other limits, and the SDK sends the five as answered. An approval that
+leaves one out, gives one wider than its field or names another paymaster than the grant's is
+refused. The fee per gas is the chain's own gas price.
+
+## Execution refusals
+
+Each refusal rejects `execute()` with a `FluentAuthError`, and nothing is sent afterwards:
+
+| `code` | When | What the App does |
+| --- | --- | --- |
+| `consent_required` | No Session grant ready for the chain covers the operation, the session, the key or the grant changed while it ran, or the service no longer takes the grant (`grant_absent`, `grant_ended`, `revision_invalid` and the like) | Call `execute()` again from a click: it asks for a grant when none is kept |
+| `out_of_policy` | A call is outside the grant, the gas is above the ceiling, or the App's Sponsorship rules refuse the target, the gas or the account | Change the call, or the App's policy or rules |
+| `budget_exhausted` | The grant's cap for the period, the App's budget or one of its limits is used up | Wait for the next period, or raise the budget |
+| `rate_limited` | Too many operations or requests | Wait, then retry |
+| `request_failed` | The chain, the bundler or the service did not answer, refused a request or gave an answer that does not read or contradicts itself, or the included operation reverted | Retry unless the operation was sent; see below |
+| `internal` | The service failed | Retry later |
+| `bad_request` | The service cannot sponsor the operation as it was sent, a reverted simulation included | Read `cause.message`; a call that reverts is the App's to fix |
+| `service_refused` | The service refused with a reason this package does not name | Log the `cause` and report it |
+
+`unknown_app`, `app_mismatch`, `origin_not_allowed` and `origin_missing` mean what they mean for
+`getAuthToken()`, whose codes also arrive when the Auth token cannot be renewed first.
+
+Four reasons behind `request_failed` behave differently:
+
+- `call gas estimate unavailable`: the service could not estimate the operation. The SDK asks twice
+  more, while the context is still current, and then rejects.
+- `session_nonce_conflict`: the nonce will never be sponsored again. The call rejects, and the next
+  `execute()` uses a fresh nonce key, after a reload too.
+- The `cause` has a `transactionHash`: the operation was included and reverted. Read the
+  transaction before repeating the call.
+- The message names a user operation and the `cause` has no `transactionHash`: it was sent, and
+  whether the chain included it is not known. Read the App's state before repeating the call.
+
+A refusal of the App's Sponsorship carries its provenance in `cause`: `status` (HTTP), `requestId`
+(the JSON-RPC id of the request), and when the answer has them `rpcCode`, `message`, `dataCode` and
+`retryAfter`. Branch on `code`, not on these: an answer whose parts contradict each other is
+`request_failed` whatever reason it names. `message` is left out unless it is plain words, and no
+token, signature, URL or request body is in the error.
 
 ## The consent window
 
@@ -209,7 +313,7 @@ How each outcome reaches the App, from the `execute()` that opened the window:
 
 | What happened | `execute()` rejects with | What the person sees |
 | --- | --- | --- |
-| The wallet granted, and the grant verified and was kept | `consent_required` (this stage does not execute) | The window closes as the wallet leaves it |
+| The wallet granted, and the grant verified and was kept | `consent_required`; the next `execute()` uses the grant | The window closes as the wallet leaves it |
 | The wallet refused, or the person closed the window | `user_rejected`, with `cause` `4001` | Nothing more |
 | The browser blocked the window | `window_blocked` | A notice with "Click to continue", whose click opens the window again |
 | The browser cut the window's link to the App page | `opener_lost` | Nothing more; the message names `same-origin-allow-popups` |
@@ -268,7 +372,8 @@ kept; an absent, ended, expired or unusable one, or one that does not verify, is
 covered call opens the consent window again. A session key the browser lost is never looked up:
 its replacement has no grant, and asks again. A logout, or a change of the App, the
 network, the account or the session key while the lookup is in flight keeps nothing it returns, and a grant `localStorage` refuses to store is not kept either.
-Until this stage executes, a kept grant still leaves every call with `consent_required`.
+A recovered grant executes as one the window returned; like it, it leaves every call with
+`consent_required` while the SDK trusts no module of the chain.
 
 A logout ends the kept grant at the service with `DELETE /me/grant?chain_id=<chainId>&pubkey=<0x04…>`
 before it revokes the refresh credential (see [renewal and logout failures](#renewal-and-logout-failures)).
@@ -288,3 +393,68 @@ the `module_manifest` to match, by address, `code_hash` and `source_commit`, a t
 modules the SDK pins for that chain. The table ships empty: the owner's reviewed values for each
 module are required before chain use, and neither the service's manifest nor the presence of code
 at an address replaces them.
+
+## The demo App's configuration
+
+The one App whose session keys are on for testing:
+
+| Setting | Value |
+| --- | --- |
+| `appId` | `app_8908941315934a06b738c6804ce26132` |
+| App page and `redirectUri` | `http://localhost:5173/` |
+| Chain | `20994`, Kernel v3.3 and EntryPoint 0.7 |
+| BLEND `0x83Fed707A8dDDC2535aE591CF19fB6C91D542D8E` | `transfer(account, 0)` |
+| stBLEND `0xcd78874E6625557C3C50891969ac1040DE26E097` | `deposit(0, account)` |
+| Paymaster | `0xC1f36BF0B66f8ac4Ac8a7477378fe9C718c57c56` |
+| Longest grant | 86400 seconds |
+
+`account` is the App account itself, and the two calls move no value. Any other recipient, amount,
+function or contract is `out_of_policy`.
+
+## What stays deferred
+
+- **Trusted modules.** The SDK's table of reviewed modules is empty. A separate change fills it once
+  every module of the chain is reviewed; until then nothing executes.
+- **The default.** The 0.10.0 default is deferred: the opt-in stays off unless the App sets it.
+- **Stage 2b.** Signing messages and typed data with a session key, and consent by redirect for a
+  browser that opens no window. Both are refused today, with `consent_required` and
+  `unsupported_host`.
+- **Networks.** The opt-in runs on testnet only.
+
+## The pending integration
+
+**The real integration is pending.** What is checked so far runs on offline fixtures: the chain, the
+bundler, the service and the wallet window are faked, and the trusted modules are made up. Such a
+run is not a chain receipt and says nothing about the deployed modules.
+
+Three gates are kept apart:
+
+- **START**: the consent window and the recovery of a grant exist. Passed; the execution here was
+  built on them.
+- **merge**: before the change that adds execution is merged, the procedure below passes with that
+  candidate against the deployed service and wallet.
+- **CLOSE**: the work counts as complete only with the evidence of that procedure recorded. Offline
+  results do not replace it.
+
+The procedure, on chain `20994` with [the demo App](#the-demo-apps-configuration). It sends real
+operations, so it starts only with the explicit permission of the person who owns the accounts and
+the budget:
+
+1. Confirm that the service and the wallet are deployed with session keys on, that the App's origin
+   and `redirectUri` are registered, and that its budget is funded. Build the candidate with the
+   reviewed modules trusted.
+2. Log in with the wallet, run one covered call from a click, and allow it in the consent window. Do
+   this with an undeployed account and with a deployed one, and record each user operation and its
+   receipt.
+3. Run a second call with the permission installed: no consent window and no enable envelope.
+4. Run two calls at once on a fresh grant: one operation enables the permission, the other follows
+   its inclusion.
+5. Close the tab before the window answers, reload, and recover the grant. Reload while an operation
+   is pending, and confirm that nothing enables twice.
+6. Change the recipient, the amount and the target, each `out_of_policy`; let the grant expire, end
+   the session and log out, each refused with nothing sent.
+7. Repeat the login, the window and one execution on desktop Safari and iOS Safari, with a blocked
+   window, a closed one, a page served with `Cross-Origin-Opener-Policy: same-origin`, and a private
+   tab.
+
+A failed step keeps the merge and CLOSE gates closed until it is fixed and repeated.

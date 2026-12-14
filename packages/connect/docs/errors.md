@@ -41,7 +41,7 @@ export function describeError(error: unknown): string {
 }
 ```
 
-An error a call does not list here (a wallet's own refusal, a reverted call, a network failure)
+An error a call does not list here (a wallet's own refusal, a reverted call outside the session key opt-in, a network failure)
 reaches the App as it was thrown: keep a fallback for it too. The exception is
 [`FluentSponsorshipFallbackError`](#fluentsponsorshipfallbackerror), which wraps such errors.
 
@@ -73,7 +73,8 @@ option to fix. See [configuration.md](configuration.md).
 
 ## `FluentAuthError`
 
-A refused Auth token, signature or X link. `code` is a `FluentAuthErrorCode`; `status` is the
+A refused Auth token, signature or X link, or a refused Batch operation of the App account under
+the experimental session key opt-in, the only account whose `execute()` rejects with it. `code` is a `FluentAuthErrorCode`; `status` is the
 service's HTTP status when the service refused. Where the service answers with a code of its
 own, this package names it here. A service code this package does not name arrives as
 `service_refused` from `getAuthToken()`, and as `link_failed` from `linkX()`. Not every rejection
@@ -82,43 +83,45 @@ credential arrives as it was thrown.
 
 | `code` | Thrown by | What it means | What to do |
 |---|---|---|---|
-| `not_connected` | `getAuthToken()`, `signMessage()`, `signTypedData()` | No Widget account is connected, an External wallet's client is not ready, or the account is no longer authorized when its Sign-in challenge is about to be signed. | Wait for `widget.account.executionReady` to be `true`; reconnect if the External wallet's account changed. |
+| `not_connected` | `getAuthToken()`, `execute()`, `signMessage()`, `signTypedData()` | No Widget account is connected, an External wallet's client is not ready, or the account is no longer authorized when its Sign-in challenge is about to be signed. | Wait for `widget.account.executionReady` to be `true`; reconnect if the External wallet's account changed. |
 | `root_signer_required` | `signMessage()`, `signTypedData()` | Neither of a Fluent ID's signing paths signs with its root Signer. A guard: no configuration of the widget reaches it today. | Report it to Fluent. |
 | `login_credential_missing` | `getAuthToken()` | A Fluent ID's Direct login left no credential in the page, or the renewal of an expired one brought none. | Ask the person to connect again. |
 | `origin_mismatch` | `getAuthToken()` | The Sign-in challenge names an origin other than the page's, so the External wallet was not asked to sign. | Report it to Fluent with the page's origin. |
-| `request_failed` | `getAuthToken()` | The request did not reach the service, its answer carried no code or no token, the Sign-in challenge names an unknown chain, the External wallet could not switch to its chain or sign it, or the renewal of a Fluent ID's expired Direct-login credential failed or brought no new credential to the page within 10 seconds. | Retry once the network is back; approve the chain switch or switch by hand before retrying. Report a challenge for an unknown chain to Fluent. |
-| `service_refused` | `getAuthToken()` | The service refused with a code this package does not name; the message carries that code. | Log the message and report it. |
-| `unknown_app` | `getAuthToken()` | The service does not know the App's `appId`. | Check `appId`. |
+| `request_failed` | `getAuthToken()`, `execute()` | The request did not reach the service, its answer carried no code or no token, the Sign-in challenge names an unknown chain, the External wallet could not switch to its chain or sign it, or the renewal of a Fluent ID's expired Direct-login credential failed or brought no new credential to the page within 10 seconds. From `execute()`: the chain, the bundler or the App's Sponsorship did not answer or refused a request, or its answer does not read, or the included operation reverted. | Retry once the network is back; approve the chain switch or switch by hand before retrying. Report a challenge for an unknown chain to Fluent. After `execute()`, see [session-keys-stage-2a.md](session-keys-stage-2a.md#execution-refusals): a message that names a user operation means it was sent, and a `transactionHash` in `cause` that it reverted. |
+| `service_refused` | `getAuthToken()`, `execute()` | The service refused with a code this package does not name; the message carries that code, and from `execute()` the `cause` too. | Log the message and report it. |
+| `unknown_app` | `getAuthToken()`, `execute()` | The service does not know the App's `appId`. | Check `appId`. |
 | `app_not_auth_enabled` | `getAuthToken()` | Auth tokens are not enabled for the App. | Ask Fluent to enable them. |
-| `origin_not_allowed` | `getAuthToken()` | The page's origin is not registered on the App. | Ask Fluent to add the origin. |
-| `origin_missing` | `getAuthToken()` | The request carried no origin. | Call from a page, not from a worker or a server. |
-| `bad_request` | `getAuthToken()`, `linkX()`, `useLinkX()` | The service refused the request body. | Report it to Fluent: the request is this package's. |
+| `origin_not_allowed` | `getAuthToken()`, `execute()` | The page's origin is not registered on the App. | Ask Fluent to add the origin. |
+| `origin_missing` | `getAuthToken()`, `execute()` | The request carried no origin. | Call from a page, not from a worker or a server. |
+| `bad_request` | `getAuthToken()`, `linkX()`, `useLinkX()`, `execute()` | The service refused the request body. | Report it to Fluent: the request is this package's. |
 | `challenge_unknown` | `getAuthToken()` | The service does not know the Sign-in challenge the External wallet signed. | Call again. |
 | `challenge_used` | `getAuthToken()` | The Sign-in challenge was already used. The call retries once with a fresh one, which prompts the External wallet again, and rejects with whatever the retry fails with. | Call again. |
 | `challenge_expired` | `getAuthToken()` | The Sign-in challenge expired before it was signed. Retried once, as above. | Call again. |
-| `app_mismatch` | `getAuthToken()` | The credential or challenge belongs to another App. | Check `appId`. |
+| `app_mismatch` | `getAuthToken()`, `execute()` | The credential or challenge belongs to another App. | Check `appId`. |
 | `invalid_signature` | `getAuthToken()` | The External wallet's signature over the Sign-in challenge does not verify. | Call again; a smart-contract wallet must be deployed to sign the Sign-in challenge. |
 | `signature_prefix_rejected` | `getAuthToken()` | The External wallet signed with a prefix the service refuses. Retried once, as above. | Call again. |
 | `address_already_linked` | `getAuthToken()` | The External wallet is already bound to another person. | Tell the person to use the account it is bound to. |
 | `invalid_login_credential` | `getAuthToken()` | The service did not accept a Fluent ID's Direct-login credential. | Ask the person to connect again. |
 | `no_signer` | `getAuthToken()` | The service finds no Signer for the Fluent ID. | Ask the person to connect again; report it if it persists. |
-| `invalid_refresh_token` | `getAuthToken()` | Delivered only for the App account of the experimental session key opt-in: the service refused its refresh credential, and the session in this browser has ended. Elsewhere it is not delivered: when the service refuses the stored refresh credential, `getAuthToken()` forgets it and opens a new Service session within the same call, which can prompt an External wallet. | With the opt-in, ask the person to log in again. |
-| `refresh_token_reused` | `getAuthToken()` | As `invalid_refresh_token`: delivered only for the App account of the session key opt-in, whose session has ended. | With the opt-in, ask the person to log in again. |
-| `rate_limited` | `getAuthToken()` | Too many requests. | Retry later. |
-| `internal` | `getAuthToken()` | The service failed. | Retry later. |
+| `invalid_refresh_token` | `getAuthToken()`, `execute()` | Delivered only for the App account of the experimental session key opt-in: the service refused its refresh credential, and the session in this browser has ended. Elsewhere it is not delivered: when the service refuses the stored refresh credential, `getAuthToken()` forgets it and opens a new Service session within the same call, which can prompt an External wallet. | With the opt-in, ask the person to log in again. |
+| `refresh_token_reused` | `getAuthToken()`, `execute()` | As `invalid_refresh_token`: delivered only for the App account of the session key opt-in, whose session has ended. | With the opt-in, ask the person to log in again. |
+| `rate_limited` | `getAuthToken()`, `execute()` | Too many requests. | Retry later. |
+| `internal` | `getAuthToken()`, `execute()` | The service failed. | Retry later. |
 | `not_authenticated` | `linkX()`, `useLinkX()` | No Fluent ID or External wallet is connected, or the External wallet's client is not ready yet. | Connect first, or wait and call again. |
 | `user_rejected` | `linkX()`, `useLinkX()`, `execute()` | The person said no at X, closed the flow, or declined a signature the link needed. With the experimental session key opt-in, `execute()` also rejects with it when the person refuses or closes the wallet's consent window; its `cause` is then `4001`. | Nothing; offer the button again. |
 | `linked_to_another_user` | `linkX()`, `useLinkX()` | That X account is already linked to another person. | Tell the person. |
 | `link_failed` | `linkX()`, `useLinkX()` | Anything else under the link, including a refusal from the Auth token it mints (its message is kept) and a link record left in the tab for another account, which is discarded. | Call again. |
-| `consent_required` | `execute()`, `signMessage()`, `signTypedData()` | The App account of the experimental session key opt-in cannot execute or sign yet, with or without a Session grant. Thrown before any Review, estimate or request; a covered `execute()` with no grant kept first asks for one in the wallet's consent window. | Nothing to retry today; see [session-keys-stage-2a.md](session-keys-stage-2a.md#the-incomplete-execution-gate). |
+| `consent_required` | `execute()`, `signMessage()`, `signTypedData()` | The App account of the experimental session key opt-in has no Session grant ready for the chain that covers the request. Every request is refused with it while the SDK trusts no module of the chain, which is how it ships. `signMessage()`, `signTypedData()` and an `execute()` that asks for a Review, another Gas payment or fixed gas limits always are. A covered `execute()` with no grant kept first asks for one in the wallet's consent window. | Call `execute()` again from a click once the wallet has granted; see [session-keys-stage-2a.md](session-keys-stage-2a.md#the-incomplete-execution-gate). |
+| `out_of_policy` | `execute()` | With the experimental session key opt-in, a call is outside the Session grant, the gas is above the ceiling of a session key operation, or the App's Sponsorship rules do not allow the operation. Nothing was sent. | Change the operation, or the App's policy or rules; see [session-keys-stage-2a.md](session-keys-stage-2a.md#execution-refusals). |
+| `budget_exhausted` | `execute()` | With the experimental session key opt-in, the Session grant's cap for the period, the App's Sponsorship budget or one of its limits is used up. Nothing was sent. | Wait for the next period, or raise the budget. |
 | `window_blocked` | `execute()` | With the experimental session key opt-in, the browser blocked the wallet's consent window: `execute()` was not called inside the person's click, or a popup blocker refused it. The widget shows "Click to continue", whose click opens the window. | Call `execute()` from the click itself, before any `await`; see [session-keys-stage-2a.md](session-keys-stage-2a.md#the-consent-window). |
 | `opener_lost` | `execute()` | With the experimental session key opt-in, the browser cut the consent window's link to the App page, so its answer cannot arrive: the page is served with `Cross-Origin-Opener-Policy: same-origin`. | Serve the App page with `Cross-Origin-Opener-Policy: same-origin-allow-popups`, or without the header. |
-| `unsupported_host` | `getAuthToken()`, `execute()`, `signMessage()`, `signTypedData()` | The session key opt-in is on and the browser cannot keep the session key durably: a private tab, or IndexedDB refused or failing. With the opt-in, `getAuthToken()` also rejects with it when a renewal is needed and the browser has no Web Locks or `localStorage` refuses to record the renewal, before anything is sent, or refuses to keep the renewed credentials, after which the session in this browser has ended. With the opt-in, `disconnect()` also rejects with it, after its remote steps, when the browser's storage kept the session: `localStorage` would neither remove nor overwrite the credentials, which another tab or a reload can still read, or would not record the session's end, or IndexedDB did not commit the Session keys' deletion; and without Web Locks, when the known grant's deletion needed a renewal. | Ask the person to use a regular browser window; after a `disconnect()` that rejects with it, to clear the App origin's site data and log in again; see [session-keys-stage-2a.md](session-keys-stage-2a.md#private-tabs-and-refused-storage) and [its logout failures](session-keys-stage-2a.md#renewal-and-logout-failures). |
+| `unsupported_host` | `getAuthToken()`, `execute()`, `signMessage()`, `signTypedData()` | The session key opt-in is on and the browser cannot keep the session key durably: a private tab, or IndexedDB refused or failing. `execute()` also rejects with it, before it sends, when the browser has no Web Locks or `localStorage` refuses the record of the operation. With the opt-in, `getAuthToken()` also rejects with it when a renewal is needed and the browser has no Web Locks or `localStorage` refuses to record the renewal, before anything is sent, or refuses to keep the renewed credentials, after which the session in this browser has ended. With the opt-in, `disconnect()` also rejects with it, after its remote steps, when the browser's storage kept the session: `localStorage` would neither remove nor overwrite the credentials, which another tab or a reload can still read, or would not record the session's end, or IndexedDB did not commit the Session keys' deletion; and without Web Locks, when the known grant's deletion needed a renewal. | Ask the person to use a regular browser window; after a `disconnect()` that rejects with it, to clear the App origin's site data and log in again; see [session-keys-stage-2a.md](session-keys-stage-2a.md#private-tabs-and-refused-storage) and [its logout failures](session-keys-stage-2a.md#renewal-and-logout-failures). |
 
 `getAuthToken()` throws the codes of its rows today, and `linkX()` throws its five.
-`consent_required`, `unsupported_host`, `window_blocked` and `opener_lost` are raised by this package itself, not by the service,
-and only with the experimental session key opt-in on. A code a later
-release adds arrives in the `default` branch. Keep a fallback outside the `instanceof` check too:
+`unsupported_host`, `window_blocked` and `opener_lost` are raised by this package itself, not by
+the service. They, `consent_required`, `out_of_policy` and `budget_exhausted` appear only with the
+experimental session key opt-in on. A code a later release adds arrives in the `default` branch. Keep a fallback outside the `instanceof` check too:
 not every rejection is a `FluentAuthError`.
 
 ## `FluentReviewRejectedError`

@@ -8,8 +8,10 @@ import { HttpError, postJson, requestJson } from "../utils/postJson";
  * was refused; the two signing calls throw only `not_connected` and `root_signer_required`, and
  * with the experimental `sessionKeys` on, `consent_required` and `unsupported_host`. With it on,
  * a Batch operation of the App account also rejects with `user_rejected` when the person refuses
- * or closes the wallet's consent window, `window_blocked` when the browser blocks that window and
- * `opener_lost` when the browser cuts the window's link back to the App page.
+ * or closes the wallet's consent window, `window_blocked` when the browser blocks that window,
+ * `opener_lost` when the browser cuts the window's link back to the App page, `out_of_policy` when
+ * the Session grant or the App's Sponsorship does not allow the operation, `budget_exhausted` when
+ * what they may spend is used up, and with the codes of a refused Sponsorship request.
  * The codes are the SDK's own, named for the product rather than for a vendor or a mechanism:
  * the SDK maps a service's code to one of them before it reaches the App, and a service code
  * the SDK does not name reaches `getAuthToken()` as `service_refused` and `linkX()` as
@@ -46,6 +48,8 @@ export type FluentAuthErrorCode =
   | "unsupported_host"
   | "window_blocked"
   | "opener_lost"
+  | "out_of_policy"
+  | "budget_exhausted"
   // the service refused with a code this SDK does not name; the message carries that code
   | "service_refused"
   // client-side, linking an X account (`linkX()`)
@@ -496,4 +500,150 @@ const IDENTITY_TOKEN_EXPIRY_MARGIN_MS = 30_000;
 export function isIdentityTokenExpired(token: string): boolean {
   const expiresAt = readAuthTokenExpiry(token);
   return expiresAt !== undefined && expiresAt - IDENTITY_TOKEN_EXPIRY_MARGIN_MS <= Date.now();
+}
+
+/**
+ * What the sponsorship service answers a session key operation in `error.message`, by name, and
+ * the public code it maps to. A `Map` for the reason `SERVICE_CODES` is one.
+ */
+const SESSION_REFUSALS: ReadonlyMap<string, FluentAuthErrorCode> = new Map([
+  ["grant_absent", "consent_required"],
+  ["grant_not_started", "consent_required"],
+  ["grant_ended", "consent_required"],
+  ["revision_invalid", "consent_required"],
+  ["session_keys_disabled", "consent_required"],
+  ["session_not_ready", "consent_required"],
+  ["out_of_policy", "out_of_policy"],
+  ["paymaster_mismatch", "out_of_policy"],
+  ["session_gas_limit_exceeded", "out_of_policy"],
+  ["unsupported_operation", "out_of_policy"],
+  ["not_session_operation", "out_of_policy"],
+  ["session_spend_cap_exceeded", "budget_exhausted"],
+  ["call gas estimate unavailable", "request_failed"],
+  ["session_nonce_conflict", "request_failed"],
+]);
+
+/**
+ * What the App's Sponsorship rules and limits answer in `error.data.code`, beside a sentence, and
+ * the public code it maps to.
+ */
+const SPONSORSHIP_REFUSALS: ReadonlyMap<string, FluentAuthErrorCode> = new Map([
+  ["target_denied", "out_of_policy"],
+  ["target_not_registered", "out_of_policy"],
+  ["no_policy_for_chain", "out_of_policy"],
+  ["max_gas_per_op", "out_of_policy"],
+  ["gas_price_above_policy", "out_of_policy"],
+  ["wallet_denied", "out_of_policy"],
+  ["insufficient_budget", "budget_exhausted"],
+  ["app_limit", "budget_exhausted"],
+  ["gas_rate_limit", "budget_exhausted"],
+  ["ops_rate_limit", "rate_limited"],
+  ["internal_error", "internal"],
+]);
+
+/** The JSON-RPC code of every refusal the two tables name: under another one it is none of them. */
+const REFUSAL_RPC_CODE = -32000;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A refusal's name, the only form of a service code worth repeating to the App. */
+const isRefusalName = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value);
+
+/**
+ * Whether a service sentence holds only words: no URL, hex data, bearer token or other long run of
+ * characters, any of which a relayed provider error may carry.
+ */
+const isPlainSentence = (text: string) =>
+  /^[\w ,.:;'()-]{1,200}$/.test(text) && !/0x|bearer|[\w.-]{41}/i.test(text);
+
+/**
+ * Where a refused Sponsorship request of a session key operation came from, as `error.cause`:
+ * `status` the HTTP status, absent when nothing answered; `requestId` the JSON-RPC id the request
+ * was sent under; `rpcCode`, `message` and `dataCode` the answer's `error.code`, `error.message`
+ * and `error.data.code`, `null` when the data names no code; `retryAfter` the `Retry-After` header of a busy service. `message` is left
+ * out unless it is plain words, so no token, URL or payload of the request is in it.
+ */
+export type SessionSponsorshipCause = {
+  status?: number;
+  requestId: number;
+  rpcCode?: number;
+  message?: string;
+  dataCode?: string | null;
+  retryAfter?: string;
+};
+
+/**
+ * Maps a refused or unreadable answer of the sponsorship service to a session key operation onto
+ * one public error. `consent_required` needs another Session grant, `out_of_policy` another
+ * operation, `budget_exhausted` a later period or a larger budget, `rate_limited` a pause; a
+ * refusal this SDK does not name is `service_refused`, and an answer whose fields contradict each
+ * other or do not read is `request_failed`. `body` is the parsed JSON, or `null`.
+ */
+export function toSessionSponsorshipError(answer: {
+  status: number;
+  body: unknown;
+  requestId: number;
+  retryAfter?: string | null;
+}): FluentAuthError {
+  const { status, body, requestId, retryAfter } = answer;
+  const refused = (
+    code: FluentAuthErrorCode,
+    told: Pick<SessionSponsorshipCause, "rpcCode" | "message" | "dataCode"> = {},
+  ) => {
+    const reason = told.dataCode ?? told.message;
+    const error = new FluentAuthError(
+      code,
+      `The App's Sponsorship did not approve the operation${reason ? `: ${reason}` : ` (HTTP ${status})`}`,
+      status,
+    );
+    error.cause = {
+      status,
+      requestId,
+      ...told,
+      ...(retryAfter && /^\d{1,6}$/.test(retryAfter) ? { retryAfter } : {}),
+    } satisfies SessionSponsorshipCause;
+    return error;
+  };
+
+  if (status === 429) return refused("rate_limited");
+  if (status === 500) return refused("internal");
+  if (status > 500 || !isObject(body)) return refused("request_failed");
+  if (status !== 200) {
+    if (!isRefusalName(body.code)) return refused("request_failed");
+    return refused(SERVICE_CODES.get(body.code) ?? "service_refused", { message: body.code });
+  }
+  const { error } = body;
+  if ("result" in body || !isObject(error)) return refused("request_failed");
+  const { code: rpcCode, message, data } = error;
+  if (!Number.isInteger(rpcCode) || typeof message !== "string") return refused("request_failed");
+  const dataCode = isObject(data) && isRefusalName(data.code) ? data.code : null;
+  const told = {
+    rpcCode: rpcCode as number,
+    ...(isPlainSentence(message) ? { message } : {}),
+    ...(data === undefined ? {} : { dataCode }),
+  };
+  const named = SESSION_REFUSALS.has(message) || isRefusalName(message);
+  // A rule's refusal says its reason in the data, beside a sentence; any other has no data.
+  if (data !== undefined && (named || dataCode === null)) return refused("request_failed", told);
+  const reasoned = named || dataCode !== null;
+  // JSON-RPC's own codes: the request as it was sent, a reverted simulation included.
+  if (rpcCode === -32602 || rpcCode === -32601) {
+    return refused(reasoned ? "request_failed" : "bad_request", told);
+  }
+  if (rpcCode !== REFUSAL_RPC_CODE || !reasoned) return refused("request_failed", told);
+  const known =
+    dataCode === null ? SESSION_REFUSALS.get(message) : SPONSORSHIP_REFUSALS.get(dataCode);
+  return refused(known ?? "service_refused", told);
+}
+
+/**
+ * The reason a session key operation was refused with, when the service named one the SDK may act
+ * on: not one that came with another code or with data, which contradict it.
+ */
+export function readSessionRefusal(error: unknown): string | undefined {
+  if (!(error instanceof FluentAuthError)) return undefined;
+  const { rpcCode, message, dataCode } = (error.cause ?? {}) as Partial<SessionSponsorshipCause>;
+  return rpcCode === REFUSAL_RPC_CODE && dataCode === undefined ? message : undefined;
 }

@@ -281,12 +281,15 @@ function readGrant(value: unknown): SessionGrant | null {
 }
 
 /**
- * Rebuilds the 4-byte permission id of `grant`'s policy for its account and session key with the
- * installed `@zerodev/permissions`: the WebAuthn signer V0.0.4 of the key, Call policy v0.0.4,
- * Timestamp and Gas policies with the pinned paymaster, and `NOT_FOR_VALIDATE_SIG`. No
- * `permissionId` is passed, since one passed in is returned as given.
+ * Rebuilds the permission of `grant`'s policy for its account and session key with the installed
+ * `@zerodev/permissions`: the WebAuthn signer V0.0.4 of the key, Call policy v0.0.4, Timestamp and
+ * Gas policies with the pinned paymaster, and `NOT_FOR_VALIDATE_SIG`. No `permissionId` is passed,
+ * since one passed in is returned as given. Returns `null` for a rule that cannot be encoded.
+ *
+ * Verification reads its 4-byte id and execution its enable data. It reaches no node and signs
+ * nothing: the session key signs an operation in `signSessionUserOperation`.
  */
-async function rebuildPermissionId(grant: SessionGrant): Promise<Hex | null> {
+export async function buildSessionPermission(grant: SessionGrant) {
   const account = getAddress(grant.account);
   const permissions = [];
   for (const rule of grant.policy.rules) {
@@ -304,7 +307,7 @@ async function rebuildPermissionId(grant: SessionGrant): Promise<Hex | null> {
   const x = BigInt(grant.session_pubkey.x);
   const y = BigInt(grant.session_pubkey.y);
   const point = [{ type: "uint256" }, { type: "uint256" }] as const;
-  const validator = await toPermissionValidator(
+  return toPermissionValidator(
     createPublicClient({
       chain: {
         id: grant.chain_id,
@@ -312,14 +315,14 @@ async function rebuildPermissionId(grant: SessionGrant): Promise<Hex | null> {
         nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
         rpcUrls: { default: { http: [] } },
       },
-      // The id is derived offline; nothing here may reach a node.
+      // The permission is rebuilt offline; nothing here may reach a node.
       transport: custom({
-        request: () => Promise.reject(new Error("a permission id is derived offline")),
+        request: () => Promise.reject(new Error("a permission is rebuilt offline")),
       }),
     }),
     {
       // The signer data `toWebAuthnSigner` encodes for a WebAuthn key, with the key hash the
-      // wallet uses, and no signing: rebuilding the id never asks the key to sign.
+      // wallet uses, and no signing: rebuilding the permission never asks the key to sign.
       signer: {
         signerContractAddress: WEBAUTHN_SIGNER_CONTRACT_V0_0_4,
         getSignerData: () =>
@@ -352,7 +355,6 @@ async function rebuildPermissionId(grant: SessionGrant): Promise<Hex | null> {
       flag: PolicyFlags.NOT_FOR_VALIDATE_SIG,
     },
   );
-  return validator.getIdentifier();
 }
 
 /**
@@ -382,7 +384,7 @@ export async function verifySessionGrant(
     return null;
   }
   try {
-    const id = await rebuildPermissionId(grant);
+    const id = (await buildSessionPermission(grant))?.getIdentifier();
     return id && sameHex(id, grant.permission_id) ? grant : null;
   } catch {
     return null;

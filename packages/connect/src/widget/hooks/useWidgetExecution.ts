@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import { createPublicClient, type Address, type Chain, type PublicClient } from "viem";
 
 import type { FluentAnalyticsTrack } from "../../core/analytics";
+import { debugWarn } from "../../core/debugLogger";
 import { createFluentRpcTransport } from "../../core/rpc";
 import type { FluentExternalWalletState } from "../../core/types";
 import {
@@ -19,12 +20,31 @@ import {
 import { createFluentSignApi, type FluentSignatureReview } from "../signRequest";
 import { sendCallsViaExternalWallet } from "../sendCallsViaExternalWallet";
 import type { useFluentZeroDevAccount } from "../zerodevSession";
+import type { SessionKeyOperation } from "./useSessionKeyAuth";
 
 /** Smart-account fields the execution path uses. */
 type SmartAccountForExecution = Pick<
   ReturnType<typeof useFluentZeroDevAccount>,
   "sendCalls" | "smartAccountReady" | "ensureExecutionReady" | "kernel"
 >;
+
+/**
+ * Whether a session key can execute what `options` ask for: silently, paid by the App's
+ * Sponsorship, with estimated gas. What the widget chose without the App, a Gas token or the
+ * person's Quick sign, is not asked: neither applies to a session key.
+ */
+function sessionKeyExecutes(
+  options: FluentBatchOperationExecuteOptions = {},
+  defaultSponsorship?: "auto" | "never",
+): boolean {
+  const { confirmation = "silent", gasPayment, userOperationGas } = options;
+  return (
+    confirmation === "silent" &&
+    (gasPayment?.symbol ?? "ETH") === "ETH" &&
+    (gasPayment?.sponsorship ?? defaultSponsorship) !== "never" &&
+    userOperationGas === undefined
+  );
+}
 
 /**
  * Returns the Widget API (`FluentBatchApi`). `createBatchOp().execute()` sends a Batch operation
@@ -41,6 +61,8 @@ export function useWidgetExecution(params: {
   defaultSigningMode: FluentSigningMode;
   selectedGasPaymentToken: FluentWidgetGasPayment;
   defaultSponsorship?: "auto" | "never";
+  /** The config's `sponsorshipUrl`, which an operation of the App account is sponsored at. */
+  sponsorshipUrl?: string;
   /** Config's `quickSign.whitelistAddresses`, already lowercased by the resolver. */
   quickSignWhitelist?: readonly Address[];
   confirmBatchOperation: (operation: FluentBatchOperationReview) => Promise<void>;
@@ -48,16 +70,16 @@ export function useWidgetExecution(params: {
   refreshBalances: () => void;
   track: FluentAnalyticsTrack;
   /**
-   * With the session key opt-in, the error every signature and Batch operation rejects with
-   * unless the Widget account is an External wallet; `null` with it off.
+   * With the session key opt-in, the error every signature rejects with, and every Batch operation
+   * while `appAccountExecution` is missing, unless the Widget account is an External wallet;
+   * `null` with it off.
    */
   appAccountRefusal?: (() => Promise<Error>) | null;
   /**
-   * With the session key opt-in, the error a Batch operation of the App account rejects with,
-   * given its calls; called inside `execute()` before any await, so a consent window it opens
-   * stays within the person's click. Without it, Batch operations reject as signatures do.
+   * With the session key opt-in, executes a Batch operation of the App account; called inside
+   * `execute()` before any await, so a consent window it opens stays within the person's click.
    */
-  appAccountExecution?: ((calls: FluentBatchOperationInput["calls"]) => Promise<Error>) | null;
+  appAccountExecution?: ((operation: SessionKeyOperation) => Promise<FluentExecuteResult>) | null;
 }): FluentBatchApi {
   const {
     chain,
@@ -68,11 +90,12 @@ export function useWidgetExecution(params: {
     defaultSigningMode,
     selectedGasPaymentToken,
     defaultSponsorship,
+    sponsorshipUrl = "",
     quickSignWhitelist,
     confirmBatchOperation,
     confirmSignature,
     refreshBalances,
-    track,
+    track: trackEvent,
     appAccountRefusal = null,
     appAccountExecution = null,
   } = params;
@@ -81,6 +104,18 @@ export function useWidgetExecution(params: {
   const eoaPublicClient = useMemo<PublicClient>(
     () => createPublicClient({ chain, transport: createFluentRpcTransport(chain) }),
     [chain],
+  );
+
+  // Called once an operation is included: analytics that throw must not cost the App its result.
+  const track = useCallback(
+    (...event: Parameters<FluentAnalyticsTrack>) => {
+      try {
+        trackEvent(...event);
+      } catch (error) {
+        debugWarn("[fluent widget] analytics failed", error);
+      }
+    },
+    [trackEvent],
   );
 
   const sendCalls = useCallback(
@@ -187,10 +222,10 @@ export function useWidgetExecution(params: {
     ],
   );
 
-  // Decided when the API is built, so an operation captured now keeps refusing after the account
-  // changes: nothing it started on the App account reaches a Review, a Signer or a send.
+  // Decided when the API is built, so an operation captured now stays the App account's after the
+  // account changes: nothing it started reaches a Review, the root Signer or an External wallet.
   const refuseAppAccount = widgetAccount.type === "eoa" ? null : appAccountRefusal;
-  const refuseAppExecution = widgetAccount.type === "eoa" ? null : appAccountExecution;
+  const executeAppOperation = widgetAccount.type === "eoa" ? null : appAccountExecution;
   return useMemo<FluentBatchApi>(() => {
     const api: FluentBatchApi = {
       account: widgetAccount,
@@ -203,17 +238,29 @@ export function useWidgetExecution(params: {
     const refuse = async (): Promise<never> => {
       throw await refuseAppAccount();
     };
-    // Not an async function: the refusal starts in the caller's own task, inside its click.
-    const refuseExecution = (calls: FluentBatchOperationInput["calls"]): Promise<never> =>
-      (refuseAppExecution ? refuseAppExecution(calls) : refuseAppAccount()).then((error) => {
-        throw error;
-      });
     return {
       ...api,
-      createBatchOp: (input) => ({
-        ...createBatchOp(input),
-        execute: () => refuseExecution(input.calls),
-      }),
+      createBatchOp: (input) => {
+        const operation = createBatchOp(input);
+        if (!executeAppOperation) return { ...operation, execute: refuse };
+        return {
+          ...operation,
+          // Not an async function: a consent window opens in the caller's own task, its click.
+          execute: (options) =>
+            sessionKeyExecutes(options, defaultSponsorship)
+              ? executeAppOperation({
+                  calls: input.calls,
+                  encodedCalls: operation.encodedCalls,
+                  chain,
+                  sponsorshipUrl,
+                }).then((result) => {
+                  track("wallet_gas_sponsored", { sponsored: result.sponsored });
+                  refreshBalances();
+                  return result;
+                })
+              : refuse(),
+        };
+      },
       signMessage: refuse,
       signTypedData: refuse,
     };
@@ -224,6 +271,11 @@ export function useWidgetExecution(params: {
     createBatchOp,
     signApi,
     refuseAppAccount,
-    refuseAppExecution,
+    executeAppOperation,
+    defaultSponsorship,
+    chain,
+    sponsorshipUrl,
+    track,
+    refreshBalances,
   ]);
 }

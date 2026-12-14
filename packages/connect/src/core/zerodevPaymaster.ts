@@ -7,26 +7,39 @@ import { getEntryPoint } from "@zerodev/sdk/constants";
 import {
   BaseError,
   HttpRequestError,
+  concat,
   encodeFunctionData,
   erc20Abi,
   getAddress,
   http,
   isAddress,
+  numberToHex,
   type Address,
   type Chain,
   type Hash,
   type Hex,
 } from "viem";
-import type { GetPaymasterDataParameters, SmartAccount } from "viem/account-abstraction";
+import {
+  entryPoint07Address,
+  type GetPaymasterDataParameters,
+  type RpcUserOperation,
+  type SmartAccount,
+} from "viem/account-abstraction";
 import {
   fluentTestnet,
   getFluentDefaultWidgetGasTokens,
   isFluentNativeToken,
 } from "@fluent.xyz/connect-sdk";
 
+import { FluentAuthError, toSessionSponsorshipError } from "./authToken";
 import { getFluentZeroDevProjectId } from "./config";
 import { getFluentWidgetNetworkForChainId, type FluentWidgetNetwork } from "./network";
 import { FLUENT_RPC_TIMEOUT_MS } from "./rpc";
+import {
+  readSessionGasLimits,
+  SESSION_GAS_FIELDS,
+  type SessionGasLimits,
+} from "./sessionExecutionGas";
 
 export const FLUENT_ZERODEV_ERC20_PAYMASTER_QUERY = "selfFunded=true";
 
@@ -154,6 +167,113 @@ export function createFluentZeroDevSponsoredPaymaster(params: {
         userOperation: withoutChainMetadata(userOperation),
       }),
   };
+}
+
+/** What the App's Sponsorship approved: the five final gas limits and its paymaster's data. */
+export type SessionSponsorship = SessionGasLimits & { paymaster: Address; paymasterData: Hex };
+
+/**
+ * The stand-in for the paymaster's data while a session key operation is estimated: the sponsoring
+ * mode, no time window, and a signature the paymaster's own `ecrecover` accepts the form of
+ * (a recoverable r, a low s, v = 28), since the bundler runs the paymaster.
+ */
+export const SESSION_PAYMASTER_DATA_STUB: Hex = concat([
+  "0x01",
+  numberToHex(0, { size: 12 }),
+  `0x${"f".repeat(31)}${"0".repeat(33)}`,
+  `0x7${"a".repeat(63)}`,
+  "0x1c",
+]);
+
+let sessionSponsorshipRequests = 0;
+
+/**
+ * Asks the App's Sponsorship to pay for one session key operation, once, and returns what it
+ * approved. Unlike `createFluentZeroDevSponsoredPaymaster` it checks the whole answer: the request
+ * it answers, the seven fields and their widths, and that the paymaster is `paymaster`, the one
+ * the Session grant pins.
+ *
+ * @throws `FluentAuthError` with the `code` `toSessionSponsorshipError` gives a refusal, and
+ * `request_failed` when nothing answers or the approval does not read.
+ */
+export async function requestSessionSponsorship(params: {
+  sponsorshipUrl: string;
+  appId: string;
+  /** The App account's Auth token. */
+  authToken: string;
+  chainId: number;
+  userOperation: Partial<RpcUserOperation<"0.7">>;
+  paymaster: Address;
+}): Promise<SessionSponsorship> {
+  sessionSponsorshipRequests += 1;
+  const requestId = sessionSponsorshipRequests;
+  let response: Response;
+  let body: unknown;
+  try {
+    response = await fetch(createFluentSponsorshipRpcUrl(params), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${params.authToken}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: requestId,
+        method: "zd_sponsorUserOperation",
+        params: [
+          {
+            chainId: params.chainId,
+            entryPointAddress: entryPoint07Address,
+            userOp: params.userOperation,
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(FLUENT_RPC_TIMEOUT_MS),
+    });
+    const text = await response.text();
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  } catch {
+    // The failure's own text may name the URL; what the App needs is that nothing answered.
+    const error = new FluentAuthError(
+      "request_failed",
+      "The App's Sponsorship could not be reached.",
+    );
+    error.cause = { requestId };
+    throw error;
+  }
+  // Safe: read field by field below, and anything that is not such an answer is refused.
+  const answer = (typeof body === "object" ? body : null) as {
+    jsonrpc?: unknown;
+    id?: unknown;
+    result?: { paymaster?: unknown; paymasterData?: unknown };
+  } | null;
+  const answered = response.status === 200 && answer?.jsonrpc === "2.0" && answer.id === requestId;
+  const limits =
+    answered && !("error" in answer)
+      ? readSessionGasLimits(answer.result, SESSION_GAS_FIELDS)
+      : null;
+  const { paymaster, paymasterData } = answer?.result ?? {};
+  if (
+    !limits ||
+    typeof paymaster !== "string" ||
+    paymaster.toLowerCase() !== params.paymaster.toLowerCase() ||
+    typeof paymasterData !== "string" ||
+    paymasterData.length !== SESSION_PAYMASTER_DATA_STUB.length ||
+    !/^0x[0-9a-f]+$/i.test(paymasterData)
+  ) {
+    throw toSessionSponsorshipError({
+      status: response.status,
+      // What is not a JSON-RPC answer to this very request says nothing about it.
+      body: response.status === 200 && !answered ? null : body,
+      requestId,
+      retryAfter: response.headers.get("retry-after"),
+    });
+  }
+  return { ...limits, paymaster: params.paymaster, paymasterData: paymasterData as Hex };
 }
 
 export function resolveFluentZeroDevErc20PaymasterToken(
