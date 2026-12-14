@@ -7,7 +7,10 @@
  *
  * Fakes:
  * - the JSON-RPC endpoints of both chains, a `viem@2.52.0` `custom()` transport answering the
- *   wallet's code and balance, the token's ERC-20 reads and the gateway's mapping reads;
+ *   wallet's code and balance, the token's ERC-20 reads, the gateway's mapping reads and the
+ *   receipt of a transaction sent;
+ * - Fluent's own RPC endpoint, which the form reads the arrival from over `fetch`: the balance
+ *   of the bridged token;
  * - the wallet, `mock` of `@wagmi/core@2.22.1`, connected on the source chain, whose
  *   `eth_sendTransaction` leaves through `fetch`, where it is recorded;
  * - `fetch`, also for the price reads and the Order deposit probe the form starts;
@@ -51,6 +54,28 @@ const gateway = mainnetRoute.erc20Gateway;
 
 /** What the token at `TOKEN` calls itself; a test renames it. */
 let tokenSymbol = "USDT";
+/** How much of `TOKEN` the gateway may already move for the wallet. */
+let allowance = 0n;
+/** How much of the bridged token the Fluent ID holds on Fluent. */
+let bridgedBalance = 0n;
+
+/** The receipt of whatever the wallet sent: mined, and not reverted. */
+const RECEIPT = {
+  transactionHash: APPROVAL_HASH,
+  transactionIndex: "0x0",
+  blockHash: `0x${"cd".repeat(32)}`,
+  blockNumber: "0x1",
+  from: WALLET,
+  to: null,
+  contractAddress: null,
+  cumulativeGasUsed: "0x5208",
+  gasUsed: "0x5208",
+  effectiveGasPrice: "0x1",
+  logs: [],
+  logsBloom: `0x${"00".repeat(256)}`,
+  status: "0x1",
+  type: "0x2",
+};
 
 const word = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`;
 
@@ -76,8 +101,8 @@ function contractRead({ to, data }: { to: Address; data: Hex }): Hex | string {
     if (functionName === "decimals") {
       return encodeFunctionResult({ abi: erc20Abi, functionName, result: 6 });
     }
-    // A thousand of the token held, and nothing approved.
-    return word(functionName === "balanceOf" ? 1_000_000_000n : 0n);
+    // A thousand of the token held.
+    return word(functionName === "balanceOf" ? 1_000_000_000n : allowance);
   }
   if (to.toLowerCase() === NOT_A_TOKEN.toLowerCase()) throw new Error("execution reverted");
   // The bridge's message fee.
@@ -93,6 +118,8 @@ function widgetConfig(): Config {
         if (method === "eth_getCode") return "0x";
         if (method === "eth_getBalance") return word(10n ** 18n);
         if (method === "eth_call") return contractRead((params as [{ to: Address; data: Hex }])[0]);
+        if (method === "eth_blockNumber") return "0x2";
+        if (method === "eth_getTransactionReceipt") return RECEIPT;
         throw new Error(`${method} is not answered in this test`);
       },
     },
@@ -111,7 +138,7 @@ function widgetConfig(): Config {
  * Renders the form for a Fluent ID and then connects `WALLET` on the source chain:
  * `WagmiProvider` drops the connections a config holds when it mounts without reconnecting.
  */
-async function renderForm() {
+async function renderForm(onTokenArrived?: Parameters<typeof BridgeForm>[0]["onTokenArrived"]) {
   const config = widgetConfig();
   render(
     <WagmiProvider config={config} reconnectOnMount={false}>
@@ -124,6 +151,7 @@ async function renderForm() {
             network="mainnet"
             recipient={FLUENT_ID}
             onOpenPortal={vi.fn()}
+            onTokenArrived={onTokenArrived}
           />
         </BridgeWalletPicker>
       </QueryClientProvider>
@@ -153,6 +181,8 @@ let sent: { to: Address; data: Hex }[] = [];
 
 beforeEach(() => {
   tokenSymbol = "USDT";
+  allowance = 0n;
+  bridgedBalance = 0n;
   sent = [];
   localStorage.clear();
   vi.stubGlobal(
@@ -169,12 +199,19 @@ beforeEach(() => {
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
+      if (request.method === "eth_call") {
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: request.id, result: word(bridgedBalance) }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
       return new Response("{}", { status: 200 });
     }),
   );
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -273,5 +310,47 @@ describe("BridgeForm with an Unverified token", () => {
     // The Receive side is a chip, not the list a Two-step deposit is picked from.
     expect(screen.queryByRole("button", { name: "Token to receive on Fluent" })).toBeNull();
     expect(screen.getByText(/USDnr is not a token Fluent lists/)).toBeTruthy();
+  });
+
+  it("reports the bridged token once the Deposit has arrived, and reports it once", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    allowance = 1_000_000_000n;
+    const onTokenArrived = vi.fn();
+    await renderForm(onTokenArrived);
+    await pickToken();
+    // With the callback the form no longer asks the person to add the token themselves.
+    expect(screen.getByText(/which your token list shows once it arrives\./)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
+      target: { value: "25" },
+    });
+    const deposit = await screen.findByRole("button", { name: /^Deposit to / });
+    await vi.waitFor(() => expect((deposit as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(deposit);
+    });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(decodeFunctionData({ abi: erc20GatewayAbi, data: sent[0]?.data ?? "0x" })).toMatchObject(
+      { functionName: "sendTokens", args: [TOKEN, FLUENT_ID, 25_000_000n] },
+    );
+    expect(await screen.findByText("Funds on the way")).toBeTruthy();
+    expect(onTokenArrived).not.toHaveBeenCalled();
+
+    bridgedBalance = 25_000_000n;
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+
+    expect(await screen.findByText("Success")).toBeTruthy();
+    expect(onTokenArrived).toHaveBeenCalledTimes(1);
+    expect(onTokenArrived).toHaveBeenCalledWith({
+      chainId: route.destination.id,
+      address: PEGGED,
+    });
+  });
+
+  it("still asks the person to add the token where nothing keeps it for them", async () => {
+    await renderForm();
+    await pickToken();
+
+    expect(screen.getByText(/which your token list shows once you add it there\./)).toBeTruthy();
   });
 });

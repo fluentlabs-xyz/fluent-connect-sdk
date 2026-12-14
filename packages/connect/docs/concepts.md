@@ -197,8 +197,12 @@ picked and deposited over the canonical bridge: an **Unverified token**.
   sent.
 - **It arrives as the gateway's token on Fluent.** That is the pegged token the
   gateway deploys for it, or the original where the token was bridged from
-  Fluent. The widget lists its balance once the user adds that address as a User
-  token; until then the deposit is on the account but not in the token list.
+  Fluent. Once the Deposit has arrived the widget keeps that token as a User
+  token, under the symbol, name and decimals its contract on Fluent answers, and
+  the token list shows its balance. This happens while the Bridge page that sent
+  the Deposit is still open; a user who left it before the arrival adds the
+  address as a User token themselves, and the user can remove the token as any
+  other User token.
 - **The way back is the Portal.** The Withdrawal form carries ETH, BLEND and
   USDnr alone.
 - **The pick is remembered in `localStorage`.** The last 12 are kept per network

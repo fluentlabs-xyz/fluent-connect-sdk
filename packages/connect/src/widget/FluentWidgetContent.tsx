@@ -9,7 +9,7 @@ import {
   usePrivy,
   useUser,
 } from "./privyAdapter";
-import type { Hash } from "viem";
+import { createPublicClient, type Address, type Hash } from "viem";
 import {
   createFluentConnectForWidget,
   FLUENT_CONNECT_DEFAULT_SILENT_SIGNING,
@@ -50,6 +50,8 @@ import {
   writeStoredValue,
 } from "../core/browserStorage";
 import { FluentAuthError } from "../core/authToken";
+import { createFluentRpcTransport } from "../core/rpc";
+import { keepArrivedToken } from "./arrivedToken";
 import type { FluentAccountType } from "./batchOperation";
 import {
   clearLinkXMarker,
@@ -1869,6 +1871,24 @@ export function FluentWidgetContent({
     setGasPaymentToken,
   });
 
+  // The bridged token of an arrived Deposit of an Unverified token joins the person's User
+  // tokens, so the token list shows its balance at once.
+  const addArrivedToken = useCallback(
+    (token: { chainId: number; address: Address }) => {
+      const client = createPublicClient({ chain, transport: createFluentRpcTransport(chain) });
+      void keepArrivedToken({ store: userTokenStore, client, token }).then((result) => {
+        if (result.status === "added" || result.status === "already-present") {
+          refreshBalances();
+          return;
+        }
+        // The Deposit itself arrived: the token is only missing from the list, where the person
+        // can still add it by its address.
+        debugWarn("[fluent widget] could not keep the arrived token as a User token", result);
+      });
+    },
+    [chain, userTokenStore, refreshBalances],
+  );
+
   // Hands the ZeroDev hook what it could not be given at construction. Only a Fluent ID ends up
   // with a token here; the resolver in `core/sponsoredClient` decides that from `accountType`
   // and from what the exchange answers.
@@ -2037,6 +2057,7 @@ export function FluentWidgetContent({
             withdrawal={withdrawal}
             swap={swap}
             onDepositSent={addSentDeposit}
+            onTokenArrived={addArrivedToken}
             onGoHome={onClose}
           />
         </div>
@@ -2066,6 +2087,7 @@ export function FluentWidgetContent({
       withdrawal,
       swap,
       addSentDeposit,
+      addArrivedToken,
       requestDisconnect,
       hasConnectedAccount,
       status,
@@ -2207,6 +2229,7 @@ export function FluentWidgetContent({
                 withdrawal={withdrawal}
                 swap={swap}
                 onDepositSent={addSentDeposit}
+                onTokenArrived={addArrivedToken}
                 onGoHome={() => setWalletMenuTab("home")}
               />
             )}

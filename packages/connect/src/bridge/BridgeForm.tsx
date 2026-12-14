@@ -1,7 +1,7 @@
 import { fluentTokenIdentity, type FluentTokenDefinition } from "@fluent.xyz/connect-sdk";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatUnits, isAddress } from "viem";
 import type { Address, Hash } from "viem";
 import { usePublicClient } from "wagmi";
@@ -525,6 +525,7 @@ export function BridgeForm({
   onOpenPortal,
   depositSwap,
   onDepositSent,
+  onTokenArrived,
   onGoHome,
   header,
 }: {
@@ -548,6 +549,12 @@ export function BridgeForm({
    * can be listed while this page, which follows it, may already be gone.
    */
   onDepositSent?: (deposit: SentBridgeDeposit) => void;
+  /**
+   * Told once of each Deposit of an Unverified token that arrived while this form followed it,
+   * with the Token identity it arrived as on Fluent, so that token can be kept as a User
+   * token. Without it the form says the person adds the token to their list themselves.
+   */
+  onTokenArrived?: (token: { chainId: number; address: Address }) => void;
   /** Leaves the Bridge page for the wallet menu's Home; without it no such button shows. */
   onGoHome?: () => void;
   /**
@@ -590,6 +597,16 @@ export function BridgeForm({
     },
   });
   const { form, state, deliveredToken } = bridge;
+  // The Deposit whose arrival was last reported, so a new `onTokenArrived` does not report it
+  // again.
+  const reportedArrival = useRef<Hash | undefined>(undefined);
+  const arrivedHash = state.phase === "settled" ? state.hash : undefined;
+  useEffect(() => {
+    if (!arrivedHash || !unverified || !onTokenArrived) return;
+    if (reportedArrival.current === arrivedHash) return;
+    reportedArrival.current = arrivedHash;
+    onTokenArrived({ chainId: route.destination.id, address: unverified.l2Address });
+  }, [arrivedHash, unverified, onTokenArrived, route.destination.id]);
   // What to end up with on Fluent. Undefined is "whatever the bridge delivers",
   // so a Send token change cannot leave a stale swap target behind.
   const [receiveSymbol, setReceiveSymbol] = useState<string | undefined>(undefined);
@@ -1140,8 +1157,8 @@ export function BridgeForm({
               {`${unverified.symbol} is not a token Fluent lists, and any token can carry any ` +
                 `name: check its address, ${formatAddress(unverified.l1Address)}, before you ` +
                 `deposit. It arrives on ${route.destination.name} as the bridged token ` +
-                `${formatAddress(unverified.l2Address)}, which your token list shows once you ` +
-                "add it there."}
+                `${formatAddress(unverified.l2Address)}, which your token list shows ` +
+                (onTokenArrived ? "once it arrives." : "once you add it there.")}
             </span>
           ) : isSwap && !bridge.routeLoading ? (
             <span className="text-xs text-foreground/60">

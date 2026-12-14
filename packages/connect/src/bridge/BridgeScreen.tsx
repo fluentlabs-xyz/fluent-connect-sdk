@@ -83,6 +83,7 @@ export function BridgeScreen({
   withdrawal,
   swap,
   onDepositSent,
+  onTokenArrived,
   onGoHome,
 }: {
   config: FluentWidgetConfig;
@@ -109,6 +110,8 @@ export function BridgeScreen({
   swap?: FluentSwap;
   /** Told of every Deposit signed here that no Two-step deposit takes over. */
   onDepositSent?: (deposit: SentBridgeDeposit) => void;
+  /** Told of the bridged token each Deposit of an Unverified token arrived as. */
+  onTokenArrived?: (token: { chainId: number; address: Address }) => void;
   /** Leaves the Bridge page for the wallet menu's Home. */
   onGoHome?: () => void;
 }) {
@@ -196,6 +199,7 @@ export function BridgeScreen({
               onOpenPortal={openPortal}
               depositSwap={depositSwap}
               onDepositSent={onDepositSent}
+              onTokenArrived={onTokenArrived}
               onGoHome={onGoHome}
               header={directionSwitch}
             />
