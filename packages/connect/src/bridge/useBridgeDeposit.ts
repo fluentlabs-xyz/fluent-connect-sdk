@@ -290,7 +290,13 @@ export function useBridgeDeposit({
    * this hook then follows it no further and goes back to an empty form, which is
    * how a Two-step deposit moves to the swap leg's owner above the drawer.
    */
-  onSubmitted?: (deposit: { hash: Hash; sender: Address; delivered: bigint }) => boolean;
+  onSubmitted?: (deposit: {
+    hash: Hash;
+    sender: Address;
+    /** The address on Fluent the Deposit is credited to. */
+    recipient: Address;
+    delivered: bigint;
+  }) => boolean;
 }): UseBridgeDeposit {
   // Read at the signature, not at the press: the form's choice may change in between.
   const onSubmittedRef = useRef(onSubmitted);
@@ -506,6 +512,10 @@ export function useBridgeDeposit({
   // watching the destination does not depend on which chain the shared wallet
   // happens to sit on.
   const relayBaseline = useRef<bigint | undefined>(undefined);
+  // A press being worked on. The form leaves `idle` only after the first read, so a second
+  // press in that gap would send a second Deposit; a state update that press has not seen yet
+  // cannot stop it, and this can.
+  const submitting = useRef(false);
   // Whom the Deposit in flight is credited to, fixed when it is submitted: `recipient` is the
   // form's, and becomes another account when a Fluent ID signs in before the funds land.
   const depositRecipient = useRef<Address | undefined>(undefined);
@@ -630,6 +640,8 @@ export function useBridgeDeposit({
       "fluent-bridge-gas",
       route.source.id,
       deliveredToken.symbol,
+      // Two Unverified tokens may share a symbol.
+      deliveredToken.l1Address?.toLowerCase(),
       address,
       recipient,
       amountWei?.toString(),
@@ -842,6 +854,7 @@ export function useBridgeDeposit({
   const submit = useCallback(() => {
     if (!recipient || !address || amountWei === undefined || fee === undefined) return;
     if (!publicClient) return;
+    if (submitting.current) return;
 
     relayBaseline.current = undefined;
     depositRecipient.current = recipient;
@@ -908,7 +921,14 @@ export function useBridgeDeposit({
               })),
           });
 
-          if (onSubmittedRef.current?.({ hash, sender: address, delivered: quote.amountOut })) {
+          if (
+            onSubmittedRef.current?.({
+              hash,
+              sender: address,
+              recipient,
+              delivered: quote.amountOut,
+            })
+          ) {
             relayBaseline.current = undefined;
             setState({ phase: "idle", slow: false });
             setAmount("");
@@ -967,6 +987,7 @@ export function useBridgeDeposit({
       }
     };
 
+    submitting.current = true;
     void (async () => {
       try {
         // What the bridge leg carries: the typed amount, or whatever the swap produced.
@@ -1058,7 +1079,14 @@ export function useBridgeDeposit({
               });
         }
 
-        if (onSubmittedRef.current?.({ hash, sender: address, delivered: bridgeAmount })) {
+        if (
+          onSubmittedRef.current?.({
+            hash,
+            sender: address,
+            recipient,
+            delivered: bridgeAmount,
+          })
+        ) {
           relayBaseline.current = undefined;
           setState({ phase: "idle", slow: false });
           setAmount("");
@@ -1067,6 +1095,8 @@ export function useBridgeDeposit({
         setState((s) => ({ ...s, phase: "submitted", hash, stepLabel: undefined }));
       } catch (error) {
         fail(error, "The deposit could not be sent");
+      } finally {
+        submitting.current = false;
       }
     })();
   }, [

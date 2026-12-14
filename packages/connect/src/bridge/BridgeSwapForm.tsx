@@ -184,15 +184,17 @@ export function BridgeSwapForm({
     query: { enabled: !sellsNative && Boolean(sender && sellToken?.address) },
   });
   // A swap that was sent took its amount and its gas out of these balances: the form a person
-  // returns to for another one must not offer what has already left.
+  // returns to for another one must not offer what has already left. Read again whenever the
+  // swap moves on, and not only once it is known to be mined: one that was sent and never
+  // confirmed, or that failed after it was sent, may have taken them as well.
   const queryClient = useQueryClient();
-  const sentHash = state.phase === "settled" ? state.hash : undefined;
   const balanceKeys = useRef([ethBalanceKey, tokenBalanceKey]);
   balanceKeys.current = [ethBalanceKey, tokenBalanceKey];
+  const swapPhase = state.phase;
   useEffect(() => {
-    if (!sentHash) return;
+    if (swapPhase === "swapping") return;
     for (const queryKey of balanceKeys.current) void queryClient.invalidateQueries({ queryKey });
-  }, [queryClient, sentHash]);
+  }, [queryClient, swapPhase]);
   // Where no Review unmounted the form, it is still holding the amount that was just sold.
   const finished = state.phase === "settled" || state.phase === "unconfirmed";
   useEffect(() => {

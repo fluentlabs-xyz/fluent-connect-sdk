@@ -76,11 +76,11 @@ function ethereum(token: Erc20, origin: Address = zeroAddress, pegged: Address =
   return createPublicClient({ chain: route.source, transport: once }) as PublicClient;
 }
 
-/** A client of an Ethereum endpoint that cannot be reached. */
-function unreachableEthereum() {
+/** A client of an Ethereum endpoint that fails every read with `failure`. */
+function failingEthereum(failure: () => Error) {
   const transport = custom({
     async request() {
-      throw new HttpRequestError({ url: "https://ethereum.invalid", status: 503 });
+      throw failure();
     },
   });
   const once = (options: Parameters<typeof transport>[0]) =>
@@ -161,7 +161,62 @@ describe("lookUpUnverifiedToken", () => {
   });
 
   it("throws where Ethereum cannot be reached, and does not call the address no token", async () => {
-    await expect(lookUp(unreachableEthereum())).rejects.toThrow();
+    const unreachable = failingEthereum(
+      () => new HttpRequestError({ url: "https://ethereum.invalid", status: 503 }),
+    );
+
+    await expect(lookUp(unreachable)).rejects.toThrow();
+  });
+
+  it("throws where the node answers that it limits its callers", async () => {
+    const limited = failingEthereum(() =>
+      Object.assign(new Error("rate limit exceeded"), { code: -32005 }),
+    );
+
+    await expect(lookUp(limited)).rejects.toThrow();
+  });
+
+  it("throws where the node fails inside, which is not the contract refusing the read", async () => {
+    const failing = failingEthereum(() =>
+      Object.assign(new Error("Internal error"), { code: -32603 }),
+    );
+
+    await expect(lookUp(failing)).rejects.toThrow();
+  });
+
+  it("finds no token where a node reports the revert as an internal error", async () => {
+    const reverting = failingEthereum(() =>
+      Object.assign(new Error("execution reverted"), { code: -32603 }),
+    );
+
+    expect(await lookUp(reverting)).toEqual({ kind: "none" });
+  });
+
+  it("reads an address typed all in capitals as the same address", async () => {
+    const typed = `0x${TOKEN.slice(2).toUpperCase()}` as Address;
+
+    const found = await lookUp(
+      ethereum({ symbol: "USDT", decimals: 6, name: "Tether USD" }),
+      typed,
+    );
+
+    expect(found).toMatchObject({ kind: "unverified", token: { l1Address: TOKEN } });
+  });
+
+  it("answers unsupported for WETH, which has a gateway of its own", async () => {
+    const weth = getAddress("0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2");
+
+    expect(await lookUp(ethereum({ symbol: "WETH", decimals: 18 }), weth)).toEqual({
+      kind: "unsupported",
+    });
+  });
+
+  it("drops the characters that turn a row's text around or hide in it", async () => {
+    const found = await lookUp(
+      ethereum({ symbol: "US\u200bDT", decimals: 6, name: "Tether USD\u202e" }),
+    );
+
+    expect(found).toMatchObject({ token: { symbol: "USDT", name: "Tether USD" } });
   });
 
   it("answers none on a route without an ERC-20 gateway", async () => {

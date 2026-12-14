@@ -198,7 +198,7 @@ export function BridgeWithdrawForm({
   onGoHome?: () => void;
   /**
    * Drawn above the form while it is the form on screen, and not above a token list or a
-   * status: the Bridge page's switch between a Deposit and a Withdrawal.
+   * status: the Bridge page's switch between its forms.
    */
   header?: ReactNode;
 }) {

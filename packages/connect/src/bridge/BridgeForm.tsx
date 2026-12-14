@@ -527,7 +527,6 @@ export function BridgeForm({
   onOpenPortal,
   depositSwap,
   onDepositSent,
-  onTokenArrived,
   onGoHome,
   header,
 }: {
@@ -548,20 +547,16 @@ export function BridgeForm({
   depositSwap?: FluentDepositSwap;
   /**
    * Told of every Deposit signed here that no Two-step deposit takes over, so it
-   * can be listed while this page, which follows it, may already be gone.
+   * can be listed while this page, which follows it, may already be gone. A Deposit of an
+   * Unverified token says what it arrives as, and whoever is told keeps that token as a User
+   * token once it has arrived: without this the form says the person adds it themselves.
    */
   onDepositSent?: (deposit: SentBridgeDeposit) => void;
-  /**
-   * Told once of each Deposit of an Unverified token that arrived while this form followed it,
-   * with the Token identity it arrived as on Fluent, so that token can be kept as a User
-   * token. Without it the form says the person adds the token to their list themselves.
-   */
-  onTokenArrived?: (token: { chainId: number; address: Address }) => void;
   /** Leaves the Bridge page for the wallet menu's Home; without it no such button shows. */
   onGoHome?: () => void;
   /**
    * Drawn above the form while it is the form on screen, and not above a token list or a
-   * status: the Bridge page's switch between a Deposit and a Withdrawal.
+   * status: the Bridge page's switch between its forms.
    */
   header?: ReactNode;
 }) {
@@ -587,11 +582,21 @@ export function BridgeForm({
     token,
     onSubmitted: (deposit) => {
       if (handOver.current?.(deposit)) return true;
+      const delivered = bridge.deliveredToken;
       onDepositSent?.({
         sentTxHash: deposit.hash,
         sender: deposit.sender,
         tokenSymbol: bridge.deliveredToken.symbol,
-        ...(bridge.deliveredToken.unverified ? { unverified: true as const } : {}),
+        ...(delivered.unverified && delivered.l2Address
+          ? {
+              unverified: true as const,
+              arrivesAs: {
+                chainId: route.destination.id,
+                address: delivered.l2Address,
+                holder: deposit.recipient,
+              },
+            }
+          : {}),
         amount: deposit.delivered,
         decimals: bridge.deliveredToken.decimals,
         sentAt: new Date().toISOString(),
@@ -600,16 +605,6 @@ export function BridgeForm({
     },
   });
   const { form, state, deliveredToken } = bridge;
-  // The Deposit whose arrival was last reported, so a new `onTokenArrived` does not report it
-  // again.
-  const reportedArrival = useRef<Hash | undefined>(undefined);
-  const arrivedHash = state.phase === "settled" ? state.hash : undefined;
-  useEffect(() => {
-    if (!arrivedHash || !unverified || !onTokenArrived) return;
-    if (reportedArrival.current === arrivedHash) return;
-    reportedArrival.current = arrivedHash;
-    onTokenArrived({ chainId: route.destination.id, address: unverified.l2Address });
-  }, [arrivedHash, unverified, onTokenArrived, route.destination.id]);
   // What to end up with on Fluent. Undefined is "whatever the bridge delivers",
   // so a Send token change cannot leave a stale swap target behind.
   const [receiveSymbol, setReceiveSymbol] = useState<string | undefined>(undefined);
@@ -661,6 +656,7 @@ export function BridgeForm({
       setStoredUnverified(storeUnverifiedToken(network, recheckData.token));
       return;
     }
+    // Listed by now, sent through a gateway of its own, or no token at all.
     setUnverified(undefined);
     setStoredUnverified(forgetUnverifiedToken(network, unverified.l1Address));
     if (recheckData.kind === "listed") setSymbol(recheckData.symbol);
@@ -824,12 +820,19 @@ export function BridgeForm({
             title: "The token could not be looked up",
             detail: `${route.source.name} did not answer. Try again in a moment.`,
           }
-        : lookup.data
+        : lookup.data?.kind === "unsupported"
           ? {
-              title: "No token found",
-              detail: `No ERC-20 token the bridge carries answers at this address on ${route.source.name}.`,
+              title: "This token is not deposited here",
+              detail:
+                "It crosses the bridge through a gateway of its own. Deposit ETH, or use the " +
+                "Fluent Portal for it.",
             }
-          : { title: "Looking up the token…" };
+          : lookup.data
+            ? {
+                title: "No token found",
+                detail: `No ERC-20 token the bridge carries answers at this address on ${route.source.name}.`,
+              }
+            : { title: "Looking up the token…" };
     return (
       <BridgeTokenPicker
         options={[...listedOptions, ...unverifiedOptions]}
@@ -1194,17 +1197,29 @@ export function BridgeForm({
             <span className="text-xs text-foreground/60">
               {unverifiedCheckFailed
                 ? `The token at ${formatAddress(unverified.l1Address)} could not be checked: ` +
-                  `${route.source.name} did not answer. It cannot be deposited until it is.`
+                  `${route.source.name} did not answer. It cannot be deposited until it is. `
                 : `Checking the token at ${formatAddress(unverified.l1Address)} on ` +
                   `${route.source.name}…`}
+              {unverifiedCheckFailed ? (
+                <button
+                  type="button"
+                  className="font-medium text-foreground/80 underline hover:text-foreground"
+                  onClick={() => void lookup.refetch()}
+                >
+                  Check again
+                </button>
+              ) : null}
             </span>
           ) : unverified ? (
             <span className="text-xs text-foreground/60">
               {`${unverified.symbol} is not a token Fluent lists, and any token can carry any ` +
                 `name: check its address, ${formatAddress(unverified.l1Address)}, before you ` +
                 `deposit. It arrives on ${route.destination.name} as the bridged token ` +
-                `${formatAddress(unverified.l2Address)}, which your token list shows ` +
-                (onTokenArrived ? "once it arrives." : "once you add it there.")}
+                `${formatAddress(unverified.l2Address)}, which ` +
+                (onDepositSent
+                  ? "is added to your token list when it arrives, while this page stays open " +
+                    "in your browser."
+                  : "your token list shows once you add it there.")}
             </span>
           ) : isSwap && !bridge.routeLoading ? (
             <span className="text-xs text-foreground/60">

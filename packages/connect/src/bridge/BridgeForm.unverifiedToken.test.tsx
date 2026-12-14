@@ -158,7 +158,7 @@ function widgetConfig(): Config {
  * Renders the form for a Fluent ID and then connects `WALLET` on the source chain:
  * `WagmiProvider` drops the connections a config holds when it mounts without reconnecting.
  */
-async function renderForm(onTokenArrived?: Parameters<typeof BridgeForm>[0]["onTokenArrived"]) {
+async function renderForm(onDepositSent?: Parameters<typeof BridgeForm>[0]["onDepositSent"]) {
   const config = widgetConfig();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -170,7 +170,7 @@ async function renderForm(onTokenArrived?: Parameters<typeof BridgeForm>[0]["onT
             network="mainnet"
             recipient={FLUENT_ID}
             onOpenPortal={vi.fn()}
-            onTokenArrived={onTokenArrived}
+            onDepositSent={onDepositSent}
           />
         </BridgeWalletPicker>
       </QueryClientProvider>
@@ -331,8 +331,12 @@ describe("BridgeForm with an Unverified token", () => {
     });
 
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    // Long enough for a second approval to have been asked for, had one been coming.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    // The approval is over once its button is back: a second one would have been sent by then.
+    await vi.waitFor(() =>
+      expect(screen.getByRole("button", { name: "Approve USDT" }).textContent).not.toContain(
+        "Approving",
+      ),
+    );
     expect(sent.map(({ data }) => decodeFunctionData({ abi: erc20Abi, data }).args)).toEqual([
       [gateway, 25_000_000n],
     ]);
@@ -375,6 +379,22 @@ describe("BridgeForm with an Unverified token", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.textContent).toContain("BLEND");
     expect(rows[0]?.textContent).not.toContain("unverified");
+  });
+
+  it("finds the token for its address typed all in capitals", async () => {
+    await renderForm();
+    search(`0x${TOKEN.slice(2).toUpperCase()}`);
+
+    const row = await screen.findByRole("option", { name: /USDT/ });
+    expect(row.textContent).toContain("unverified");
+  });
+
+  it("offers no deposit of a token that has a gateway of its own", async () => {
+    await renderForm();
+    search("0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2");
+
+    expect(await screen.findByText("This token is not deposited here")).toBeTruthy();
+    expect(screen.queryByRole("option")).toBeNull();
   });
 
   it("says so when no ERC-20 answers at the address", async () => {
@@ -451,6 +471,15 @@ describe("BridgeForm with an Unverified token", () => {
     const deposit = screen.getByRole("button", { name: /^Deposit to / });
     expect((deposit as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText(/arrives on .+ as the bridged token/)).toBeNull();
+
+    // Ethereum answers again, and the person asks once more.
+    gatewayDown = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+
+    expect(
+      await screen.findByText(/arrives on .+ as the bridged token 0x272D\.\.\.d008/),
+    ).toBeTruthy();
+    await vi.waitFor(() => expect((deposit as HTMLButtonElement).disabled).toBe(false));
   });
 
   it("returns to a listed token when one is picked after it", async () => {
@@ -479,14 +508,15 @@ describe("BridgeForm with an Unverified token", () => {
     expect(screen.getByText(/USDnr is not a token Fluent lists/)).toBeTruthy();
   });
 
-  it("reports the bridged token once the Deposit has arrived, and reports it once", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("reports where the Deposit arrives and who is credited, once it is signed", async () => {
     allowance = 1_000_000_000n;
-    const onTokenArrived = vi.fn();
-    await renderForm(onTokenArrived);
+    const onDepositSent = vi.fn();
+    await renderForm(onDepositSent);
     await pickToken();
-    // With the callback the form no longer asks the person to add the token themselves.
-    expect(screen.getByText(/which your token list shows once it arrives\./)).toBeTruthy();
+    // Told of the Deposit, whoever mounts the form keeps the arrived token for the person.
+    expect(
+      screen.getByText(/which is added to your token list when it arrives, while this page stays/),
+    ).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
       target: { value: "25" },
@@ -496,29 +526,43 @@ describe("BridgeForm with an Unverified token", () => {
     await act(async () => {
       fireEvent.click(deposit);
     });
+
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(decodeFunctionData({ abi: erc20GatewayAbi, data: sent[0]?.data ?? "0x" })).toMatchObject(
       { functionName: "sendTokens", args: [TOKEN, FLUENT_ID, 25_000_000n] },
     );
-    expect(await screen.findByText("Funds on the way")).toBeTruthy();
-    expect(onTokenArrived).not.toHaveBeenCalled();
-
-    bridgedBalance = 25_000_000n;
-    await act(() => vi.advanceTimersByTimeAsync(5_000));
-
-    expect(await screen.findByText("Success")).toBeTruthy();
-    expect(onTokenArrived).toHaveBeenCalledTimes(1);
-    expect(onTokenArrived).toHaveBeenCalledWith({
-      chainId: route.destination.id,
-      address: PEGGED,
+    await vi.waitFor(() => expect(onDepositSent).toHaveBeenCalledTimes(1));
+    expect(onDepositSent.mock.calls[0]?.[0]).toMatchObject({
+      tokenSymbol: "USDT",
+      unverified: true,
+      amount: 25_000_000n,
+      arrivesAs: { chainId: route.destination.id, address: PEGGED, holder: FLUENT_ID },
     });
+  });
+
+  it("sends one Deposit for two presses in a row", async () => {
+    allowance = 1_000_000_000n;
+    await renderForm();
+    await pickToken();
+    fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
+      target: { value: "25" },
+    });
+    const deposit = await screen.findByRole("button", { name: /^Deposit to / });
+    await vi.waitFor(() => expect((deposit as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(deposit);
+      fireEvent.click(deposit);
+    });
+
+    // Past the signature, where a second Deposit would have been sent by now.
+    expect(await screen.findByText("Funds on the way")).toBeTruthy();
+    expect(sent).toHaveLength(1);
   });
 
   it("follows a signed Deposit as the token it was signed for, whatever a later lookup says", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     allowance = 1_000_000_000n;
-    const onTokenArrived = vi.fn();
-    const { queryClient } = await renderForm(onTokenArrived);
+    const { queryClient } = await renderForm();
     await pickToken();
     fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
       target: { value: "25" },
@@ -543,10 +587,6 @@ describe("BridgeForm with an Unverified token", () => {
 
     expect(await screen.findByText("Success")).toBeTruthy();
     expect(screen.getByText(/Your USDT has landed/)).toBeTruthy();
-    expect(onTokenArrived).toHaveBeenCalledWith({
-      chainId: route.destination.id,
-      address: PEGGED,
-    });
   });
 
   it("still asks the person to add the token where nothing keeps it for them", async () => {

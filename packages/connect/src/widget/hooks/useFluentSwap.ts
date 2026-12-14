@@ -112,6 +112,16 @@ export function useFluentSwap({
   const subjectRef = useRef(subjectKey);
   subjectRef.current = subjectKey;
 
+  // What observes the swap never decides how it ends: the outcome is committed first, and a
+  // failure in analytics or in the balance refresh stays here.
+  const observe = useCallback((report: () => void) => {
+    try {
+      report();
+    } catch (error) {
+      debugError("[FluentSwap] reporting the swap failed", error);
+    }
+  }, []);
+
   const [state, setState] = useState<FluentSwapState>({ phase: "idle" });
   const [draft, setDraft] = useState<FluentSwap["draft"]>(undefined);
   // Another Widget account inherits neither the swap nor the draft of the previous one.
@@ -168,23 +178,24 @@ export function useFluentSwap({
         const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
         if (subjectRef.current === subjectKey) setDraft(undefined);
         if (!commit(subjectKey, { phase: "settled", leg, hash })) return;
-        refreshBalances();
-        track("swap_sent", {
-          from_symbol: leg.from.symbol,
-          to_symbol: leg.to.symbol,
-          gas_symbol: gasSymbol,
+        observe(() => {
+          refreshBalances();
+          track("swap_sent", {
+            from_symbol: leg.from.symbol,
+            to_symbol: leg.to.symbol,
+            gas_symbol: gasSymbol,
+          });
         });
       } catch (error) {
         if (error instanceof FluentReviewRejectedError) {
           // A refused Review is a decision, not a failure: the form comes back as it was.
-          track("swap_failed", { reason: "rejected" });
           commit(subjectKey, { phase: "idle" });
+          observe(() => track("swap_failed", { reason: "rejected" }));
           return;
         }
         debugError("[FluentSwap] swap failed", error);
         if (isInclusionTimeout(error)) {
           // The bundler took the operation and no receipt came back in time: it may still land.
-          track("swap_failed", { reason: "unconfirmed" });
           if (subjectRef.current === subjectKey) setDraft(undefined);
           commit(subjectKey, {
             phase: "unconfirmed",
@@ -193,13 +204,14 @@ export function useFluentSwap({
               "The swap was sent, but no confirmation came back in time. " +
               "Check Activity before swapping again.",
           });
+          observe(() => track("swap_failed", { reason: "unconfirmed" }));
           return;
         }
-        track("swap_failed", { reason: "execution_failed" });
         commit(subjectKey, {
           phase: "idle",
           error: describeFluentExecutionFailure(error, gasSymbol, "The swap was not sent."),
         });
+        observe(() => track("swap_failed", { reason: "execution_failed" }));
       } finally {
         setInFlight(subjectKey, false);
       }
@@ -210,6 +222,7 @@ export function useFluentSwap({
       commit,
       contracts,
       gasSymbol,
+      observe,
       refreshBalances,
       setInFlight,
       subjectKey,

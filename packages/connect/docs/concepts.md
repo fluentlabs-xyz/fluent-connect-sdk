@@ -183,7 +183,9 @@ into its search is looked up on Ethereum, and an ERC-20 found there can be
 picked and deposited over the canonical bridge: an **Unverified token**.
 
 - **The token is read from the chain.** Its symbol, name and decimals are what
-  the contract answers, cut to a row's width. An address with no `symbol` or
+  the contract answers, cut to a row's width and without control or formatting
+  characters. Where Ethereum does not answer, the form says the token could not
+  be looked up, and does not call the address no token. An address with no `symbol` or
   `decimals`, or with more than 18 decimals, is not offered. An address the page
   already lists (BLEND, USDnr, USDC) picks that token, with its own route.
 - **It is labelled, and lent nothing by its name.** The row says "unverified" and
@@ -201,10 +203,17 @@ picked and deposited over the canonical bridge: an **Unverified token**.
   gateway deploys for it, or the original where the token was bridged from
   Fluent. Once the Deposit has arrived the widget keeps that token as a User
   token, under the symbol, name and decimals its contract on Fluent answers, and
-  the token list shows its balance. This happens while the Bridge page that sent
-  the Deposit is still open; a user who left it before the arrival adds the
-  address as a User token themselves, and the user can remove the token as any
-  other User token.
+  the token list shows its balance. The widget waits for the arrival for as long
+  as it stays mounted with the same account, on any of its pages, for up to two
+  hours; after a reload, or for an account that signed out before the arrival,
+  the user adds the address as a User token themselves. The user can remove the
+  token as any other User token.
+- **Activity gives it no glyph and no price.** A Deposit of a token that calls
+  itself BLEND, USDnr or ETH is listed under that symbol with its first letter
+  on the tile and no USD figure: the bridge's rows are told apart by the token's
+  contract on Ethereum, never by its symbol.
+- **WETH is not offered.** It crosses through a gateway of its own, which lands
+  it as Fluent's WETH; the form says so for its address and offers no deposit.
 - **The way back is the Portal.** The Withdrawal form carries ETH, BLEND and
   USDnr alone.
 - **The pick is remembered in `localStorage`.** The last 12 are kept per network

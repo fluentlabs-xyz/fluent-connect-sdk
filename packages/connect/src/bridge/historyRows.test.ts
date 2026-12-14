@@ -70,18 +70,39 @@ const order: OrderDeposit = {
 };
 
 describe("rowFromIndexer", () => {
-  it("trusts the symbol of the chain's own coin and of a listed canonical token", () => {
+  const blendOnEthereum = "0xd8a271974e8edae9d7b58e3370dc1669427503f4";
+  const stranger = "0x00000000000000000000000000000000000000aa";
+
+  it("trusts the symbol of the chain's own coin and of a listed canonical token's contract", () => {
     expect(indexerRow(indexerItem).unverified).toBeUndefined();
     expect(
-      indexerRow({ ...indexerItem, asset_type: "token", token_symbol: "BLEND" }).unverified,
+      indexerRow({
+        ...indexerItem,
+        asset_type: "token",
+        token_symbol: "BLEND",
+        token_l1_address: blendOnEthereum,
+      }).unverified,
     ).toBeUndefined();
+  });
+
+  it("marks another contract that calls itself BLEND as unverified", () => {
+    const blend = { ...indexerItem, asset_type: "token", token_symbol: "BLEND" } as const;
+
+    expect(indexerRow({ ...blend, token_l1_address: stranger }).unverified).toBe(true);
+    // A row that does not say which contract it is cannot be told from one, either.
+    expect(indexerRow(blend).unverified).toBe(true);
   });
 
   it("marks a token that calls itself ETH, USDnr or anything unlisted as unverified", () => {
     for (const token_symbol of ["ETH", "USDnr", "USDC", "MDT"]) {
-      expect(indexerRow({ ...indexerItem, asset_type: "token", token_symbol }).unverified).toBe(
-        true,
-      );
+      expect(
+        indexerRow({
+          ...indexerItem,
+          asset_type: "token",
+          token_symbol,
+          token_l1_address: stranger,
+        }).unverified,
+      ).toBe(true);
     }
   });
 
