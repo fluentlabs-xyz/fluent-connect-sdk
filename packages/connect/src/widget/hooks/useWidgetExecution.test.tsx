@@ -9,14 +9,20 @@
  * Fakes:
  * - `sendCallsViaExternalWallet`, the one dependency that would reach an External wallet and a
  *   node;
- * - the smart account `useFluentZeroDevAccount` returns, the hook's `smartAccount` parameter.
+ * - the smart account `useFluentZeroDevAccount` returns, the hook's `smartAccount` parameter;
+ * - the App account's execution and refusal under the session key opt-in, the hook's
+ *   `appAccountExecution` and `appAccountRefusal` parameters.
  */
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Chain, Hash, TransactionReceipt } from "viem";
 
 import type { FluentExternalWalletState } from "../../core/types";
-import type { FluentExecuteResult, FluentWidgetAccount } from "../batchOperation";
+import type {
+  FluentBatchOperationExecuteOptions,
+  FluentExecuteResult,
+  FluentWidgetAccount,
+} from "../batchOperation";
 import { sendCallsViaExternalWallet } from "../sendCallsViaExternalWallet";
 import { useWidgetExecution } from "./useWidgetExecution";
 
@@ -87,6 +93,8 @@ function renderExecution(params: {
   wallet?: FluentExternalWalletState | null;
   /** What `deriveWidgetAccount` reported for this render: an EOA is execution-ready too. */
   account?: Partial<FluentWidgetAccount>;
+  /** The parameters the session key opt-in sets. */
+  optIn?: Partial<ExecutionParams>;
 }) {
   const widgetAccount: FluentWidgetAccount = {
     connected: true,
@@ -108,6 +116,7 @@ function renderExecution(params: {
       confirmSignature: async () => {},
       refreshBalances: () => {},
       track: vi.fn(),
+      ...params.optIn,
     }),
   );
 }
@@ -207,5 +216,89 @@ describe("useWidgetExecution", () => {
     expect(sendCallsViaExternalWallet).toHaveBeenCalledOnce();
     expect(vi.mocked(sendCallsViaExternalWallet).mock.calls[0]?.[1]).toBe(wallet);
     expect(sendCalls).not.toHaveBeenCalled();
+  });
+
+  const failingTrack = () => {
+    throw new Error("analytics failed");
+  };
+
+  it("resolves a Fluent ID's operation when the analytics throw", async () => {
+    const { result } = renderExecution({
+      fluentAccountReady: true,
+      smartAccount: smartAccountStub(),
+      optIn: { track: failingTrack },
+    });
+    await expect(
+      result.current.createBatchOp({ calls: [...calls] }).execute({ confirmation: "silent" }),
+    ).resolves.toMatchObject({ hash: smartAccountResult.hash });
+  });
+
+  describe("of the App account", () => {
+    function renderAppAccount(
+      defaultSponsorship: "auto" | "never" = "auto",
+      track: ExecutionParams["track"] = vi.fn(),
+    ) {
+      const appAccountExecution = vi.fn(async () => smartAccountResult as FluentExecuteResult);
+      const refreshBalances = vi.fn();
+      const { result } = renderExecution({
+        fluentAccountReady: false,
+        smartAccount: smartAccountStub(),
+        optIn: {
+          appAccountExecution,
+          appAccountRefusal: async () => new Error("refused"),
+          defaultSponsorship,
+          refreshBalances,
+          sponsorshipUrl: "https://service.invalid",
+          track,
+        },
+      });
+      const execute = (options?: FluentBatchOperationExecuteOptions) =>
+        result.current.createBatchOp({ calls: [...calls] }).execute(options);
+      return { execute, appAccountExecution, refreshBalances };
+    }
+
+    it.each([
+      undefined,
+      {},
+      { confirmation: "silent" },
+      { gasPayment: { symbol: "ETH" } },
+      { gasPayment: { symbol: "ETH", sponsorship: "auto" } },
+    ] as const)("executes with the options %j and refreshes the balances", async (options) => {
+      const { execute, appAccountExecution, refreshBalances } = renderAppAccount();
+      await expect(execute(options)).resolves.toBe(smartAccountResult);
+      expect(appAccountExecution).toHaveBeenCalledWith({
+        calls,
+        encodedCalls: [{ to: TARGET, data: "0x", value: 0n }],
+        chain,
+        sponsorshipUrl: "https://service.invalid",
+      });
+      expect(refreshBalances).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ["a Review", { confirmation: "prompt" }],
+      ["a Gas token", { gasPayment: { symbol: "BLEND" } }],
+      ["its own gas", { gasPayment: { symbol: "ETH", sponsorship: "never" } }],
+      ["a fixed gas limit", { userOperationGas: { callGasLimit: 100_000n } }],
+    ] as const)("refuses an operation that asks for %s", async (_name, options) => {
+      const { execute, appAccountExecution } = renderAppAccount();
+      await expect(execute(options)).rejects.toThrow("refused");
+      expect(appAccountExecution).not.toHaveBeenCalled();
+    });
+
+    it("resolves with the included operation when the analytics throw", async () => {
+      const { execute, refreshBalances } = renderAppAccount("auto", failingTrack);
+      await expect(execute()).resolves.toBe(smartAccountResult);
+      expect(refreshBalances).toHaveBeenCalledOnce();
+    });
+
+    it("refuses under a config without Sponsorship unless the operation asks for it", async () => {
+      const { execute, appAccountExecution } = renderAppAccount("never");
+      await expect(execute()).rejects.toThrow("refused");
+      expect(appAccountExecution).not.toHaveBeenCalled();
+      await expect(
+        execute({ gasPayment: { symbol: "ETH", sponsorship: "auto" } }),
+      ).resolves.toBeDefined();
+    });
   });
 });

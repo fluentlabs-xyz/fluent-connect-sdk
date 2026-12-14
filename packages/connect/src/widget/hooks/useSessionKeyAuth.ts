@@ -16,8 +16,18 @@ import {
   type SessionConsent,
   type SessionConsentRequest,
 } from "../../core/sessionConsentWindow";
+import {
+  executeSessionCalls,
+  forgetSessionOperations,
+  type SessionExecutionContext,
+  type SessionExecutionEnvironment,
+} from "../../core/sessionExecution";
 import { fetchSessionGrant, readSessionGrant, storeSessionGrant } from "../../core/sessionGrant";
-import { fetchAppSessionMetadata, readActiveSessionRules } from "../../core/sessionGrantManifest";
+import {
+  fetchAppSessionMetadata,
+  isSessionGrantReadyForChain,
+  readActiveSessionRules,
+} from "../../core/sessionGrantManifest";
 import {
   type SessionGrant,
   type SessionGrantRule,
@@ -45,7 +55,11 @@ import {
   type FluentWalletLoginMethod,
   prepareWalletLogin,
 } from "../../core/sessionLogin";
-import type { FluentBatchCallInput } from "../batchOperation";
+import type {
+  FluentBatchCallInput,
+  FluentEncodedBatchCall,
+  FluentExecuteResult,
+} from "../batchOperation";
 
 /** What the session key opt-in needs from the resolved config. */
 export type SessionKeySettings = {
@@ -55,6 +69,13 @@ export type SessionKeySettings = {
   chainId: number;
   redirectUri: string;
   walletLoginUrl: string;
+};
+
+/** A Batch operation of the App account, and where it runs. */
+export type SessionKeyOperation = SessionExecutionEnvironment & {
+  /** The calls as the App gave them, and the same calls encoded. */
+  calls: readonly FluentBatchCallInput[];
+  encodedCalls: readonly FluentEncodedBatchCall[];
 };
 
 /** The App's session under the session key opt-in, as the widget reads and drives it. */
@@ -78,19 +99,27 @@ export type SessionKeyAuth = {
   /** Ends the App's session; rejects after the local cleanup when a remote step failed. */
   endSession: () => Promise<void>;
   /**
-   * The error every signature and Batch operation of the App account rejects with:
-   * `consent_required`, or `unsupported_host` in a browser that cannot keep a session key.
+   * The error every signature of the App account rejects with, and every Batch operation that asks
+   * for more than a session key can do: `consent_required`, or `unsupported_host` in a browser
+   * that cannot keep a session key.
    */
   refusal: () => Promise<FluentAuthError>;
   /**
-   * The error a Batch operation of the App account rejects with. A call the App's policy covers,
-   * with no Session grant kept for the session key, first opens the wallet's consent window
-   * before this returns, so it must be called inside the person's click: a grant the window
-   * returns is verified and kept, and the operation still rejects with `consent_required`. A
-   * refusal or a closed window gives `user_rejected` with `cause` `4001`; a blocked window
-   * `window_blocked`, offering "Click to continue"; a cut opener `opener_lost`.
+   * The error a Batch operation of the App account rejects with while no Session grant is kept. A
+   * call the App's policy covers first opens the wallet's consent window before this returns, so
+   * it must be called inside the person's click: a grant the window returns is verified and kept,
+   * and this operation still rejects with `consent_required`; the next one executes. A refusal or
+   * a closed window gives `user_rejected` with `cause` `4001`; a blocked window `window_blocked`,
+   * offering "Click to continue"; a cut opener `opener_lost`.
    */
   refuseExecution: (calls: readonly FluentBatchCallInput[]) => Promise<FluentAuthError>;
+  /**
+   * Executes a Batch operation of the App account with its session key under the kept Session
+   * grant, silently and paid by the App's Sponsorship (`executeSessionCalls`). Rejects with
+   * `refuseExecution(calls)` while no grant is kept, so it too must be called inside the person's
+   * click.
+   */
+  execute: (operation: SessionKeyOperation) => Promise<FluentExecuteResult>;
 };
 
 /** Whether this browser keeps IndexedDB writes, probed once per page. */
@@ -111,7 +140,7 @@ function unsupportedHost(): FluentAuthError {
 function consentRequired(): FluentAuthError {
   return new FluentAuthError(
     "consent_required",
-    "Signing for the App account needs a Session grant to its session key, and this release does not sign with one yet.",
+    "The App account acts only through its session key: a silent Batch operation, paid by the App's Sponsorship, that a Session grant ready for this chain covers.",
   );
 }
 
@@ -328,6 +357,8 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     if (!appId) return;
     consent.current?.invalidate();
     consent.current = null;
+    const ending = readAppCredentials(appId, chainId);
+    if (ending) forgetSessionOperations(appId, ending.account, chainId);
     await endAppSession({ appId, publicApiUrl, renewalOffsetSeconds, chainId });
   }, [appId, chainId, publicApiUrl, renewalOffsetSeconds]);
 
@@ -452,6 +483,69 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     ],
   );
 
+  const execute = useCallback(
+    ({
+      calls,
+      encodedCalls,
+      ...environment
+    }: SessionKeyOperation): Promise<FluentExecuteResult> => {
+      const heldGrant = () =>
+        appId && connected && pubkey
+          ? readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() })
+          : null;
+      if (!appId || !connected || !pubkey || !heldGrant()) {
+        // Asked before any await: the consent window opens only inside the person's click.
+        return refuseExecution(calls).then((error) => {
+          throw error;
+        });
+      }
+
+      const current = async (): Promise<SessionExecutionContext> => {
+        const metadata = await fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
+        const key = await loadSessionKey(sessionKeySlot(appId, chainId));
+        const grant = await verifySessionGrant(heldGrant(), {
+          appId,
+          appOrigin: window.location.origin,
+          chainId,
+          account: connected,
+          pubkey,
+          now: nowSeconds(),
+        });
+        const isCurrent = () =>
+          activeScope.current === consentScope &&
+          sessionStillNames(appId, chainId, connected, pubkey) &&
+          heldGrant()?.permission_id === grant?.permission_id;
+        if (!grant || !key || !sameHex(key.pubkey, pubkey) || !isCurrent()) {
+          throw consentRequired();
+        }
+        if (metadata === null) {
+          throw new FluentAuthError("request_failed", "The App's configuration could not be read.");
+        }
+        if (!isSessionGrantReadyForChain(grant, metadata)) throw consentRequired();
+        const authToken = await getAppAuthToken({
+          appId,
+          chainId,
+          publicApiUrl,
+          renewalOffsetSeconds,
+        });
+        // A renewal may outlast the session or the grant.
+        if (!isCurrent()) throw consentRequired();
+        return { grant, key, authToken };
+      };
+      return executeSessionCalls({ calls: encodedCalls, current, environment });
+    },
+    [
+      appId,
+      chainId,
+      connected,
+      pubkey,
+      consentScope,
+      publicApiUrl,
+      renewalOffsetSeconds,
+      refuseExecution,
+    ],
+  );
+
   return useMemo(
     () =>
       appId
@@ -464,6 +558,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
             endSession,
             refusal,
             refuseExecution,
+            execute,
           }
         : null,
     [
@@ -476,6 +571,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       endSession,
       refusal,
       refuseExecution,
+      execute,
     ],
   );
 }

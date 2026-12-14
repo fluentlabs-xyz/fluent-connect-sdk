@@ -1,9 +1,11 @@
 /**
  * The ZeroDev and sponsorship RPC URLs per Network, the Gas tokens the ERC-20 paymaster can
- * charge, and the paymaster address read once per URL and never kept after a failure.
+ * charge, the paymaster address read once per URL and never kept after a failure, and what
+ * approval of a session key operation is taken.
  *
  * Fakes: `fetch`, where the ERC-20 paymaster RPC answers `zd_pm_accounts` as
- * `@zerodev/sdk@5.5.10` asks it.
+ * `@zerodev/sdk@5.5.10` asks it, and fluent-connect-service at `9467e6d2` answers
+ * `POST /paymaster/{app_id}`.
  */
 import {
   fluentMainnetTokenDefaults,
@@ -20,6 +22,7 @@ import {
   FluentGasPaymentError,
   getFluentZeroDevErc20PaymasterTokens,
   readFluentZeroDevErc20PaymasterAddress,
+  requestSessionSponsorship,
   resolveFluentZeroDevErc20PaymasterToken,
 } from "./zerodevPaymaster";
 
@@ -204,5 +207,96 @@ describe("readFluentZeroDevErc20PaymasterAddress", () => {
     // Never kept: the next operation asks again.
     await read().catch(() => {});
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("requestSessionSponsorship", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const PAYMASTER = "0xC1f36BF0B66f8ac4Ac8a7477378fe9C718c57c56";
+  const PAYMASTER_DATA = `0x01${"00".repeat(12)}${"7b".repeat(65)}`;
+  const APPROVAL = {
+    paymaster: PAYMASTER,
+    paymasterData: PAYMASTER_DATA,
+    callGasLimit: "0x1",
+    verificationGasLimit: "0x2",
+    preVerificationGas: "0x3",
+    paymasterVerificationGasLimit: "0x4",
+    paymasterPostOpGasLimit: "0x0",
+  };
+  /** Answers the request with `change` made to the service's approval of it. */
+  function ask(change: (answer: Record<string, unknown>) => Record<string, unknown>) {
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const { id } = JSON.parse(String(init.body)) as { id: number };
+      return new Response(JSON.stringify(change({ jsonrpc: "2.0", id, result: APPROVAL })));
+    });
+    return requestSessionSponsorship({
+      sponsorshipUrl: "https://service.test",
+      appId: "app_test",
+      authToken: "token",
+      chainId: 20994,
+      userOperation: {},
+      paymaster: PAYMASTER,
+    });
+  }
+
+  it("returns the approval of the paymaster the grant pins", async () => {
+    await expect(ask((answer) => answer)).resolves.toEqual({
+      paymaster: PAYMASTER,
+      paymasterData: PAYMASTER_DATA,
+      callGasLimit: 1n,
+      verificationGasLimit: 2n,
+      preVerificationGas: 3n,
+      paymasterVerificationGasLimit: 4n,
+      paymasterPostOpGasLimit: 0n,
+    });
+  });
+
+  it.each([
+    [
+      "another paymaster",
+      { result: { ...APPROVAL, paymaster: "0x1111111111111111111111111111111111111111" } },
+    ],
+    ["no paymaster", { result: { ...APPROVAL, paymaster: undefined } }],
+    ["paymaster data of another length", { result: { ...APPROVAL, paymasterData: "0x01" } }],
+    ["another request's id", { id: 0 }],
+    ["an error beside the approval", { error: { code: -32000, message: "grant_absent" } }],
+  ])("refuses an approval with %s as request_failed", async (_name, change) => {
+    await expect(ask((answer) => ({ ...answer, ...change }))).rejects.toMatchObject({
+      name: "FluentAuthError",
+      code: "request_failed",
+      status: 200,
+    });
+  });
+
+  const UNAVAILABLE = "call gas estimate unavailable";
+  it.each([
+    ["a reason of the grant under another code", -32603, "grant_ended", undefined],
+    ["a reason of the budget under another code", -32603, "not sponsored", "insufficient_budget"],
+    ["a reason beside the code of unreadable parameters", -32602, "out_of_policy", undefined],
+    ["a rule's reason beside the code of a missing method", -32601, "not sponsored", "app_limit"],
+    ["a sentence under a code of its own", -32050, "this operation is not sponsored", undefined],
+    ["a name in the message and another in the data", -32000, "app_disabled", "app_limit"],
+    ["a retryable reason beside a rule's", -32000, UNAVAILABLE, "app_limit"],
+  ])("takes %s for no refusal it knows", async (_name, code, message, dataCode) => {
+    const data = dataCode && { code: dataCode, sentence: message };
+    await expect(
+      ask(({ result: _, ...answer }) => ({ ...answer, error: { code, message, data } })),
+    ).rejects.toMatchObject({
+      name: "FluentAuthError",
+      code: "request_failed",
+      status: 200,
+      cause: { status: 200, rpcCode: code, message, ...(dataCode && { dataCode }) },
+    });
+  });
+
+  it("takes an answer that is not JSON-RPC 2.0 for no refusal it knows", async () => {
+    const error = { code: -32000, message: "grant_ended" };
+    await expect(ask(({ id }) => ({ id, error }))).rejects.toMatchObject({
+      code: "request_failed",
+      status: 200,
+    });
   });
 });

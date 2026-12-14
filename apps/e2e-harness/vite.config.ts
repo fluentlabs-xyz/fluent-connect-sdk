@@ -1,6 +1,32 @@
 import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+
+/**
+ * Puts a wrapper between the widget and its own `core/sessionGrantManifest`: every export is the
+ * real one, and `isSessionGrantReadyForChain` gets the table of `src/sessionTrustFixture.ts` as its
+ * third argument. Only this page is built with it: the SDK has no setting for another table.
+ */
+function sessionTrustFixture(): Plugin {
+  const wrapper = "\0session-trust-fixture";
+  const real = fileURLToPath(
+    new URL("../../packages/connect/src/core/sessionGrantManifest.ts", import.meta.url),
+  );
+  const fixture = fileURLToPath(new URL("./src/sessionTrustFixture.ts", import.meta.url));
+  return {
+    name: "session-trust-fixture",
+    enforce: "pre",
+    resolveId: (source) => (source.endsWith("/sessionGrantManifest") ? wrapper : null),
+    load: (id) =>
+      id === wrapper
+        ? `import { isSessionGrantReadyForChain as isReady } from ${JSON.stringify(real)};
+import { trustTable } from ${JSON.stringify(fixture)};
+export * from ${JSON.stringify(real)};
+export const isSessionGrantReadyForChain = (grant, metadata) =>
+  isReady(grant, metadata, trustTable);`
+        : null,
+  };
+}
 
 /*
  * Packages resolve to their source, as in the other demos, and the stylesheet to the
@@ -9,7 +35,7 @@ import { defineConfig } from "vite";
  * Privy, so the 5173 origin allow-list never applies.
  */
 export default defineConfig({
-  plugins: [react()],
+  plugins: [sessionTrustFixture(), react()],
   resolve: {
     dedupe: ["@privy-io/react-auth"],
     alias: {

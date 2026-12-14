@@ -402,13 +402,23 @@ export type FluentBatchOperation = {
    * fee in the Gas token, and `paymaster_rejected` when the paymaster refuses to charge the fee in
    * the Gas token for another reason. The account's balance of the Gas token is not read first:
    * the operation may acquire the fee itself.
-   * @throws `FluentAuthError` with `code` `consent_required` for the App account of the
-   * experimental `sessionKeys` opt-in, whose execution is not available yet, before any Review,
-   * estimate or request; `unsupported_host` instead when the browser cannot keep its session key
-   * durably. A call the App's policy covers, with no Session grant kept, first opens the wallet's
-   * consent window, so call it inside the person's click: it rejects with `user_rejected`, whose
-   * `cause` is `4001`, when the person refuses or closes the window, `window_blocked` when the
-   * browser blocks it, and `opener_lost` when the browser cuts the window's link to the page.
+   * @throws `FluentAuthError` only for the App account of the experimental `sessionKeys` opt-in,
+   * whose session key signs the operation under a Session grant, silently and paid by the App's
+   * Sponsorship. `code` is `consent_required` when no Session grant ready for the chain covers it,
+   * as with every grant while the SDK trusts no module of the chain, or when the options ask for a
+   * Review, another Gas payment or fixed gas; `unsupported_host` when the browser cannot keep the
+   * session key or the operation's record. With no grant kept, a call the App's policy covers first
+   * opens the wallet's consent window, so call it inside the person's click: it rejects with
+   * `user_rejected`, whose `cause` is `4001`, when the person refuses or closes the window,
+   * `window_blocked` when the browser blocks it, and `opener_lost` when the browser cuts the
+   * window's link to the page. `out_of_policy` is a call outside the grant or an operation the
+   * App's Sponsorship does not allow, and `budget_exhausted` one its budget no longer covers.
+   * `request_failed` is a chain, bundler or Sponsorship request that failed, or an included
+   * operation that reverted, with its `transactionHash` in `cause`. Any other refusal of
+   * Sponsorship is `rate_limited`, `internal`, `bad_request`, `service_refused`, `app_mismatch`,
+   * `unknown_app`, `origin_not_allowed` or `origin_missing`. An Auth token that cannot be renewed
+   * first rejects with `invalid_refresh_token`, `refresh_token_reused` or `not_connected`.
+   * [session-keys-stage-2a.md](session-keys-stage-2a.md#execution-refusals) says what to do.
    */
   execute: (options?: FluentBatchOperationExecuteOptions) => Promise<FluentExecuteResult>;
 };

@@ -2,8 +2,8 @@
 /**
  * What the shipped session key guide, `docs/session-keys-stage-2a.md`, tells a builder about the
  * opt-in: how to turn it on, how the wallet login and its callback work and what they need, what
- * happens when the key is lost or the tab is private, how renewal and logout fail, and that
- * execution is not complete on this path. The package README links to the guide without naming
+ * happens when the key is lost or the tab is private, how renewal and logout fail, what session
+ * execution signs, asks for and refuses, and that execution is not complete on this path. The package README links to the guide without naming
  * the experimental options itself, `docs/experimental.md` lists those options, and
  * `docs/errors.md` names the codes the opt-in adds. Each case reads the files as text; a missing
  * file fails as an assertion. Nothing is faked.
@@ -201,6 +201,108 @@ describe(`${GUIDE}: consent and the Session grant`, () => {
     expect(errors).toMatch(/^\| `window_blocked` \|/m);
     expect(errors).toMatch(/^\| `opener_lost` \|/m);
     expect(errors).toContain("same-origin-allow-popups");
+  });
+});
+
+describe(`${GUIDE}: session execution`, () => {
+  const guide = readShipped(GUIDE);
+
+  it("documents the session execution contract: the envelope the session key signs", () => {
+    const body = section(guide, /signature envelope/i);
+    for (const term of [
+      "authenticatorData",
+      "37",
+      "0x05",
+      "clientDataJSON",
+      '{"type":"webauthn.get","challenge":"',
+      "23",
+      "low `s`",
+      "usePrecompiled",
+    ]) {
+      expect(body).toContain(term);
+    }
+  });
+
+  it("documents the session execution contract: the five gas limits and their ceilings", () => {
+    const body = section(guide, /gas/i);
+    for (const term of [
+      "callGasLimit",
+      "verificationGasLimit",
+      "preVerificationGas",
+      "paymasterVerificationGasLimit",
+      "paymasterPostOpGasLimit",
+      "1,500,000",
+      "1,200,000",
+      "600,000",
+      "POST /paymaster/{app_id}",
+    ]) {
+      expect(body).toContain(term);
+    }
+    expect(body).toMatch(/stub/i);
+  });
+
+  it("documents the session execution contract: every refusal, its cause and what the App does", () => {
+    const body = section(guide, /execution refusals/i);
+    for (const term of [
+      "consent_required",
+      "out_of_policy",
+      "budget_exhausted",
+      "request_failed",
+      "service_refused",
+      "rate_limited",
+      "call gas estimate unavailable",
+      "session_nonce_conflict",
+      "cause",
+      "rpcCode",
+      "dataCode",
+    ]) {
+      expect(body).toContain(term);
+    }
+    const errors = readShipped("docs/errors.md");
+    expect(errors).toMatch(/^\| `out_of_policy` \|/m);
+    expect(errors).toMatch(/^\| `budget_exhausted` \|/m);
+  });
+
+  it("documents the demo's exact App, calls and lifetime", () => {
+    const body = section(guide, /demo/i);
+    for (const term of [
+      "app_8908941315934a06b738c6804ce26132",
+      "http://localhost:5173/",
+      "20994",
+      "0x83Fed707A8dDDC2535aE591CF19fB6C91D542D8E",
+      "transfer(account, 0)",
+      "0xcd78874E6625557C3C50891969ac1040DE26E097",
+      "deposit(0, account)",
+      "0xC1f36BF0B66f8ac4Ac8a7477378fe9C718c57c56",
+      "86400",
+    ]) {
+      expect(body).toContain(term);
+    }
+  });
+
+  it("documents what stays partial or deferred", () => {
+    const body = section(guide, /deferred/i);
+    expect(body).toContain("Stage 2b");
+    expect(body).toContain("0.10.0 default is deferred");
+    expect(body).toMatch(/redirect/i);
+    expect(body).toMatch(/messages/i);
+    expect(body).toMatch(/table .*empty|empty .*table/is);
+  });
+
+  it("documents the pending integration: its gates, its procedure and no claimed receipt", () => {
+    const body = section(guide, /integration/i);
+    for (const term of ["START", "merge", "CLOSE", "undeployed", "deployed", "installed"]) {
+      expect(body).toContain(term);
+    }
+    expect(body).toMatch(/real integration is pending/i);
+    expect(body).toMatch(/explicit permission/i);
+    expect(body).toMatch(/offline fixtures?/i);
+    expect(body).toMatch(/not (a )?chain (proof|receipt)/i);
+    for (const step of ["reload", "recover", "out_of_policy", "Safari"]) {
+      expect(body).toContain(step);
+    }
+    // A 32-byte hash in the guide would read as the receipt of an operation that was never sent.
+    expect(guide).not.toMatch(/0x[0-9a-f]{64}/i);
   });
 });
 

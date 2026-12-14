@@ -1063,12 +1063,13 @@ export function FluentWidgetContent({
     selectedGasPaymentToken,
     confirmBatchOperation,
     defaultSponsorship: resolvedConfig.gasPayment.sponsorship,
+    sponsorshipUrl: resolvedConfig.sponsorshipUrl,
     quickSignWhitelist: resolvedConfig.quickSign.whitelistAddresses,
     confirmSignature,
     refreshBalances,
     track,
     appAccountRefusal: sessionKeyAuth?.refusal ?? null,
-    appAccountExecution: sessionKeyAuth?.refuseExecution ?? null,
+    appAccountExecution: sessionKeyAuth?.execute ?? null,
   });
 
   // Transfers the widget has sent and is still waiting on. Held above the

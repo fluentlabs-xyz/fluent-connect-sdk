@@ -59,6 +59,8 @@ const AUTH_ERROR_CODES = {
   unsupported_host: true,
   window_blocked: true,
   opener_lost: true,
+  out_of_policy: true,
+  budget_exhausted: true,
 } as const satisfies Record<FluentAuthErrorCode, true>;
 
 const SDK_CODES = Object.keys(AUTH_ERROR_CODES);
