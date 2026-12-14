@@ -176,6 +176,39 @@ Five consequences reach your integration:
 Nothing here is configurable and no prop changed: a two-step deposit is the
 user's choice on that page, made per deposit.
 
+## Depositing a token the Bridge page does not list
+
+The Deposit form's token list also takes a contract address. An address typed
+into its search is looked up on Ethereum, and an ERC-20 found there can be
+picked and deposited over the canonical bridge: an **Unverified token**.
+
+- **The token is read from the chain.** Its symbol, name and decimals are what
+  the contract answers, cut to a row's width. An address with no `symbol` or
+  `decimals`, or with more than 18 decimals, is not offered. An address the page
+  already lists (BLEND, USDnr, USDC) picks that token, with its own route.
+- **It is labelled, and lent nothing by its name.** The row says "unverified" and
+  shows the address; the form says where the token arrives. Whatever symbol the
+  contract uses, the token gets no glyph, no USD figure and no Two-step deposit
+  that a Default token of that symbol has.
+- **It crosses like BLEND does.** The External wallet approves the bridge's
+  ERC-20 gateway for exactly the amount and calls `sendTokens`, paying the
+  bridge fee in ETH. The widget does not know how a particular token behaves: one
+  that takes a fee on transfer or rebases may deliver another amount than was
+  sent.
+- **It arrives as the gateway's token on Fluent.** That is the pegged token the
+  gateway deploys for it, or the original where the token was bridged from
+  Fluent. The widget lists its balance once the user adds that address as a User
+  token; until then the deposit is on the account but not in the token list.
+- **The way back is the Portal.** The Withdrawal form carries ETH, BLEND and
+  USDnr alone.
+- **The pick is remembered in `localStorage`.** The last 12 are kept per network
+  under `fluent-connect:bridge-unverified-tokens:v1:<network>` in your page's
+  origin and listed again without the address. Where the browser refuses
+  storage, a token is picked by its address each time.
+- **Both networks.** The lookup runs wherever the bridge has an ERC-20 gateway.
+
+Nothing here is configurable and no prop changed.
+
 ## A Withdrawal from the Bridge page
 
 The Bridge page has a switch between a Deposit and a **Withdrawal**: money

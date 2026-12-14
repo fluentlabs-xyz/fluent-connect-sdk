@@ -676,15 +676,25 @@ export function useBridgeDeposit({
   }, [spendable, token.decimals]);
 
   const readDestinationBalance = useCallback(
-    (account: Address) =>
-      deliveredToken.route === "native" || !deliveredToken.l2Address
-        ? destinationClient.getBalance({ address: account })
-        : destinationClient.readContract({
-            address: deliveredToken.l2Address,
-            abi: erc20Abi,
-            functionName: "balanceOf",
-            args: [account],
-          }),
+    async (account: Address) => {
+      const erc20 = deliveredToken.route === "native" ? undefined : deliveredToken.l2Address;
+      if (!erc20) return destinationClient.getBalance({ address: account });
+      try {
+        return await destinationClient.readContract({
+          address: erc20,
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          args: [account],
+        });
+      } catch (error) {
+        // The gateway deploys an Unverified token's pegged token with the first Deposit of it to
+        // land: until then nobody holds any, and that is the balance arrival is measured from.
+        if (!deliveredToken.unverified) throw error;
+        const code = await destinationClient.getCode({ address: erc20 });
+        if (code && code !== "0x") throw error;
+        return 0n;
+      }
+    },
     [deliveredToken, destinationClient],
   );
 

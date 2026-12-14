@@ -115,12 +115,18 @@ export type BridgeTokenOption = {
   logoURI?: string;
   /** False for a token that is not a Default token; see `TokenChainIcon`. */
   trusted?: boolean;
+  /** The token's contract address, which the search then also finds the row by. */
+  address?: string;
 };
 
 function matches(option: BridgeTokenOption, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return option.symbol.toLowerCase().includes(needle) || option.name.toLowerCase().includes(needle);
+  return (
+    option.symbol.toLowerCase().includes(needle) ||
+    option.name.toLowerCase().includes(needle) ||
+    option.address?.toLowerCase() === needle
+  );
 }
 
 /**
@@ -136,6 +142,9 @@ export function BridgeTokenPicker({
   networkName,
   onSelect,
   onBack,
+  onQueryChange,
+  searchPlaceholder = "Search by token name",
+  emptyState,
 }: {
   options: readonly BridgeTokenOption[];
   /** The picked row's id (its symbol, unless the options name one). */
@@ -145,6 +154,11 @@ export function BridgeTokenPicker({
   networkName: string;
   onSelect: (id: string) => void;
   onBack: () => void;
+  /** Told of every change to the search text, for a form that looks an address up itself. */
+  onQueryChange?: (query: string) => void;
+  searchPlaceholder?: string;
+  /** What to say while no row matches the search, in place of "No token found". */
+  emptyState?: { title: string; detail?: string };
 }) {
   const [query, setQuery] = useState("");
   const visible = useMemo(
@@ -187,13 +201,16 @@ export function BridgeTokenPicker({
           autoFocus
           type="search"
           aria-label="Search tokens"
-          placeholder="Search by token name"
+          placeholder={searchPlaceholder}
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
           className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-foreground/40 sm:text-sm"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            onQueryChange?.(event.target.value);
+          }}
         />
       </label>
 
@@ -240,8 +257,10 @@ export function BridgeTokenPicker({
         </div>
       ) : (
         <div className="flex flex-col items-center gap-1 rounded-xl bg-foreground/5 px-4 py-8 text-center">
-          <span className="text-sm font-medium">No token found</span>
-          <span className="text-xs opacity-50">{`Nothing matches “${query.trim()}”.`}</span>
+          <span className="text-sm font-medium">{emptyState?.title ?? "No token found"}</span>
+          <span className="text-xs opacity-50">
+            {emptyState ? emptyState.detail : `Nothing matches “${query.trim()}”.`}
+          </span>
         </div>
       )}
     </div>

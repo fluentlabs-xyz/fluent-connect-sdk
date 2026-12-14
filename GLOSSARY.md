@@ -208,6 +208,10 @@ _Avoid_: single-step bridge, limit order bridge, M0 bridge, intent
 What a Deposit lands as on Fluent. The token that was sent, except on a route that converts it on Ethereum first, where it is what the conversion produced, and on an Order deposit, where it is what the solver pays.
 _Avoid_: destination token, received token, target token
 
+**Unverified token**:
+An ERC-20 on Ethereum that the Bridge page does not list, named by its contract address to be carried by a Deposit over the canonical bridge. Its symbol, name and decimals are read from the chain, never accepted as typed input, and it is always labelled as unverified: its symbol is the contract's own claim, so it is lent no glyph, price or Fluent swap that a Default token of the same symbol has. It lands on Fluent as the token the bridge's gateway pairs it with, which is no Display token until the person adds it as a User token.
+_Avoid_: unlisted token, custom token, pasted token, imported token, unknown token
+
 **Fluent swap**:
 A trade between two Default tokens on Fluent, sent by the Fluent ID itself through FluxFlow. Fluent mainnet only: FluxFlow has no other deployment.
 _Avoid_: exchange, trade, DEX swap, FluxFlow swap

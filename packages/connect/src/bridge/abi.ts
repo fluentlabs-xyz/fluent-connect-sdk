@@ -30,8 +30,28 @@ export const fluentBridgeFeeAbi = [
   },
 ] as const;
 
-/** The ABI of `erc20Gateway`: the one call a canonical ERC-20 Deposit makes. */
+/**
+ * The ABI of `erc20Gateway`: the one call a canonical ERC-20 Deposit makes, and the two reads
+ * that say where a token arrives on the other chain.
+ */
 export const erc20GatewayAbi = [
+  {
+    type: "function",
+    name: "getTokenMapping",
+    stateMutability: "view",
+    inputs: [{ name: "key", type: "address" }],
+    outputs: [{ name: "", type: "address" }],
+  },
+  {
+    type: "function",
+    name: "computeOtherSidePeggedTokenAddress",
+    stateMutability: "view",
+    inputs: [
+      { name: "gateway", type: "address" },
+      { name: "originToken", type: "address" },
+    ],
+    outputs: [{ name: "", type: "address" }],
+  },
   {
     type: "function",
     name: "sendTokens",

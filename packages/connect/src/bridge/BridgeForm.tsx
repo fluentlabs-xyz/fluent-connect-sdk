@@ -1,8 +1,10 @@
 import { fluentTokenIdentity, type FluentTokenDefinition } from "@fluent.xyz/connect-sdk";
 import { AlertTriangle, Check, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { formatUnits } from "viem";
+import { formatUnits, isAddress } from "viem";
 import type { Address, Hash } from "viem";
+import { usePublicClient } from "wagmi";
 
 import {
   AMOUNT_INPUT_CLASS,
@@ -42,6 +44,12 @@ import {
   isBridgeTokenAvailable,
   type BridgeTokenSymbol,
 } from "./tokens";
+import {
+  lookUpUnverifiedToken,
+  readStoredUnverifiedTokens,
+  storeUnverifiedToken,
+  type UnverifiedBridgeToken,
+} from "./unverifiedToken";
 import { useBridgeDeposit } from "./useBridgeDeposit";
 
 /** Formats a fee in the source chain's coin; a zero prints as "0", not a word. */
@@ -101,13 +109,16 @@ export function Notice({
 export function TokenChip({
   symbol,
   chain = "destination",
+  trusted,
 }: {
   symbol: string;
   chain?: BridgeTokenSide;
+  /** False for a token that is not a Default token; see `TokenChainIcon`. */
+  trusted?: boolean;
 }) {
   return (
     <span className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-foreground/[0.06] pl-2 pr-3.5 text-foreground">
-      <TokenChainIcon symbol={symbol} chain={chain} />
+      <TokenChainIcon symbol={symbol} chain={chain} trusted={trusted} />
       <span className="text-sm font-medium leading-none whitespace-nowrap">{symbol}</span>
     </span>
   );
@@ -549,7 +560,12 @@ export function BridgeForm({
   const [symbol, setSymbol] = useState<BridgeTokenSymbol>(
     () => getDefaultBridgeToken(network).symbol,
   );
-  const token = getBridgeToken(network, symbol);
+  // An Unverified token, once one is picked by its address; it stands in place of `symbol`.
+  const [unverified, setUnverified] = useState<UnverifiedBridgeToken | undefined>(undefined);
+  const [storedUnverified, setStoredUnverified] = useState(() =>
+    readStoredUnverifiedTokens(network),
+  );
+  const token = unverified ?? getBridgeToken(network, symbol);
   // Filled in below, once the swap leg's terms are known: the hook has to exist
   // before them, and reads this only at the signature.
   const handOver = useRef<
@@ -579,6 +595,31 @@ export function BridgeForm({
   const [receiveSymbol, setReceiveSymbol] = useState<string | undefined>(undefined);
   // Which card's token list is open in place of the form, if either.
   const [picking, setPicking] = useState<"send" | "receive" | undefined>(undefined);
+  // An address typed into the Send list's search is looked up on Ethereum as an Unverified token.
+  const [tokenQuery, setTokenQuery] = useState("");
+  const typedAddress = tokenQuery.trim();
+  const lookupAddress =
+    picking === "send" && route.erc20Gateway && isAddress(typedAddress, { strict: false })
+      ? typedAddress
+      : undefined;
+  const ethereumClient = usePublicClient({ chainId: route.source.id });
+  const lookup = useQuery({
+    queryKey: ["fluent-bridge-unverified-token", route.source.id, lookupAddress?.toLowerCase()],
+    queryFn: () => {
+      if (!ethereumClient || !lookupAddress) {
+        throw new Error("BridgeForm token lookup: the Ethereum client or the address is missing");
+      }
+      return lookUpUnverifiedToken({
+        client: ethereumClient,
+        route,
+        network,
+        address: lookupAddress,
+      });
+    },
+    enabled: Boolean(ethereumClient && lookupAddress),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   // The fee coin and the token being sent, priced as the token list prices balances: only a
   // Default token has a price. Hooks stay above the status early-return below, or a deposit
   // leaving idle changes the hook count.
@@ -587,25 +628,29 @@ export function BridgeForm({
       string,
       FluentTokenDefinition | undefined
     >;
-    return [...new Set([defaults.ETH, defaults[token.symbol]])].filter(
-      (definition): definition is FluentTokenDefinition => Boolean(definition),
-    );
-  }, [network, token.symbol]);
+    // An Unverified token has no price, whichever Default token's symbol it carries.
+    return [
+      ...new Set([defaults.ETH, token.unverified ? undefined : defaults[token.symbol]]),
+    ].filter((definition): definition is FluentTokenDefinition => Boolean(definition));
+  }, [network, token.symbol, token.unverified]);
   const { prices } = useFluentTokenUsdPrices(priceTokens);
 
   // Which tokens the swap leg could buy instead of what the bridge delivers. Empty where no
   // Fluent ID can execute the leg, and the Receive side is then a static chip.
   const swapTargets = useMemo(
     () =>
-      depositSwap?.available
+      // A Fluent swap trades Default tokens, and is found by symbol: never for an Unverified token.
+      depositSwap?.available && !deliveredToken.unverified
         ? getFluentSwapTokens(network).filter(
             (candidate) => candidate.symbol !== deliveredToken.symbol,
           )
         : [],
-    [depositSwap?.available, deliveredToken.symbol, network],
+    [depositSwap?.available, deliveredToken.symbol, deliveredToken.unverified, network],
   );
   const swapTarget = swapTargets.find((candidate) => candidate.symbol === receiveSymbol);
-  const swapSource = findFluentSwapToken(network, deliveredToken.symbol);
+  const swapSource = deliveredToken.unverified
+    ? undefined
+    : findFluentSwapToken(network, deliveredToken.symbol);
   const swapInput = getFluentSwapInputAmount(bridge.receiveAmount, swapSource);
   // A deposit already handed over names its own pair and amount: the form may
   // have been remounted since, or the page reloaded, so the selection above is
@@ -700,23 +745,69 @@ export function BridgeForm({
     // Tokens the network cannot bridge stay listed but disabled, with the
     // reason: hiding them would make testnet look like it lacks the feature
     // rather than the liquidity.
-    const options: BridgeTokenOption[] = tokens.map((candidate) => ({
+    const listedOptions: BridgeTokenOption[] = tokens.map((candidate) => ({
       symbol: candidate.symbol,
       name: candidate.name,
       caption: candidate.unavailableReason,
       disabled: !isBridgeTokenAvailable(candidate),
+      address: candidate.l1Address,
     }));
+    // The Unverified tokens picked here before, and the one the typed address was looked up as.
+    const found = lookup.data?.kind === "unverified" ? lookup.data.token : undefined;
+    const unverifiedTokens = [
+      ...(found ? [found] : []),
+      ...storedUnverified.filter((stored) => stored.l1Address !== found?.l1Address),
+    ];
+    const unverifiedOptions: BridgeTokenOption[] = unverifiedTokens.map((candidate) => ({
+      id: candidate.l1Address.toLowerCase(),
+      symbol: candidate.symbol,
+      name: candidate.name,
+      caption: `${candidate.name} · unverified · ${formatAddress(candidate.l1Address)}`,
+      trusted: false,
+      address: candidate.l1Address,
+    }));
+    const emptyState = !lookupAddress
+      ? undefined
+      : lookup.isError
+        ? {
+            title: "The token could not be looked up",
+            detail: `${route.source.name} did not answer. Try again in a moment.`,
+          }
+        : lookup.data
+          ? {
+              title: "No token found",
+              detail: `No ERC-20 token the bridge carries answers at this address on ${route.source.name}.`,
+            }
+          : { title: "Looking up the token…" };
     return (
       <BridgeTokenPicker
-        options={options}
-        value={symbol}
+        options={[...listedOptions, ...unverifiedOptions]}
+        value={unverified ? unverified.l1Address.toLowerCase() : symbol}
         chain="source"
         networkName={route.source.name}
+        searchPlaceholder={route.erc20Gateway ? "Search by name or paste an address" : undefined}
+        emptyState={emptyState}
+        onQueryChange={setTokenQuery}
         onSelect={(next) => {
-          setSymbol(next as BridgeTokenSymbol);
+          const picked = unverifiedTokens.find(
+            (candidate) => candidate.l1Address.toLowerCase() === next,
+          );
+          if (picked) {
+            setUnverified(picked);
+            setStoredUnverified(storeUnverifiedToken(network, picked));
+          } else {
+            setUnverified(undefined);
+            setSymbol(next as BridgeTokenSymbol);
+          }
+          // The token to receive was picked for the token that was being sent.
+          setReceiveSymbol(undefined);
+          setTokenQuery("");
           setPicking(undefined);
         }}
-        onBack={() => setPicking(undefined)}
+        onBack={() => {
+          setTokenQuery("");
+          setPicking(undefined);
+        }}
       />
     );
   }
@@ -754,7 +845,10 @@ export function BridgeForm({
     return definition ? prices[fluentTokenIdentity(definition)] : undefined;
   };
   const ethUsdPrice = priceOf("ETH");
-  const amountUsd = formatAmountUsd(form.amount, priceOf(token.symbol));
+  // Priced by symbol, which an Unverified token may share with a Default token it is not.
+  const amountUsd = token.unverified
+    ? undefined
+    : formatAmountUsd(form.amount, priceOf(token.symbol));
   const receiveToken = twoStep && swapTarget ? swapTarget : deliveredToken;
   const receiveAmount = twoStep ? quote?.amountOut : bridge.receiveAmount;
   // A figure a pool decides is an estimate until it is mined, and so is a 1:1
@@ -775,7 +869,8 @@ export function BridgeForm({
   // estimate wherever the amount itself is one.
   const receiveUsd = formatAmountUsd(
     receiveAmount === undefined ? "0" : formatUnits(receiveAmount, receiveToken.decimals),
-    priceOf(receiveToken.symbol),
+    // An Unverified token is delivered as itself, and has no price.
+    deliveredToken.unverified ? undefined : priceOf(receiveToken.symbol),
   );
   const receiveUsdText =
     receiveUsd && receiveAmount !== undefined && receiveAmount > 0n
@@ -840,7 +935,8 @@ export function BridgeForm({
               />
             </div>
             <TokenPickerTrigger
-              symbol={symbol}
+              symbol={token.symbol}
+              trusted={!token.unverified}
               chain="source"
               label="Token to deposit"
               onOpen={() => setPicking("send")}
@@ -904,7 +1000,7 @@ export function BridgeForm({
                 onOpen={() => setPicking("receive")}
               />
             ) : (
-              <TokenChip symbol={deliveredToken.symbol} />
+              <TokenChip symbol={deliveredToken.symbol} trusted={!deliveredToken.unverified} />
             )}
           </div>
           {receiveUsdText ? (
@@ -1038,6 +1134,14 @@ export function BridgeForm({
                 `${bridge.recipientIsWallet ? "your wallet on Fluent" : "your Fluent account"}, ` +
                 `usually in ${fillTime}. ` +
                 `Gas is paid in ${ethSymbol}.`}
+            </span>
+          ) : unverified ? (
+            <span className="text-xs text-foreground/60">
+              {`${unverified.symbol} is not a token Fluent lists, and any token can carry any ` +
+                `name: check its address, ${formatAddress(unverified.l1Address)}, before you ` +
+                `deposit. It arrives on ${route.destination.name} as the bridged token ` +
+                `${formatAddress(unverified.l2Address)}, which your token list shows once you ` +
+                "add it there."}
             </span>
           ) : isSwap && !bridge.routeLoading ? (
             <span className="text-xs text-foreground/60">
