@@ -62,6 +62,8 @@ let allowance = 0n;
 let refusesAllowanceChange = false;
 /** Whether `TOKEN` has stopped answering as an ERC-20: its metadata reads revert. */
 let tokenGone = false;
+/** Whether a transaction the wallet sends is mined reverted. */
+let transactionReverts = false;
 /** Whether Ethereum fails the gateway's reads, so that no lookup can be answered. */
 let gatewayDown = false;
 /** How much of the bridged token the Fluent ID holds on Fluent. */
@@ -135,7 +137,9 @@ function widgetConfig(): Config {
         if (method === "eth_getBalance") return word(10n ** 18n);
         if (method === "eth_call") return contractRead((params as [{ to: Address; data: Hex }])[0]);
         if (method === "eth_blockNumber") return "0x2";
-        if (method === "eth_getTransactionReceipt") return RECEIPT;
+        if (method === "eth_getTransactionReceipt") {
+          return transactionReverts ? { ...RECEIPT, status: "0x0" } : RECEIPT;
+        }
         throw new Error(`${method} is not answered in this test`);
       },
     },
@@ -218,6 +222,7 @@ beforeEach(() => {
   allowance = 0n;
   refusesAllowanceChange = false;
   gatewayDown = false;
+  transactionReverts = false;
   tokenGone = false;
   bridgedBalance = 0n;
   sent = [];
@@ -331,6 +336,34 @@ describe("BridgeForm with an Unverified token", () => {
     expect(sent.map(({ data }) => decodeFunctionData({ abi: erc20Abi, data }).args)).toEqual([
       [gateway, 25_000_000n],
     ]);
+  });
+
+  it("lets an approval that failed be tried again", async () => {
+    transactionReverts = true;
+    await renderForm();
+    await pickToken();
+    fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
+      target: { value: "25" },
+    });
+    const approve = await screen.findByRole("button", { name: "Approve USDT" });
+    await vi.waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(approve);
+    });
+    // The failure is said on the form, which stays on screen.
+    await vi.waitFor(() =>
+      expect(document.querySelector("span.text-destructive")?.textContent).toBeTruthy(),
+    );
+
+    // The form is back with its failure, and the token is still the one Ethereum answered for.
+    transactionReverts = false;
+    const again = screen.getByRole("button", { name: "Approve USDT" });
+    await vi.waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(again);
+    });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(screen.getByText(/arrives on .+ as the bridged token 0x272D\.\.\.d008/)).toBeTruthy();
   });
 
   it("picks the listed token for an address the page lists", async () => {

@@ -625,10 +625,11 @@ export function BridgeForm({
   // With no list open the picked Unverified token is looked up itself: it may have come from
   // browser storage, which any script of the App's origin can write, and what it is called,
   // how it counts and where it arrives are Ethereum's to say. A token the search just found is
-  // answered from that same lookup, and asks nothing again. Only while the form is idle: from
-  // the first signature on the token is the one that was signed for, and a later answer, or a
-  // read that failed, must not turn the Deposit being followed into one of another token.
-  const editable = state.phase === "idle";
+  // answered from that same lookup, and asks nothing again. Only while the form is on screen,
+  // which it is when nothing is in flight and after a failure: from the first signature on the
+  // token is the one that was signed for, and a later answer, or a read that failed, must not
+  // turn the Deposit being followed into one of another token.
+  const editable = state.phase === "idle" || state.phase === "error";
   const lookupAddress =
     typedLookupAddress ?? (picking || !editable ? undefined : unverified?.l1Address);
   const ethereumClient = usePublicClient({ chainId: route.source.id });
@@ -779,7 +780,7 @@ export function BridgeForm({
   // Nothing is signed until the leg it pays for has a price.
   const swapUnpriced = twoStep && !quote;
 
-  if (state.phase !== "idle" && state.phase !== "error") {
+  if (!editable) {
     return (
       <StatusView
         route={route}
