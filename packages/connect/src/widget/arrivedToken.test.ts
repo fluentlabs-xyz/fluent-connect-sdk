@@ -28,8 +28,12 @@ import { keepArrivedToken } from "./arrivedToken";
 const chain = getFluentChainForNetwork("mainnet");
 const PEGGED = getAddress("0x272D16013823935eD0D32a77131014b26bd9d008");
 
-/** A client of Fluent whose token answers `symbol`, or nothing at all when it is `undefined`. */
-function fluentClient(symbol: string | undefined) {
+/**
+ * A client of Fluent whose token answers `symbol`, or nothing at all when it is `undefined`.
+ * `deployedAfter` is how many reads of the symbol find no contract before one does.
+ */
+function fluentClient(symbol: string | undefined, deployedAfter = 0) {
+  let symbolReads = 0;
   return createPublicClient({
     chain,
     transport: custom(
@@ -40,6 +44,8 @@ function fluentClient(symbol: string | undefined) {
           const { data } = (params as [{ data: Hex }])[0];
           const { functionName } = decodeFunctionData({ abi: erc20Abi, data });
           if (functionName === "symbol") {
+            symbolReads += 1;
+            if (symbolReads <= deployedAfter) throw new Error("execution reverted");
             return encodeFunctionResult({ abi: erc20Abi, functionName, result: symbol });
           }
           if (functionName === "name") {
@@ -113,6 +119,20 @@ describe("keepArrivedToken", () => {
     expect(await store.list(chain.id)).toHaveLength(1);
   });
 
+  it("reads the contract again when the node has not seen it deployed yet", async () => {
+    const store = memoryStore();
+
+    const result = await keepArrivedToken({
+      store,
+      client: fluentClient("USDT.e", 2),
+      token: arrived,
+      retryDelayMs: 0,
+    });
+
+    expect(result).toEqual({ status: "added" });
+    expect(await store.list(chain.id)).toHaveLength(1);
+  });
+
   it("stores nothing when the contract on Fluent answers no metadata", async () => {
     const store = memoryStore();
 
@@ -120,6 +140,7 @@ describe("keepArrivedToken", () => {
       store,
       client: fluentClient(undefined),
       token: arrived,
+      retryDelayMs: 0,
     });
 
     expect(result.status).toBe("failed");

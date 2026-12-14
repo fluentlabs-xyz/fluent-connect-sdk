@@ -2,8 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BaseError,
+  ExecutionRevertedError,
   createPublicClient,
   decodeEventLog,
+  encodeFunctionData,
   erc20Abi,
   formatUnits,
   padHex,
@@ -208,6 +211,46 @@ export type UseBridgeDeposit = {
 function isUserRejection(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /user rejected|denied/i.test(message);
+}
+
+/**
+ * Reports whether `erc20` refuses to raise the allowance `current` to `needed` in one step.
+ * USDT on Ethereum, and tokens written like it, revert an `approve` that changes one non-zero
+ * allowance into another, so an allowance left by an earlier, smaller approval has to be set to
+ * zero first. Asked of the chain rather than known by address: an Unverified token may be any
+ * contract. A read that fails for another reason answers `false`, and the approval is sent as
+ * it would have been.
+ */
+async function allowanceMustBeCleared({
+  client,
+  erc20,
+  owner,
+  spender,
+  current,
+  needed,
+}: {
+  client: { call: (request: { account: Address; to: Address; data: Hash }) => Promise<unknown> };
+  erc20: Address;
+  owner: Address;
+  spender: Address;
+  current: bigint;
+  needed: bigint;
+}): Promise<boolean> {
+  if (current === 0n || current >= needed) return false;
+  try {
+    await client.call({
+      account: owner,
+      to: erc20,
+      data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender, needed] }),
+    });
+    return false;
+  } catch (error) {
+    return (
+      error instanceof BaseError &&
+      error.walk((cause) => cause instanceof ExecutionRevertedError) instanceof
+        ExecutionRevertedError
+    );
+  }
 }
 
 /**
@@ -750,16 +793,27 @@ export function useBridgeDeposit({
     setApproving(true);
     void (async () => {
       try {
-        const hash = await writeContractAsync({
-          address: erc20,
-          abi: erc20Abi,
-          functionName: "approve",
-          args: [spender, amountWei],
-          chainId: route.source.id,
+        const refused = await allowanceMustBeCleared({
+          client: publicClient,
+          erc20,
+          owner: address,
+          spender,
+          current: allowance ?? 0n,
+          needed: amountWei,
         });
-        const receipt = await publicClient.waitForTransactionReceipt({ hash });
-        if (receipt.status === "reverted") {
-          throw new Error(`The ${token.symbol} approval transaction reverted`);
+        // One signature more, and only for a token that asks for it.
+        for (const value of refused ? [0n, amountWei] : [amountWei]) {
+          const hash = await writeContractAsync({
+            address: erc20,
+            abi: erc20Abi,
+            functionName: "approve",
+            args: [spender, value],
+            chainId: route.source.id,
+          });
+          const receipt = await publicClient.waitForTransactionReceipt({ hash });
+          if (receipt.status === "reverted") {
+            throw new Error(`The ${token.symbol} approval transaction reverted`);
+          }
         }
         // `needsApproval` reads from this; the stepper moves on once it lands.
         await refetchAllowance();
@@ -771,6 +825,7 @@ export function useBridgeDeposit({
     })();
   }, [
     address,
+    allowance,
     amountWei,
     bridgeSpender,
     fail,
@@ -887,16 +942,28 @@ export function useBridgeDeposit({
         phase: "approving",
         stepLabel: `Approve ${symbol} in your wallet`,
       }));
-      const approveHash = await writeContractAsync({
-        address: erc20,
-        abi: erc20Abi,
-        functionName: "approve",
-        args: [spender, needed],
-        chainId: route.source.id,
+      const refused = await allowanceMustBeCleared({
+        client: publicClient,
+        erc20,
+        owner: address,
+        spender,
+        current,
+        needed,
       });
-      const approveReceipt = await publicClient.waitForTransactionReceipt({ hash: approveHash });
-      if (approveReceipt.status === "reverted") {
-        throw new Error(`The ${symbol} approval transaction reverted`);
+      for (const value of refused ? [0n, needed] : [needed]) {
+        const approveHash = await writeContractAsync({
+          address: erc20,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [spender, value],
+          chainId: route.source.id,
+        });
+        const approveReceipt = await publicClient.waitForTransactionReceipt({
+          hash: approveHash,
+        });
+        if (approveReceipt.status === "reverted") {
+          throw new Error(`The ${symbol} approval transaction reverted`);
+        }
       }
     };
 

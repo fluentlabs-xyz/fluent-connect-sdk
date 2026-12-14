@@ -58,6 +58,8 @@ const gateway = mainnetRoute.erc20Gateway;
 let tokenSymbol = "USDT";
 /** How much of `TOKEN` the gateway may already move for the wallet. */
 let allowance = 0n;
+/** Whether `TOKEN` reverts an approval that changes one non-zero allowance into another. */
+let refusesAllowanceChange = false;
 /** How much of the bridged token the Fluent ID holds on Fluent. */
 let bridgedBalance = 0n;
 
@@ -93,7 +95,11 @@ function contractRead({ to, data }: { to: Address; data: Hex }): Hex | string {
     });
   }
   if ([TOKEN, TOKEN_TWIN].some((token) => token.toLowerCase() === to.toLowerCase())) {
-    const { functionName } = decodeFunctionData({ abi: erc20Abi, data });
+    const { functionName, args } = decodeFunctionData({ abi: erc20Abi, data });
+    if (functionName === "approve" && refusesAllowanceChange && allowance > 0n && args[1] > 0n) {
+      // What a node answers for a call that reverts without a reason.
+      throw Object.assign(new Error("execution reverted"), { code: 3 });
+    }
     if (functionName === "symbol") {
       return encodeFunctionResult({ abi: erc20Abi, functionName, result: tokenSymbol });
     }
@@ -184,6 +190,7 @@ let sent: { to: Address; data: Hex }[] = [];
 beforeEach(() => {
   tokenSymbol = "USDT";
   allowance = 0n;
+  refusesAllowanceChange = false;
   bridgedBalance = 0n;
   sent = [];
   localStorage.clear();
@@ -254,6 +261,48 @@ describe("BridgeForm with an Unverified token", () => {
       functionName: "approve",
       args: [gateway, 25_000_000n],
     });
+  });
+
+  it("sets a left-over allowance to zero first for a token that refuses to change it", async () => {
+    allowance = 10_000_000n;
+    refusesAllowanceChange = true;
+    await renderForm();
+    await pickToken();
+    fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
+      target: { value: "25" },
+    });
+    const approve = await screen.findByRole("button", { name: "Approve USDT" });
+    await vi.waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(approve);
+    });
+
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.map(({ data }) => decodeFunctionData({ abi: erc20Abi, data }).args)).toEqual([
+      [gateway, 0n],
+      [gateway, 25_000_000n],
+    ]);
+  });
+
+  it("raises a left-over allowance in one approval for a token that allows it", async () => {
+    allowance = 10_000_000n;
+    await renderForm();
+    await pickToken();
+    fireEvent.change(screen.getByLabelText("Amount to deposit in USDT"), {
+      target: { value: "25" },
+    });
+    const approve = await screen.findByRole("button", { name: "Approve USDT" });
+    await vi.waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(approve);
+    });
+
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    // Long enough for a second approval to have been asked for, had one been coming.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(sent.map(({ data }) => decodeFunctionData({ abi: erc20Abi, data }).args)).toEqual([
+      [gateway, 25_000_000n],
+    ]);
   });
 
   it("picks the listed token for an address the page lists", async () => {

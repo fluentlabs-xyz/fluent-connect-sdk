@@ -192,7 +192,9 @@ picked and deposited over the canonical bridge: an **Unverified token**.
   that a Default token of that symbol has.
 - **It crosses like BLEND does.** The External wallet approves the bridge's
   ERC-20 gateway for exactly the amount and calls `sendTokens`, paying the
-  bridge fee in ETH. The widget does not know how a particular token behaves: one
+  bridge fee in ETH. A token that refuses to change one non-zero allowance into
+  another, as USDT does, is first approved for zero when an earlier approval
+  left a smaller allowance: one signature more. The widget does not know how a particular token behaves: one
   that takes a fee on transfer or rebases may deliver another amount than was
   sent.
 - **It arrives as the gateway's token on Fluent.** That is the pegged token the
