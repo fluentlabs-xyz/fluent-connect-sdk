@@ -156,6 +156,9 @@ function sessionStillNames(appId: string, chainId: number, account: string, pubk
   );
 }
 
+/** The `loginError` of a Wallet login callback that came back after its attempt expired. */
+const LOGIN_EXPIRED = "Your login took too long. Log in again to continue.";
+
 /** Offers to open the App page in the browser itself, where a session key can be kept. */
 function offerOpenInBrowser() {
   toast.add({
@@ -213,7 +216,11 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     void (async () => {
       try {
         const callback = consumeWalletLoginCallback({ appId, redirectUri });
-        if (callback) await completeWalletLogin({ appId, chainId, publicApiUrl, callback });
+        if (callback === "expired") {
+          // Shown as a toast too: the connect dialog is closed when the tab comes back.
+          setLoginError(LOGIN_EXPIRED);
+          toast.add({ type: "error", title: LOGIN_EXPIRED });
+        } else if (callback) await completeWalletLogin({ appId, chainId, publicApiUrl, callback });
         else if (readAppCredentials(appId, chainId)) await ensureSessionKey(appId, chainId);
       } catch (error) {
         debugWarn("[fluent widget] the Wallet login could not be completed", error);

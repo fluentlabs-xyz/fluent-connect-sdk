@@ -74,6 +74,7 @@ const MANIFEST = [
   "expired-grant-logout-clears-before-renewal",
   "logout-shares-in-flight-renewal",
   "pending-login-keeps-live-key",
+  "expired-login-reported-then-cleared",
   "account-change-without-logout-revokes-old-session",
   "overlapping-pending-attempts-keep-own-keys",
   "core-chain-isolated-session",
