@@ -11,8 +11,11 @@
  * fixture (`internal/servers/connect/testdata/session_module_manifests.fixture.json`): its
  * addresses are the ZeroDev and Kernel constants the permission vectors were compiled against,
  * and every code hash and commit is made up, so it proves nothing about deployed code. The trust
- * table the cases inject repeats that made-up provenance only to prove the comparison; the table
- * the SDK ships is empty, and the cases that inject none read that one.
+ * table the cases inject repeats that made-up provenance only to prove the comparison.
+ *
+ * The cases that inject no table read the one the SDK ships, which trusts the nine reviewed
+ * modules of chain 20994. `REVIEWED_MODULES` states those modules on its own, so that an edit of
+ * the shipped table alone fails here. Nothing is read from a chain.
  */
 import { describe, expect, it } from "vitest";
 
@@ -168,11 +171,82 @@ const FICTIONAL_MODULES = Object.fromEntries(
 );
 const FICTIONAL_TRUST = { 20994: FICTIONAL_MODULES };
 
+/** The reviewed modules of chain 20994, written out: never derived from the table under test. */
+const REVIEWED_MODULES = [
+  {
+    role: "root_validator",
+    address: "0x845ADb2C711129d4f3966735eD98a9F09fC4cE57",
+    code_hash: "0x2f8b585e669feb673b21af5666d38b5a9ef3c361cf29a48299240fa97c890708",
+    source_repo: "https://github.com/zerodevapp/kernel",
+    source_commit: "e18c700262224cc6853e58ae53f0609d68eed773",
+  },
+  {
+    role: "call_policy",
+    address: "0x9a52283276A0ec8740DF50bF01B28A80D880eaf2",
+    code_hash: "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
+    source_repo: "https://github.com/zerodevapp/kernel-7579-plugins",
+    source_commit: "d4855f547176dbaa453c1768f527cbda67b17abc",
+  },
+  {
+    role: "timestamp_policy",
+    address: "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F",
+    code_hash: "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
+    source_repo: "https://github.com/zerodevapp/kernel-7579-plugins",
+    source_commit: "6e4db072c03817846bc3f4a78176722f2428f705",
+  },
+  {
+    role: "gas_policy",
+    address: "0xaeFC5AbC67FfD258abD0A3E54f65E70326F84b23",
+    code_hash: "0x906572ca775c1eebe7f038c0ca621fb6e53232916733659dbbe60ab8630550be",
+    source_repo: "https://github.com/zerodevapp/kernel-7579-plugins",
+    source_commit: "60e8429f7df510aaf87fb0ecf99f6dd87a2faa20",
+  },
+  {
+    role: "webauthn_signer",
+    address: "0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3",
+    code_hash: "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
+    source_repo: "https://github.com/fluentlabs-xyz/solidity-contracts",
+    source_commit: "00e1309cf9643469b863b52d56759c8a861f1931",
+  },
+  {
+    role: "paymaster",
+    address: "0xC1f36BF0B66f8ac4Ac8a7477378fe9C718c57c56",
+    code_hash: "0x20d941487e2a4337ee575ca973db269161cad885a8b735618f5f510e6ea75a95",
+    source_repo: "https://github.com/pimlicolabs/singleton-paymaster",
+    source_commit: "1e2305d1102242379b582142f62bd17add12b8c2",
+  },
+  {
+    role: "entry_point",
+    address: "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+    code_hash: "0x8db5ff695839d655407cc8490bb7a5d82337a86a6b39c3f0258aa6c3b582fc58",
+    source_repo: "https://github.com/eth-infinitism/account-abstraction",
+    source_commit: "7af70c8993a6f42973f520ae0752386a5032abe7",
+  },
+  {
+    role: "kernel_implementation",
+    address: "0xd6CEDDe84be40893d153Be9d467CD6aD37875b28",
+    code_hash: "0x8695a0f01916aa07d756f171089455798caa91e5a7d6a35dc2863675420a31a7",
+    source_repo: "https://github.com/zerodevapp/kernel",
+    source_commit: "cd697c7e21715d015e0643af22310a99aa17433b",
+  },
+  {
+    role: "kernel_factory",
+    address: "0x2577507b78c2008Ff367261CB6285d44ba5eF2E9",
+    code_hash: "0xcc4b1b98f5716bf61042d87bfedd4709a5c9a597c41f3bb0e6fb6fe1a4ebd37a",
+    source_repo: "https://github.com/zerodevapp/kernel",
+    source_commit: "cd697c7e21715d015e0643af22310a99aa17433b",
+  },
+];
+const REVIEWED_METADATA = {
+  ...METADATA,
+  module_manifest: { ...METADATA.module_manifest, modules: REVIEWED_MODULES },
+};
+
 type Metadata = typeof METADATA;
 type Module = (typeof MODULES)[number];
 
-function metadataWith(change: (metadata: Metadata) => void): Metadata {
-  const metadata = structuredClone(METADATA);
+function metadataWith(change: (metadata: Metadata) => void, base: Metadata = METADATA): Metadata {
+  const metadata = structuredClone(base);
   change(metadata);
   return metadata;
 }
@@ -200,11 +274,124 @@ const trustWith = (role: string, change: Partial<(typeof FICTIONAL_MODULES)[stri
 
 const ROLES = Object.keys(FICTIONAL_MODULES);
 
+/**
+ * Expects the shipped table to accept the reviewed manifest and to refuse it once changed. The
+ * first half keeps a refusal from passing on a table that accepts nothing.
+ */
+function expectShippedRefusal(change: (metadata: Metadata) => void) {
+  expect(
+    isSessionGrantReadyForChain(GRANT as Grant, REVIEWED_METADATA),
+    "the unchanged reviewed manifest",
+  ).toBe(true);
+  expect(isSessionGrantReadyForChain(GRANT as Grant, metadataWith(change, REVIEWED_METADATA))).toBe(
+    false,
+  );
+}
+
 describe("isSessionGrantReadyForChain with the trust table the SDK ships", () => {
-  it("is not ready, whatever the manifest says", () => {
+  it("is ready with the nine reviewed modules of chain 20994", () => {
+    expect(isSessionGrantReadyForChain(GRANT as Grant, REVIEWED_METADATA)).toBe(true);
+  });
+
+  it("is not ready with a manifest of made-up code hashes and commits", () => {
     expect(ready(GRANT as Grant, METADATA), "the same data with a trusted provenance").toBe(true);
     expect(isSessionGrantReadyForChain(GRANT as Grant, METADATA)).toBe(false);
   });
+
+  describe.each(REVIEWED_MODULES.map((module) => module.role))("for %s", (role) => {
+    it.each([
+      ["address", ONE],
+      ["code_hash", `0x${"ab".repeat(32)}`],
+      ["source_commit", "ab".repeat(20)],
+    ] as const)("is not ready when the manifest's %s is another one", (field, value) => {
+      expectShippedRefusal((metadata) => {
+        moduleOf(metadata, role)[field] = value;
+      });
+    });
+
+    it("is not ready when the manifest lacks the role", () => {
+      expectShippedRefusal(({ module_manifest }) => {
+        module_manifest.modules = module_manifest.modules.filter((module) => module.role !== role);
+      });
+    });
+
+    it("is not ready when the manifest names the role twice", () => {
+      expectShippedRefusal((metadata) => {
+        metadata.module_manifest.modules.push({ ...moduleOf(metadata, role) });
+      });
+    });
+  });
+
+  it.each<[string, (manifest: Metadata["module_manifest"]) => void]>([
+    [
+      "names an unknown role beside the nine",
+      (manifest) => {
+        manifest.modules.push({ ...at(manifest.modules, 0), role: "recovery_module" });
+      },
+    ],
+    [
+      "names another Kernel version",
+      (manifest) => {
+        manifest.kernel_version = "0.3.1";
+      },
+    ],
+    [
+      "names another EntryPoint version",
+      (manifest) => {
+        manifest.entry_point_version = "0.6";
+      },
+    ],
+    [
+      "names another chain",
+      (manifest) => {
+        manifest.chain_id = 20993;
+      },
+    ],
+  ])("is not ready when the manifest %s", (_name, change) => {
+    expectShippedRefusal((metadata) => change(metadata.module_manifest));
+  });
+
+  it("is not ready when the grant, the revision and the manifest agree on another paymaster", () => {
+    const grant = grantWith((changed) => {
+      changed.policy.paymaster = ONE;
+    });
+    const change = (metadata: Metadata) => {
+      metadata.policy_revision.paymaster = ONE;
+      moduleOf(metadata, "paymaster").address = ONE;
+    };
+    expect(
+      isSessionGrantReadyForChain(
+        grant,
+        metadataWith(change),
+        trustWith("paymaster", { address: ONE }),
+      ),
+      "the same paymaster with a table that trusts it",
+    ).toBe(true);
+    expect(isSessionGrantReadyForChain(GRANT as Grant, REVIEWED_METADATA)).toBe(true);
+    expect(isSessionGrantReadyForChain(grant, metadataWith(change, REVIEWED_METADATA))).toBe(false);
+  });
+
+  it.each([20993, 25363])(
+    "is not ready on chain %i, whose modules it does not trust",
+    (chainId) => {
+      const grant = grantWith((changed) => {
+        changed.chain_id = chainId;
+      });
+      const change = (metadata: Metadata) => {
+        metadata.chain_id = chainId;
+        metadata.module_manifest.chain_id = chainId;
+      };
+      const trusted = { [chainId]: FICTIONAL_MODULES };
+      expect(
+        isSessionGrantReadyForChain(grant, metadataWith(change), trusted),
+        "the same chain with a table that trusts it",
+      ).toBe(true);
+      expect(isSessionGrantReadyForChain(GRANT as Grant, REVIEWED_METADATA)).toBe(true);
+      expect(isSessionGrantReadyForChain(grant, metadataWith(change, REVIEWED_METADATA))).toBe(
+        false,
+      );
+    },
+  );
 });
 
 describe("isSessionGrantReadyForChain against a trust table", () => {
@@ -296,6 +483,14 @@ describe("isSessionGrantReadyForChain", () => {
       "names a role twice",
       (metadata) =>
         void metadata.module_manifest.modules.push({ ...at(metadata.module_manifest.modules, 1) }),
+    ],
+    [
+      "names an unknown role beside the nine",
+      (metadata) =>
+        void metadata.module_manifest.modules.push({
+          ...at(metadata.module_manifest.modules, 0),
+          role: "recovery_module",
+        }),
     ],
     [
       "names another chain",

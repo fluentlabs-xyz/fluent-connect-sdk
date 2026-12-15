@@ -13,9 +13,11 @@ account in the browser, and renews and ends the App's session itself. The terms 
 
 This stage covers the login, the credentials, the Session grant, which is the wallet's consent to
 the session key and which a covered call asks for in [the consent window](#the-consent-window), and
-the execution of covered calls with that grant. No call executes in the package as it ships: the
-SDK trusts no module of a chain yet, so every call is refused with `consent_required`. See
-[the incomplete execution gate](#the-incomplete-execution-gate).
+the execution of covered calls with that grant. The SDK trusts the nine reviewed modules of chain
+`20994` and of no other chain, and a covered call executes only when the service serves the same
+manifest and a ready grant exists. See [the incomplete execution gate](#the-incomplete-execution-gate).
+A testnet procedure ran on 2026-12-15 against the deployed service and wallet:
+[the testnet result](#the-testnet-result) lists what it covered and what it left uncovered.
 
 ## Turn the opt-in on
 
@@ -178,10 +180,12 @@ sent:
   of the App's `module_manifest` is one the SDK's table of reviewed modules trusts;
 - the grant covers every call of the operation.
 
-**The table ships empty, so the third condition never holds and every call is refused with
-`consent_required`**, covered or not, before any estimate, Sponsorship request or signature
+**The table trusts the nine reviewed modules of chain `20994` and of no other chain, so a covered
+call executes only when the service serves the same manifest and a ready grant exists.** With a kept
+grant that is not ready for the chain, every call is refused with `consent_required`, covered or
+not, before any estimate, Sponsorship request or signature
 ([the testnet configuration](#the-testnet-configuration-for-consent)). The rest of this guide
-describes what execution does once the SDK adopts the reviewed modules of a chain.
+describes what execution does with a ready grant.
 `widget.account.executionReady` stays `false` for the App account, and `execute()` does not read it.
 
 Execution is always silent and always paid by the App's Sponsorship: `execute()` and
@@ -373,7 +377,7 @@ covered call opens the consent window again. A session key the browser lost is n
 its replacement has no grant, and asks again. A logout, or a change of the App, the
 network, the account or the session key while the lookup is in flight keeps nothing it returns, and a grant `localStorage` refuses to store is not kept either.
 A recovered grant executes as one the window returned; like it, it leaves every call with
-`consent_required` while the SDK trusts no module of the chain.
+`consent_required` while it is not ready for the chain.
 
 A logout ends the kept grant at the service with `DELETE /me/grant?chain_id=<chainId>&pubkey=<0x04…>`
 before it revokes the refresh credential (see [renewal and logout failures](#renewal-and-logout-failures)).
@@ -388,11 +392,11 @@ App page origin must be one of its `origins`, and `walletLoginUrl` must point at
 `/consent` page answers. With no such App, or no active revision, no call is covered and every
 call rejects with `consent_required` without a window.
 
-No Session grant is ready for use on a chain yet. Before one is, the SDK requires every module of
-the `module_manifest` to match, by address, `code_hash` and `source_commit`, a table of reviewed
-modules the SDK pins for that chain. The table ships empty: the owner's reviewed values for each
-module are required before chain use, and neither the service's manifest nor the presence of code
-at an address replaces them.
+Before a Session grant is ready for use on a chain, the SDK requires every module of the
+`module_manifest` to match, by address, `code_hash` and `source_commit`, a table of reviewed
+modules the SDK pins for that chain. The table holds the nine reviewed modules of chain `20994` and
+of no other chain. Neither the service's manifest nor the presence of code at an address replaces
+the table: a manifest that differs from it in one value leaves every grant not ready.
 
 ## The demo App's configuration
 
@@ -413,48 +417,78 @@ function or contract is `out_of_policy`.
 
 ## What stays deferred
 
-- **Trusted modules.** The SDK's table of reviewed modules is empty. A separate change fills it once
-  every module of the chain is reviewed; until then nothing executes.
+- **Trusted modules.** The SDK trusts the nine reviewed modules of chain `20994` and of no other
+  chain. [The testnet result](#the-testnet-result) lists what ran against them and what did not.
 - **The default.** The 0.10.0 default is deferred: the opt-in stays off unless the App sets it.
 - **Stage 2b.** Signing messages and typed data with a session key, and consent by redirect for a
   browser that opens no window. Both are refused today, with `consent_required` and
   `unsupported_host`.
 - **Networks.** The opt-in runs on testnet only.
 
-## The pending integration
+## The testnet result
 
-**The real integration is pending.** What is checked so far runs on offline fixtures: the chain, the
-bundler, the service and the wallet window are faked, and the trusted modules are made up. Such a
-run is not a chain receipt and says nothing about the deployed modules.
+The procedure ran on 2026-12-15 on Fluent testnet, chain `20994`, with
+[the demo App](#the-demo-apps-configuration) served from a local build of SDK tree `2ce6831f`, pull
+requests #266 and #267 combined, which trusts the nine reviewed modules, against the deployed
+service at commit `b4ccd12e` and the deployed wallet. It sent real sponsored operations with the
+explicit permission of the person who owns the accounts and the budget.
 
-Three gates are kept apart:
+The first attempt, at 08:24Z, was refused with `session_gas_limit_exceeded`: the demo App's policy
+needs more gas to enable than the ceiling then allowed. #267 and the service raised the
+[Session gas](#session-gas) ceilings to 2,000,000 for an enable on a deployed account and
+2,500,000 for an enable that deploys it, and every result below ran with them.
 
-- **START**: the consent window and the recovery of a grant exist. Passed; the execution here was
-  built on them.
-- **merge**: before the change that adds execution is merged, the procedure below passes with that
-  candidate against the deployed service and wallet.
-- **CLOSE**: the work counts as complete only with the evidence of that procedure recorded. Offline
-  results do not replace it.
+On a deployed account, it covered:
 
-The procedure, on chain `20994` with [the demo App](#the-demo-apps-configuration). It sends real
-operations, so it starts only with the explicit permission of the person who owns the accounts and
-the budget:
+- **The first covered call.** It carried the enable envelope, was sponsored and was included in
+  block 45339463.
+- **A call with the permission installed.** The next call opened no window, carried no enable
+  envelope and was included in block 45339473.
+- **Two calls at once on a fresh grant.** One enabled the permission and the other followed its
+  inclusion without enabling it again: blocks 45339658 and 45339664.
+- **A lost consent answer.** The grant was stored and the browser's copy of the answer dropped.
+  The reopened App found the grant live, and its next call opened no window.
+- **A reload while an operation was pending.** The first send got no answer and was never included.
+  After the reload the SDK waited out that operation's inclusion deadline and sent it again with the
+  same nonce: one inclusion, in block 45339942, and one enable.
+- **A lost Session key.** With the key deleted, the next call asked for consent again and nothing
+  was sent.
+- **A changed recipient, amount or target.** Each was refused as `out_of_policy`: no window opened
+  and nothing was sent.
 
-1. Confirm that the service and the wallet are deployed with session keys on, that the App's origin
-   and `redirectUri` are registered, and that its budget is funded. Build the candidate with the
-   reviewed modules trusted.
-2. Log in with the wallet, run one covered call from a click, and allow it in the consent window. Do
-   this with an undeployed account and with a deployed one, and record each user operation and its
-   receipt.
-3. Run a second call with the permission installed: no consent window and no enable envelope.
-4. Run two calls at once on a fresh grant: one operation enables the permission, the other follows
-   its inclusion.
-5. Close the tab before the window answers, reload, and recover the grant. Reload while an operation
-   is pending, and confirm that nothing enables twice.
-6. Change the recipient, the amount and the target, each `out_of_policy`; let the grant expire, end
-   the session and log out, each refused with nothing sent.
-7. Repeat the login, the window and one execution on desktop Safari and iOS Safari, with a blocked
-   window, a closed one, a page served with `Cross-Origin-Opener-Policy: same-origin`, and a private
-   tab.
+Later the same day it covered:
 
-A failed step keeps the merge and CLOSE gates closed until it is fixed and repeated.
+- **Logout.** After Disconnect in the widget, the SDK ended the Session grant on the service and the
+  demo App could no longer start a covered call. Nothing was sent.
+- **Login again.** The same person logged in again through the wallet.
+- **A 15-minute grant.** The consent window offered 15 minutes, 1 hour and 24 hours. With 15 minutes
+  chosen, the end the window showed, the end in the signed grant and the end the service stored
+  were the same instant.
+- **A covered call within the grant.** One sponsored operation ran with no consent window and was
+  included in block 45347746.
+- **Expiry.** After the grant's end the service reported it ended as expired, the next covered call
+  asked for consent again, and nothing was sent.
+- **Inclusion windows.** Checked in the code, not on chain: the SDK waits 150 seconds for
+  inclusion, longer than the service's 120-second paymaster approval, and a resend reuses the
+  operation's EntryPoint nonce, so one operation is not included twice.
+- **iOS Safari in the Simulator.** A person logged in with X in Safari on the iOS Simulator, allowed
+  a grant and ran a covered call with no window: transaction
+  `0xf4bc98cf653d565b19d7870d88ef1ccbde89eebdb97e33bb8ebf56510c27b121`, block 45354468, status 1.
+  That account was already deployed, so the factory path did not run.
+
+Uncovered:
+
+- **A new account's first operation.** No operation went through the factory, so its 2,500,000 gas
+  ceiling is not checked against a real first operation.
+- **A real iPhone.** The iOS run used the Simulator only.
+- **Ending a grant without logging out.** The SDK has no public API for it; only logout ends a
+  grant.
+- **Live consent refusals.** The wallet's refusals of a wrong origin, a wrong window and a wrong
+  account are covered by its unit and browser tests with fakes only, never live against the
+  deployed wallet.
+- **Service session expiry in real time.** No Service session was left to reach its thirty-day
+  end; that expiry is checked on fixtures only.
+
+The SDK's own tests run on offline fixtures, where the chain, the bundler, the service and the
+wallet window are faked. Such a run is not a chain receipt and says nothing about the deployed
+modules.

@@ -35,10 +35,58 @@ export type TrustedModules = Readonly<
 >;
 
 /**
- * The module deployments the SDK trusts, by chain and role. Empty until the owner supplies
- * reviewed code hashes and source commits, so no Session grant is ready for use on any chain.
+ * The module deployments the SDK trusts, by chain and role: the nine reviewed modules of Fluent
+ * testnet. A chain with no entry here has no trusted module, so no Session grant is ready on it.
  */
-const TRUSTED_MODULES: TrustedModules = {};
+const TRUSTED_MODULES: TrustedModules = {
+  20994: {
+    root_validator: {
+      address: "0x845ADb2C711129d4f3966735eD98a9F09fC4cE57",
+      code_hash: "0x2f8b585e669feb673b21af5666d38b5a9ef3c361cf29a48299240fa97c890708",
+      source_commit: "e18c700262224cc6853e58ae53f0609d68eed773",
+    },
+    call_policy: {
+      address: "0x9a52283276A0ec8740DF50bF01B28A80D880eaf2",
+      code_hash: "0x99fc4b02bdbb9a5133728a2bfffb458bf8530b1b068d6d4334f69dcb454ace78",
+      source_commit: "d4855f547176dbaa453c1768f527cbda67b17abc",
+    },
+    timestamp_policy: {
+      address: "0xB9f8f524bE6EcD8C945b1b87f9ae5C192FdCE20F",
+      code_hash: "0x1e7146c888fec3f757e9ed5473b766cdb8a782e1e10c39f65cbc68f4ab83c4d2",
+      source_commit: "6e4db072c03817846bc3f4a78176722f2428f705",
+    },
+    gas_policy: {
+      address: "0xaeFC5AbC67FfD258abD0A3E54f65E70326F84b23",
+      code_hash: "0x906572ca775c1eebe7f038c0ca621fb6e53232916733659dbbe60ab8630550be",
+      source_commit: "60e8429f7df510aaf87fb0ecf99f6dd87a2faa20",
+    },
+    webauthn_signer: {
+      address: "0x65DEeC8fEe717dc044D0CFD63cCf55F02cCaC2b3",
+      code_hash: "0x62b28fd017f103166adc173fd9c173ff3f74238bcf1646fcca69bed4630f7380",
+      source_commit: "00e1309cf9643469b863b52d56759c8a861f1931",
+    },
+    paymaster: {
+      address: "0xC1f36BF0B66f8ac4Ac8a7477378fe9C718c57c56",
+      code_hash: "0x20d941487e2a4337ee575ca973db269161cad885a8b735618f5f510e6ea75a95",
+      source_commit: "1e2305d1102242379b582142f62bd17add12b8c2",
+    },
+    entry_point: {
+      address: "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+      code_hash: "0x8db5ff695839d655407cc8490bb7a5d82337a86a6b39c3f0258aa6c3b582fc58",
+      source_commit: "7af70c8993a6f42973f520ae0752386a5032abe7",
+    },
+    kernel_implementation: {
+      address: "0xd6CEDDe84be40893d153Be9d467CD6aD37875b28",
+      code_hash: "0x8695a0f01916aa07d756f171089455798caa91e5a7d6a35dc2863675420a31a7",
+      source_commit: "cd697c7e21715d015e0643af22310a99aa17433b",
+    },
+    kernel_factory: {
+      address: "0x2577507b78c2008Ff367261CB6285d44ba5eF2E9",
+      code_hash: "0xcc4b1b98f5716bf61042d87bfedd4709a5c9a597c41f3bb0e6fb6fe1a4ebd37a",
+      source_commit: "cd697c7e21715d015e0643af22310a99aa17433b",
+    },
+  },
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -148,7 +196,7 @@ export function readActiveSessionRules(
  * hash and source commit is the one `trusted` holds for that chain and role; an active revision
  * the grant repeats exactly within its maximum lifetime; the grant's page origin registered; and
  * an init code that is empty or calls the manifest's Kernel factory. Missing or mismatched data
- * answers `false`, and so does every grant while the SDK's own trust table is empty.
+ * answers `false`, and so does every grant on a chain `trusted` has no entry for.
  */
 export function isSessionGrantReadyForChain(
   grant: SessionGrant,

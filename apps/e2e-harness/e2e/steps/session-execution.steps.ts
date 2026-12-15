@@ -1,8 +1,9 @@
 /**
  * The App's own execution with a Session grant, on the harness page `/?sessionKeys=<trust>`:
  * `fictional` compares the App's modules with the harness's made-up trust table, `shipped` with
- * the empty one the SDK ships. The page shows the button "Run the App action", which executes one
- * covered call, and the status "App action result": `done`, or `refused` and the error's code.
+ * the one the SDK ships, which does not trust them. The page shows the button "Run the App
+ * action", which executes one covered call, and the status "App action result": `done`, or
+ * `refused` and the error's code.
  *
  * Fakes, beside `e2e/fakeNetwork.ts`, all offline:
  * - the browser storage of a person who logged in with the wallet: the App's credentials, its
@@ -417,9 +418,12 @@ Given("the App lost its Session grant and the service still has it", async ({ pa
   await openApp(page, { trust: "fictional", kept: false, recoverable: true });
 });
 
-Given("the App holds a Session grant and the SDK trusts no module", async ({ page }) => {
-  await openApp(page, { trust: "shipped", kept: true, recoverable: false });
-});
+Given(
+  "the App holds a Session grant and the SDK does not trust the App's modules",
+  async ({ page }) => {
+    await openApp(page, { trust: "shipped", kept: true, recoverable: false });
+  },
+);
 
 Given("the App session ends while Sponsorship is asked for", async ({ page }) => {
   outsideOf(page).endSessionOnSponsorship = true;
