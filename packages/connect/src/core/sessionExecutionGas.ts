@@ -36,14 +36,15 @@ export function readSessionGasLimits<Field extends SessionGasField>(
 }
 
 /**
- * Reports whether the five limits together pass the service's ceiling for the operation: 1,500,000
- * when it deploys the account and enables the permission, 1,200,000 when it only enables the
- * permission, 600,000 once the permission is installed.
+ * Reports whether the five limits together pass the service's ceiling for the operation: 2,500,000
+ * when it deploys the account and enables the permission, 2,000,000 when it only enables the
+ * permission, 600,000 once the permission is installed. The 2,500,000 is provisional, projected
+ * from a deployed account, and is to be replaced by a value measured on a real new account.
  */
 export function exceedsSessionGasCeiling(
   limits: SessionGasLimits,
   operation: { deploys: boolean; enables: boolean },
 ): boolean {
-  const ceiling = operation.deploys ? 1_500_000n : operation.enables ? 1_200_000n : 600_000n;
+  const ceiling = operation.deploys ? 2_500_000n : operation.enables ? 2_000_000n : 600_000n;
   return SESSION_GAS_FIELDS.reduce((sum, field) => sum + limits[field], 0n) > ceiling;
 }
