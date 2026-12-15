@@ -231,14 +231,16 @@ describe(`${GUIDE}: session execution`, () => {
       "preVerificationGas",
       "paymasterVerificationGasLimit",
       "paymasterPostOpGasLimit",
-      "1,500,000",
-      "1,200,000",
+      "2,500,000",
+      "2,000,000",
       "600,000",
       "POST /paymaster/{app_id}",
     ]) {
       expect(body).toContain(term);
     }
     expect(body).toMatch(/stub/i);
+    expect(body).toMatch(/2,500,000 is provisional/);
+    expect(body).toMatch(/replaced by a value measured on a real new account/);
   });
 
   it("documents the session execution contract: every refusal, its cause and what the App does", () => {
