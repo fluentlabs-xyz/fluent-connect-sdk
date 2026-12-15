@@ -325,8 +325,8 @@ session key login: a 0.9.x opt-in on testnet, described in full in
 - **What the App account can do**: `execute()` runs a covered call only on chain `20994`, when the
   service serves the manifest of the nine reviewed modules the SDK trusts and a ready Session grant
   exists. Without a ready grant it rejects with `FluentAuthError` `consent_required`, or with the
-  outcome of the consent window it opened. The real integration is still
-  [pending](session-keys-stage-2a.md#the-pending-integration).
+  outcome of the consent window it opened. [The testnet result](session-keys-stage-2a.md#the-testnet-result)
+  lists what ran on chain and what did not.
 - **What it does not do yet**: the App account cannot sign messages or typed data, and cannot
   execute with a Review, another Gas payment or fixed gas limits. `signMessage()`,
   `signTypedData()` and such an `execute()` reject with `consent_required`
