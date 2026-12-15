@@ -115,9 +115,10 @@ export type InlineConnectModalProps = {
   /**
    * With the session key opt-in, starts a Wallet login for the method picked: X, Google and
    * email each leave for the wallet, and a passkey is not offered. A rejection is shown as the
-   * dialog's error. Absent, the Fluent methods run Direct login.
+   * dialog's error. `isCurrent` answers `false` once the dialog has closed or reopened, and the
+   * login then leaves the page alone. Absent, the Fluent methods run Direct login.
    */
-  onWalletLogin?: (method: FluentWalletLoginMethod) => Promise<void>;
+  onWalletLogin?: (method: FluentWalletLoginMethod, isCurrent: () => boolean) => Promise<void>;
 };
 
 export function InlineConnectModal(props: InlineConnectModalProps) {
@@ -222,6 +223,8 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       setCaptchaError("");
       setBusy(false);
       setSlow(false);
+      // An operation that has not settled no longer holds the methods of the next opening.
+      operation.current = null;
       fluentChosen.current = false;
       fluentGate.current = undefined;
       clearInlineOAuth();
@@ -504,9 +507,9 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
   // Sits above the title: the spinner of a wait.
   let headerIcon: React.ReactNode = null;
   const walletLogin = (method: FluentWalletLoginMethod) =>
-    run(async () => {
+    run(async (isCurrent) => {
       track("connect_method_selected", { method: "fluent" });
-      await onWalletLogin?.(method);
+      await onWalletLogin?.(method, isCurrent);
     }, false);
   const walletLoginButton = (method: FluentWalletLoginMethod) => {
     const label = {

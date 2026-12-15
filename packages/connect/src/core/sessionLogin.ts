@@ -57,7 +57,8 @@ async function s256(verifier: string): Promise<string> {
  * the end mark of the App's session as the attempt starts, returned with its callback.
  *
  * @throws `FluentAuthError` with `code` `unsupported_host` when `sessionStorage` does not keep the
- * attempt, which the callback could then not be matched against.
+ * attempt, which the callback could then not be matched against, and an `Error`, storing
+ * nothing, when `isCurrent` answers `false` once the challenge is computed.
  */
 export async function prepareWalletLogin(params: {
   appId: string;
@@ -65,6 +66,8 @@ export async function prepareWalletLogin(params: {
   redirectUri: string;
   walletLoginUrl: string;
   sessionEnd: string | null;
+  /** Answers `false` once the login was dropped; the attempt is then not stored. */
+  isCurrent?: () => boolean;
 }): Promise<{ url: string; attemptId: string }> {
   const attempt: LoginAttempt = {
     v: 1,
@@ -76,6 +79,7 @@ export async function prepareWalletLogin(params: {
     sessionEnd: params.sessionEnd ?? null,
   };
   const challenge = await s256(attempt.verifier);
+  if (params.isCurrent?.() === false) throw new Error("The login was dropped before it started.");
   const storage = resolveSessionStorage();
   if (!writeStoredValue(storage, FLUENT_WALLET_LOGIN_ATTEMPT_KEY, JSON.stringify(attempt))) {
     throw new FluentAuthError(
