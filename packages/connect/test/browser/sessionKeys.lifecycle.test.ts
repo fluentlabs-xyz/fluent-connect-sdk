@@ -2069,6 +2069,68 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     );
   },
 
+  async "expired-login-reported-then-cleared"(env) {
+    const context = await env.newContext();
+    const start = Date.now();
+    await context.clock.install({ time: start });
+    const page = await openConsentApp(env, context, 0, {
+      hook: {
+        module: env.coreModule("../widget/hooks/useSessionKeyAuth.ts"),
+        logger: env.coreModule("debugLogger.ts"),
+        settings: {
+          appId: APP_A,
+          publicApiUrl: env.serviceBase,
+          renewalOffsetSeconds: 60,
+          chainId: CHAIN_ID,
+          redirectUri: `${env.baseUrl}/`,
+          walletLoginUrl: env.walletLoginUrl,
+        },
+      },
+    });
+    // A 204 from the wallet cancels the navigation, so the tab stays on the App page.
+    await page.route(`${env.walletLoginUrl}**`, (route) => route.fulfill({ status: 204 }));
+    const attempt = async () =>
+      await page.evaluate(() =>
+        JSON.parse(sessionStorage.getItem("fluent:session-login:v1") ?? "{}"),
+      );
+    const loginError = async () => await read<string | null>(page, "loginError");
+    const started = await read<Promise<Settled>>(page, "startLogin");
+    check(started.ok, "the first login attempt starts", started);
+    const { state, verifier } = await attempt();
+    check(
+      typeof state === "string" && typeof verifier === "string" && verifier.length >= 43,
+      "the App page holds the attempt's state and verifier",
+    );
+    await context.clock.setSystemTime(start + 600_001 + 5_000);
+    await page.goto(`${env.baseUrl}/?code=expired-code&state=${state}`);
+    await waitReady(page);
+    await until(
+      async () => (await loginError()) === "Your login took too long. Log in again to continue.",
+      10_000,
+      "an expired callback sets loginError to say the login took too long",
+      () => page.url(),
+    );
+    const message = String(await loginError());
+    check(
+      !["expired-code", state, verifier].some((secret) => message.includes(secret)),
+      "the message names no code, state or verifier",
+    );
+    check(
+      env.service.requests("POST /auth/token").length === 0,
+      "the expired code is not redeemed",
+    );
+    // The second navigation is cancelled too, so the cleared message is read on the App page.
+    const again = await read<Promise<Settled>>(page, "startLogin");
+    check(again.ok, "a new login attempt starts", again);
+    await until(
+      async () => (await loginError()) === null,
+      5_000,
+      "a new attempt clears the message before the tab leaves for the wallet",
+      () => loginError(),
+    );
+    check((await attempt()).state !== state, "the new attempt stores a fresh state");
+  },
+
   async "pending-login-keeps-live-key"(env) {
     env.registerRedirect(APP_A, `${env.baseUrl}/`);
     env.service.accounts.push(ACCOUNT("1"), ACCOUNT("2"));

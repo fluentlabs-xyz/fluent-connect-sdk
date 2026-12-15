@@ -42,6 +42,8 @@ type HookAuth = {
   restored: boolean;
   account: string | undefined;
   refuseExecution: (calls: unknown) => Promise<Error>;
+  loginError: string | null;
+  startLogin: (method: string) => Promise<void>;
 };
 
 /** A settled public call: its value, or the error's name, code and message. */
@@ -276,6 +278,8 @@ function HookProbe({ useAuth }: { useAuth: (settings: unknown) => HookAuth }) {
   const [settings, setSettings] = useState(harnessConfig.hook?.settings);
   applyChange = (change) => setSettings((before) => ({ ...before, ...change }));
   const auth = useAuth(settings);
+  window.__harness.loginError = () => auth.loginError;
+  window.__harness.startLogin = (method = "x") => settle(() => auth.startLogin(method));
   contexts[0] = {
     status: !auth.restored ? "restoring" : auth.account ? "connected" : "disconnected",
     widget: {
