@@ -176,7 +176,7 @@ describe(`${GUIDE}: consent and the Session grant`, () => {
     expect(recovery).toContain("consent_required");
   });
 
-  it("says a grant does not execute yet: the partial-execution boundary", () => {
+  it("says which calls a grant executes and which are refused: the partial-execution boundary", () => {
     const body = section(guide, /execution/i);
     expect(body).toMatch(/grant/i);
     expect(body).toContain("consent_required");
@@ -286,7 +286,10 @@ describe(`${GUIDE}: session execution`, () => {
     expect(body).toContain("0.10.0 default is deferred");
     expect(body).toMatch(/redirect/i);
     expect(body).toMatch(/messages/i);
-    expect(body).toMatch(/table .*empty|empty .*table/is);
+    expect(body).toMatch(
+      /trusts the nine reviewed modules of chain `20994` and of no other\s+chain/,
+    );
+    expect(guide).not.toMatch(/table[^.]*\bempty\b|trusts no module/i);
   });
 
   it("documents the pending integration: its gates, its procedure and no claimed receipt", () => {

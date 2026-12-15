@@ -22,8 +22,8 @@
  * - `@privy-io/react-auth` 2.25.0 and `@reown/appkit/react` 1.8.20 (`test/fakes/fluentId.ts`),
  *   Privy wrapped to record that it was called;
  * - the table of trusted modules, injected through the third parameter of the real
- *   `isSessionGrantReadyForChain`. Its code hashes and commits are made up, and the table the SDK
- *   ships is empty, which two cases read as it is.
+ *   `isSessionGrantReadyForChain`. Its code hashes and commits are made up, so the table the SDK
+ *   ships, which one case reads as it is, does not trust them.
  *
  * Everything here is an offline fixture. The grant is the service's compiler vector, whose session
  * key is the P-256 generator point (private key 1); no result is a chain receipt or says anything
@@ -1992,7 +1992,7 @@ describe("dispatch under the session key opt-in", () => {
   });
 
   it.each([
-    ["the empty table the SDK ships", null],
+    ["the table the SDK ships", null],
     [
       "a table with another code hash",
       fictionalTrust({ role: "webauthn_signer", code_hash: `0x${"e7".repeat(32)}` }),
