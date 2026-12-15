@@ -38,6 +38,8 @@ export type BridgeTxItem = {
   status: BridgeTxStatus;
   successful_call: boolean;
   token_decimals?: number;
+  /** The token's contract on Ethereum, whichever way the transfer went. Absent for the coin. */
+  token_l1_address?: Address;
   token_symbol?: string;
   transfer_type: "deposit" | "withdrawal";
   value: string;

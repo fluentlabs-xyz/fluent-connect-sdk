@@ -53,7 +53,7 @@ A Display token a builder adds for their own users. Extends the Default set, nev
 _Avoid_: custom token, builder token, host token
 
 **User token**:
-A Display token an end user adds by contract address. Its metadata is read from the chain, never accepted as typed input, and it is always labelled as user-added.
+A Display token an end user adds by contract address, or the widget adds for them when their Deposit of an Unverified token arrives. Its metadata is read from the chain, never accepted as typed input, and it is always labelled as user-added.
 _Avoid_: custom token, imported token, manual token
 
 **Token identity**:
@@ -207,6 +207,10 @@ _Avoid_: single-step bridge, limit order bridge, M0 bridge, intent
 **Delivered token**:
 What a Deposit lands as on Fluent. The token that was sent, except on a route that converts it on Ethereum first, where it is what the conversion produced, and on an Order deposit, where it is what the solver pays.
 _Avoid_: destination token, received token, target token
+
+**Unverified token**:
+An ERC-20 on Ethereum that the Bridge page does not list, named by its contract address to be carried by a Deposit over the canonical bridge. Its symbol, name and decimals are read from the chain, never accepted as typed input, and it is always labelled as unverified: its symbol is the contract's own claim, so it is lent no glyph, price or Fluent swap that a Default token of the same symbol has. It lands on Fluent as the token the bridge's gateway pairs it with, which the widget keeps as a User token once the Deposit has arrived.
+_Avoid_: unlisted token, custom token, pasted token, imported token, unknown token
 
 **Fluent swap**:
 A trade between two Default tokens on Fluent, sent by the Fluent ID itself through FluxFlow. Fluent mainnet only: FluxFlow has no other deployment.

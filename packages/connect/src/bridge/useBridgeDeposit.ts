@@ -2,8 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BaseError,
+  ExecutionRevertedError,
   createPublicClient,
   decodeEventLog,
+  encodeFunctionData,
   erc20Abi,
   formatUnits,
   padHex,
@@ -211,6 +214,46 @@ function isUserRejection(error: unknown): boolean {
 }
 
 /**
+ * Reports whether `erc20` refuses to raise the allowance `current` to `needed` in one step.
+ * USDT on Ethereum, and tokens written like it, revert an `approve` that changes one non-zero
+ * allowance into another, so an allowance left by an earlier, smaller approval has to be set to
+ * zero first. Asked of the chain rather than known by address: an Unverified token may be any
+ * contract. A read that fails for another reason answers `false`, and the approval is sent as
+ * it would have been.
+ */
+async function allowanceMustBeCleared({
+  client,
+  erc20,
+  owner,
+  spender,
+  current,
+  needed,
+}: {
+  client: { call: (request: { account: Address; to: Address; data: Hash }) => Promise<unknown> };
+  erc20: Address;
+  owner: Address;
+  spender: Address;
+  current: bigint;
+  needed: bigint;
+}): Promise<boolean> {
+  if (current === 0n || current >= needed) return false;
+  try {
+    await client.call({
+      account: owner,
+      to: erc20,
+      data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender, needed] }),
+    });
+    return false;
+  } catch (error) {
+    return (
+      error instanceof BaseError &&
+      error.walk((cause) => cause instanceof ExecutionRevertedError) instanceof
+        ExecutionRevertedError
+    );
+  }
+}
+
+/**
  * Reads the amount the facility handed out from its own event, or `undefined` when the receipt
  * holds none. Extensions swap at par, but the bridge leg must carry what arrived: a predicted
  * number ahead of it would try to bridge USDnr the wallet does not hold.
@@ -247,7 +290,13 @@ export function useBridgeDeposit({
    * this hook then follows it no further and goes back to an empty form, which is
    * how a Two-step deposit moves to the swap leg's owner above the drawer.
    */
-  onSubmitted?: (deposit: { hash: Hash; sender: Address; delivered: bigint }) => boolean;
+  onSubmitted?: (deposit: {
+    hash: Hash;
+    sender: Address;
+    /** The address on Fluent the Deposit is credited to. */
+    recipient: Address;
+    delivered: bigint;
+  }) => boolean;
 }): UseBridgeDeposit {
   // Read at the signature, not at the press: the form's choice may change in between.
   const onSubmittedRef = useRef(onSubmitted);
@@ -313,10 +362,11 @@ export function useBridgeDeposit({
   const viaFacility = isSwap && !isOrder && !routeChecking;
 
   // Switching tokens invalidates the typed amount: the decimals differ, and so
-  // does what "max" means.
-  const [amountSymbol, setAmountSymbol] = useState(token.symbol);
-  if (amountSymbol !== token.symbol) {
-    setAmountSymbol(token.symbol);
+  // does what "max" means. Keyed on the address too: two Unverified tokens may share a symbol.
+  const amountTokenKey = `${token.symbol}:${token.l1Address?.toLowerCase() ?? ""}`;
+  const [amountToken, setAmountToken] = useState(amountTokenKey);
+  if (amountToken !== amountTokenKey) {
+    setAmountToken(amountTokenKey);
     setAmount("");
   }
 
@@ -462,6 +512,10 @@ export function useBridgeDeposit({
   // watching the destination does not depend on which chain the shared wallet
   // happens to sit on.
   const relayBaseline = useRef<bigint | undefined>(undefined);
+  // A press being worked on. The form leaves `idle` only after the first read, so a second
+  // press in that gap would send a second Deposit; a state update that press has not seen yet
+  // cannot stop it, and this can.
+  const submitting = useRef(false);
   // Whom the Deposit in flight is credited to, fixed when it is submitted: `recipient` is the
   // form's, and becomes another account when a Fluent ID signs in before the funds land.
   const depositRecipient = useRef<Address | undefined>(undefined);
@@ -586,6 +640,8 @@ export function useBridgeDeposit({
       "fluent-bridge-gas",
       route.source.id,
       deliveredToken.symbol,
+      // Two Unverified tokens may share a symbol.
+      deliveredToken.l1Address?.toLowerCase(),
       address,
       recipient,
       amountWei?.toString(),
@@ -676,15 +732,25 @@ export function useBridgeDeposit({
   }, [spendable, token.decimals]);
 
   const readDestinationBalance = useCallback(
-    (account: Address) =>
-      deliveredToken.route === "native" || !deliveredToken.l2Address
-        ? destinationClient.getBalance({ address: account })
-        : destinationClient.readContract({
-            address: deliveredToken.l2Address,
-            abi: erc20Abi,
-            functionName: "balanceOf",
-            args: [account],
-          }),
+    async (account: Address) => {
+      const erc20 = deliveredToken.route === "native" ? undefined : deliveredToken.l2Address;
+      if (!erc20) return destinationClient.getBalance({ address: account });
+      try {
+        return await destinationClient.readContract({
+          address: erc20,
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          args: [account],
+        });
+      } catch (error) {
+        // The gateway deploys an Unverified token's pegged token with the first Deposit of it to
+        // land: until then nobody holds any, and that is the balance arrival is measured from.
+        if (!deliveredToken.unverified) throw error;
+        const code = await destinationClient.getCode({ address: erc20 });
+        if (code && code !== "0x") throw error;
+        return 0n;
+      }
+    },
     [deliveredToken, destinationClient],
   );
 
@@ -739,16 +805,27 @@ export function useBridgeDeposit({
     setApproving(true);
     void (async () => {
       try {
-        const hash = await writeContractAsync({
-          address: erc20,
-          abi: erc20Abi,
-          functionName: "approve",
-          args: [spender, amountWei],
-          chainId: route.source.id,
+        const refused = await allowanceMustBeCleared({
+          client: publicClient,
+          erc20,
+          owner: address,
+          spender,
+          current: allowance ?? 0n,
+          needed: amountWei,
         });
-        const receipt = await publicClient.waitForTransactionReceipt({ hash });
-        if (receipt.status === "reverted") {
-          throw new Error(`The ${token.symbol} approval transaction reverted`);
+        // One signature more, and only for a token that asks for it.
+        for (const value of refused ? [0n, amountWei] : [amountWei]) {
+          const hash = await writeContractAsync({
+            address: erc20,
+            abi: erc20Abi,
+            functionName: "approve",
+            args: [spender, value],
+            chainId: route.source.id,
+          });
+          const receipt = await publicClient.waitForTransactionReceipt({ hash });
+          if (receipt.status === "reverted") {
+            throw new Error(`The ${token.symbol} approval transaction reverted`);
+          }
         }
         // `needsApproval` reads from this; the stepper moves on once it lands.
         await refetchAllowance();
@@ -760,6 +837,7 @@ export function useBridgeDeposit({
     })();
   }, [
     address,
+    allowance,
     amountWei,
     bridgeSpender,
     fail,
@@ -776,6 +854,7 @@ export function useBridgeDeposit({
   const submit = useCallback(() => {
     if (!recipient || !address || amountWei === undefined || fee === undefined) return;
     if (!publicClient) return;
+    if (submitting.current) return;
 
     relayBaseline.current = undefined;
     depositRecipient.current = recipient;
@@ -842,7 +921,14 @@ export function useBridgeDeposit({
               })),
           });
 
-          if (onSubmittedRef.current?.({ hash, sender: address, delivered: quote.amountOut })) {
+          if (
+            onSubmittedRef.current?.({
+              hash,
+              sender: address,
+              recipient,
+              delivered: quote.amountOut,
+            })
+          ) {
             relayBaseline.current = undefined;
             setState({ phase: "idle", slow: false });
             setAmount("");
@@ -876,19 +962,32 @@ export function useBridgeDeposit({
         phase: "approving",
         stepLabel: `Approve ${symbol} in your wallet`,
       }));
-      const approveHash = await writeContractAsync({
-        address: erc20,
-        abi: erc20Abi,
-        functionName: "approve",
-        args: [spender, needed],
-        chainId: route.source.id,
+      const refused = await allowanceMustBeCleared({
+        client: publicClient,
+        erc20,
+        owner: address,
+        spender,
+        current,
+        needed,
       });
-      const approveReceipt = await publicClient.waitForTransactionReceipt({ hash: approveHash });
-      if (approveReceipt.status === "reverted") {
-        throw new Error(`The ${symbol} approval transaction reverted`);
+      for (const value of refused ? [0n, needed] : [needed]) {
+        const approveHash = await writeContractAsync({
+          address: erc20,
+          abi: erc20Abi,
+          functionName: "approve",
+          args: [spender, value],
+          chainId: route.source.id,
+        });
+        const approveReceipt = await publicClient.waitForTransactionReceipt({
+          hash: approveHash,
+        });
+        if (approveReceipt.status === "reverted") {
+          throw new Error(`The ${symbol} approval transaction reverted`);
+        }
       }
     };
 
+    submitting.current = true;
     void (async () => {
       try {
         // What the bridge leg carries: the typed amount, or whatever the swap produced.
@@ -980,7 +1079,14 @@ export function useBridgeDeposit({
               });
         }
 
-        if (onSubmittedRef.current?.({ hash, sender: address, delivered: bridgeAmount })) {
+        if (
+          onSubmittedRef.current?.({
+            hash,
+            sender: address,
+            recipient,
+            delivered: bridgeAmount,
+          })
+        ) {
           relayBaseline.current = undefined;
           setState({ phase: "idle", slow: false });
           setAmount("");
@@ -989,6 +1095,8 @@ export function useBridgeDeposit({
         setState((s) => ({ ...s, phase: "submitted", hash, stepLabel: undefined }));
       } catch (error) {
         fail(error, "The deposit could not be sent");
+      } finally {
+        submitting.current = false;
       }
     })();
   }, [

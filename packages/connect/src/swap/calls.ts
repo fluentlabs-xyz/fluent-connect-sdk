@@ -14,11 +14,19 @@ import { applyFluentSwapSlippage, getFluentSwapDeadline } from "./slippage";
 import { isNativeFluentSwapToken } from "./tokens";
 
 /**
- * The id of the Batch operation a Fluent swap builds, as `FLUENT_SEND_TOKEN_OP_ID` is a Send's:
+ * The id of the Batch operation a Two-step deposit's Fluent swap builds, and of every call of a
+ * Fluent swap, as `FLUENT_SEND_TOKEN_OP_ID` is a Send's:
  * every widget operation reaches the chain through the same `createBatchOp`, and the id tells
  * one of them from an App's afterwards.
  */
 export const FLUENT_SWAP_OP_ID = "fluent-swap";
+
+/**
+ * The id of the Batch operation the Bridge page's Swap form builds. Its own, apart from
+ * `FLUENT_SWAP_OP_ID`: a confirmed Review of that one opens the Two-step deposit's Transfer
+ * page, and a swap asked for on its own has no Deposit to show there.
+ */
+export const FLUENT_SWAP_FORM_OP_ID = "fluent-swap-form";
 
 export type FluentSwapCalls = {
   /** The approval, where the input is an ERC-20, followed by the router call. */

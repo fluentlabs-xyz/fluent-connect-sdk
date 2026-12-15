@@ -176,6 +176,57 @@ Five consequences reach your integration:
 Nothing here is configurable and no prop changed: a two-step deposit is the
 user's choice on that page, made per deposit.
 
+## Depositing a token the Bridge page does not list
+
+The Deposit form's token list also takes a contract address. An address typed
+into its search is looked up on Ethereum, and an ERC-20 found there can be
+picked and deposited over the canonical bridge: an **Unverified token**.
+
+- **The token is read from the chain.** Its symbol, name and decimals are what
+  the contract answers, cut to a row's width and without control or formatting
+  characters. Where Ethereum does not answer, the form says the token could not
+  be looked up, and does not call the address no token. An address with no `symbol` or
+  `decimals`, or with more than 18 decimals, is not offered. An address the page
+  already lists (BLEND, USDnr, USDC) picks that token, with its own route.
+- **It is labelled, and lent nothing by its name.** The row says "unverified" and
+  shows the address; the form says where the token arrives. Whatever symbol the
+  contract uses, the token gets no glyph, no USD figure and no Two-step deposit
+  that a Default token of that symbol has.
+- **It crosses like BLEND does.** The External wallet approves the bridge's
+  ERC-20 gateway for exactly the amount and calls `sendTokens`, paying the
+  bridge fee in ETH. A token that refuses to change one non-zero allowance into
+  another, as USDT does, is first approved for zero when an earlier approval
+  left a smaller allowance: one signature more. The widget does not know how a particular token behaves: one
+  that takes a fee on transfer or rebases may deliver another amount than was
+  sent.
+- **It arrives as the gateway's token on Fluent.** That is the pegged token the
+  gateway deploys for it, or the original where the token was bridged from
+  Fluent. Once the Deposit has arrived the widget keeps that token as a User
+  token, under the symbol, name and decimals its contract on Fluent answers, and
+  the token list shows its balance. The widget waits for the arrival for as long
+  as it stays mounted with the same account, on any of its pages, for up to two
+  hours; after a reload, or for an account that signed out before the arrival,
+  the user adds the address as a User token themselves. The user can remove the
+  token as any other User token.
+- **Activity gives it no glyph and no price.** A Deposit of a token that calls
+  itself BLEND, USDnr or ETH is listed under that symbol with its first letter
+  on the tile and no USD figure: the bridge's rows are told apart by the token's
+  contract on Ethereum, never by its symbol.
+- **WETH is not offered.** It crosses through a gateway of its own, which lands
+  it as Fluent's WETH; the form says so for its address and offers no deposit.
+- **The way back is the Portal.** The Withdrawal form carries ETH, BLEND and
+  USDnr alone.
+- **The pick is remembered in `localStorage`.** The last 12 are kept per network
+  under `fluent-connect:bridge-unverified-tokens:v1:<network>` in your page's
+  origin and listed again without the address. A stored token is only a row to
+  pick: once picked it is looked up on Ethereum again, the form goes on with
+  what the chain answers, and nothing is approved or deposited until it has. A
+  stored address no token answers for is dropped. Where the browser refuses
+  storage, a token is picked by its address each time.
+- **Both networks.** The lookup runs wherever the bridge has an ERC-20 gateway.
+
+Nothing here is configurable and no prop changed.
+
 ## A Withdrawal from the Bridge page
 
 The Bridge page has a switch between a Deposit and a **Withdrawal**: money
@@ -262,3 +313,36 @@ Five consequences reach your integration:
   path have no bridge row there.
 - **Nothing is configurable and no prop changed.** `onBalancesChange` reports the
   balance a Withdrawal leaves, as it does after any Batch operation.
+
+## A Fluent swap from the Bridge page
+
+For a Fluent ID on mainnet the same switch has a third choice, **Swap**: a trade
+between two of the Default tokens (ETH, USDnr, BLEND) on Fluent, through
+FluxFlow. Nothing crosses a chain and no External wallet is involved.
+
+- **It is one Batch operation.** The smart account approves exactly the amount
+  being sold, where what is sold is an ERC-20, and calls the FluxFlow router
+  (`0x23a8…3701`), atomically, through the Fluent transaction review. If you set
+  `quickSign.whitelistAddresses` ([configuration.md](configuration.md)), the
+  router and the token sold have to be on the list for Quick sign to cover it;
+  otherwise the user sees the Review.
+- **The price is a quote, and the swap has a floor.** The form shows what the
+  pools would pay now and reads it again every 15 seconds. The swap is sent with
+  a minimum of that quote less 0.5%: if the pools would pay less by the time it
+  is mined, the swap is not made and nothing is sold. The slippage is fixed and
+  the user cannot change it.
+- **Gas is the Fluent ID's own.** It is sponsored or paid in the Gas token from
+  User settings, as any Batch operation is. Selling ETH keeps 0.0002 ETH back
+  for it, and selling the Gas token itself keeps that reserve's worth of the
+  token back where FluxFlow prices it, so "Max" is then a little less than the
+  balance.
+- **It needs a Fluent ID.** A user whose Widget account is an External wallet is
+  not offered the Swap form: the approval and the swap would be two transactions
+  of that wallet, each with gas of its own.
+- **Mainnet only.** FluxFlow is not deployed on testnet, and the switch has no
+  Swap there.
+- **Nothing is stored.** A swap whose Review is dismissed returns to the form as
+  it was typed. A finished swap is shown once on the page, with a link to the
+  explorer, and is listed in the drawer's Activity as any swap of the account is.
+- **Nothing is configurable and no prop changed.** `onBalancesChange` reports the
+  balances a swap leaves, as it does after any Batch operation.

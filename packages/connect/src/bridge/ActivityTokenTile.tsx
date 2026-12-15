@@ -23,9 +23,11 @@ const RING_BY_SURFACE = {
 
 /**
  * A token on a round tile, badged with the chain the row happened on. The
- * glyphs are the token list's, so ETH here is ETH there. Symbols come from the
- * bridge's own token config, the indexer and FluentScan, never a stranger's
- * contract, so the list's `isFluentDefaultToken` gate does not apply.
+ * glyphs are the token list's, so ETH here is ETH there, and they are found by
+ * symbol. A bridge row knows whether its symbol is a listed token's or a stranger
+ * contract's own claim (`BridgeHistoryRow.unverified`) and passes `unverified`
+ * for the second, which draws the symbol's first letter in place of a glyph. A
+ * row of the account's history on Fluent passes its symbol alone.
  *
  * `badge` is keyed like a transfer direction: `l1_to_l2` is Ethereum,
  * `l2_to_l1` is Fluent — the chain a row left from, or simply lives on.
@@ -35,16 +37,18 @@ const RING_BY_SURFACE = {
  */
 export function ActivityTokenTile({
   tokenSymbol,
+  unverified = false,
   badge: badgeKey,
   surface = "page",
   className = "size-10",
 }: {
   tokenSymbol?: string;
+  unverified?: boolean;
   badge: BridgeHistoryRow["direction"];
   surface?: keyof typeof RING_BY_SURFACE;
   className?: string;
 }) {
-  const visual = tokenSymbol ? VISUAL_BY_DEFAULT_SYMBOL[tokenSymbol] : undefined;
+  const visual = tokenSymbol && !unverified ? VISUAL_BY_DEFAULT_SYMBOL[tokenSymbol] : undefined;
 
   return (
     <span

@@ -90,13 +90,15 @@ export function formatActivityUsd(
 
 /**
  * Formats what a bridge row's amount was worth, for the line under it; `undefined` without an
- * amount or a price.
+ * amount or a price, and for an unverified row.
  */
 export function formatBridgeRowUsd(
   row: BridgeHistoryRow,
   priceOf: ActivityPriceLookup,
 ): string | undefined {
   if (row.amount === undefined || row.decimals === undefined) return undefined;
+  // The price is looked up by symbol, and an unverified row's symbol names no Default token.
+  if (row.unverified) return undefined;
   return formatActivityUsd(
     formatUnits(row.amount, row.decimals),
     priceOf({ symbol: row.tokenSymbol }),

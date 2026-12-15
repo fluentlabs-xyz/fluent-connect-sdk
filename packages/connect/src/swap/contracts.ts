@@ -48,10 +48,9 @@ export const FLUENT_SWAP_FEE_TIERS = [500, 3_000, 10_000] as const;
 export type FluentSwapFeeTier = (typeof FLUENT_SWAP_FEE_TIERS)[number];
 
 /**
- * How far below the quote the swap may still settle, in basis points. Fixed
- * rather than a setting: the widget's swap is the second leg of a Two-step
- * deposit, not a trading screen, and 0.5% is what the Portal's swap allows by
- * default.
+ * How far below the quote the swap may still settle, in basis points. Fixed rather than a
+ * setting: the widget trades between the Default tokens alone, whose pools are the deepest
+ * FluxFlow has, and 0.5% is what the Portal's swap allows by default.
  */
 export const FLUENT_SWAP_SLIPPAGE_BPS = 50n;
 

@@ -30,7 +30,11 @@ export type BridgeTokenSymbol = "ETH" | "BLEND" | "USDnr" | "USDC";
 export type BridgeTokenRoute = "native" | "canonical" | "fast-path" | "swap";
 
 export type BridgeToken = {
-  symbol: BridgeTokenSymbol;
+  /**
+   * One of `BridgeTokenSymbol` for a token the Bridge page lists. An Unverified token carries
+   * whatever its contract calls itself, which may be a listed token's symbol.
+   */
+  symbol: string;
   name: string;
   decimals: number;
   route: BridgeTokenRoute;
@@ -42,15 +46,23 @@ export type BridgeToken = {
   swapTo?: BridgeTokenSymbol;
   /** Why it cannot be bridged on this network — shown, and the option disabled. */
   unavailableReason?: string;
+  /**
+   * Set on an Unverified token (`./unverifiedToken.ts`). Whatever reads a glyph, a price or a
+   * Fluent swap by `symbol` checks this first: the symbol is the contract's own claim.
+   */
+  unverified?: true;
 };
 
-const ETH: BridgeToken = { symbol: "ETH", name: "Ether", decimals: 18, route: "native" };
+/** A token the Bridge page lists: its `symbol` is one of the page's own. */
+export type ListedBridgeToken = BridgeToken & { symbol: BridgeTokenSymbol; unverified?: undefined };
+
+const ETH: ListedBridgeToken = { symbol: "ETH", name: "Ether", decimals: 18, route: "native" };
 
 const MAINNET_ONLY = "Ethereum mainnet only";
 
 const USDNR_MAINNET: Address = "0xD48e565561416dE59DA1050ED70b8d75e8eF28f9";
 
-const TOKENS_BY_NETWORK: Record<FluentWidgetNetwork, readonly BridgeToken[]> = {
+const TOKENS_BY_NETWORK: Record<FluentWidgetNetwork, readonly ListedBridgeToken[]> = {
   mainnet: [
     ETH,
     {
@@ -108,7 +120,7 @@ const TOKENS_BY_NETWORK: Record<FluentWidgetNetwork, readonly BridgeToken[]> = {
   ],
 };
 
-export function getBridgeTokens(network: FluentWidgetNetwork): readonly BridgeToken[] {
+export function getBridgeTokens(network: FluentWidgetNetwork): readonly ListedBridgeToken[] {
   return TOKENS_BY_NETWORK[network];
 }
 
@@ -117,7 +129,7 @@ export function getBridgeTokens(network: FluentWidgetNetwork): readonly BridgeTo
  * ones, which are held on Ethereum only. One the network cannot bridge stays listed, with its
  * `unavailableReason`.
  */
-export function getWithdrawalTokens(network: FluentWidgetNetwork): readonly BridgeToken[] {
+export function getWithdrawalTokens(network: FluentWidgetNetwork): readonly ListedBridgeToken[] {
   return TOKENS_BY_NETWORK[network].filter((token) => token.route !== "swap");
 }
 
@@ -129,7 +141,7 @@ export function getWithdrawalTokens(network: FluentWidgetNetwork): readonly Brid
 export function getOrderWithdrawalToken(
   network: FluentWidgetNetwork,
   token: BridgeToken,
-): BridgeToken | undefined {
+): ListedBridgeToken | undefined {
   if (!isBridgeTokenAvailable(token)) return undefined;
   return TOKENS_BY_NETWORK[network].find(
     (candidate) =>
@@ -143,7 +155,7 @@ export function getOrderWithdrawalToken(
  * Returns the token the Withdrawal form opens with: USDnr where an Order withdrawal pays it out
  * as USDC, the way back for the Deposit most deposits are, and ETH on a network without it.
  */
-export function getDefaultWithdrawalToken(network: FluentWidgetNetwork): BridgeToken {
+export function getDefaultWithdrawalToken(network: FluentWidgetNetwork): ListedBridgeToken {
   const usdnr = getBridgeToken(network, "USDnr");
   return getOrderWithdrawalToken(network, usdnr) ? usdnr : getBridgeToken(network, "ETH");
 }
@@ -152,7 +164,7 @@ export function getDefaultWithdrawalToken(network: FluentWidgetNetwork): BridgeT
  * Returns the token the Bridge page opens with: USDC where it can be bridged, so the page starts
  * on the Order deposit to USDnr that most deposits are, and ETH on a network without it.
  */
-export function getDefaultBridgeToken(network: FluentWidgetNetwork): BridgeToken {
+export function getDefaultBridgeToken(network: FluentWidgetNetwork): ListedBridgeToken {
   const usdc = getBridgeToken(network, "USDC");
   return isBridgeTokenAvailable(usdc) ? usdc : getBridgeToken(network, "ETH");
 }
@@ -160,7 +172,7 @@ export function getDefaultBridgeToken(network: FluentWidgetNetwork): BridgeToken
 export function getBridgeToken(
   network: FluentWidgetNetwork,
   symbol: BridgeTokenSymbol,
-): BridgeToken {
+): ListedBridgeToken {
   const token = TOKENS_BY_NETWORK[network].find((t) => t.symbol === symbol);
   if (!token) throw new Error(`Unknown bridge token ${symbol}`);
   return token;
@@ -168,10 +180,12 @@ export function getBridgeToken(
 
 /**
  * Returns the Delivered token of `token`: its `swapTo` on a `swap` route, the token itself
- * otherwise.
+ * otherwise. An Unverified token is delivered as itself, whatever its fields say.
  */
 export function getDeliveredToken(network: FluentWidgetNetwork, token: BridgeToken): BridgeToken {
-  return token.route === "swap" && token.swapTo ? getBridgeToken(network, token.swapTo) : token;
+  return !token.unverified && token.route === "swap" && token.swapTo
+    ? getBridgeToken(network, token.swapTo)
+    : token;
 }
 
 export function isBridgeTokenAvailable(token: BridgeToken): boolean {

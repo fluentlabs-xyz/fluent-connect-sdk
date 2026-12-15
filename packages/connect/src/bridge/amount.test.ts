@@ -131,4 +131,15 @@ describe("token decimals", () => {
       }).error,
     ).toBe("You have no USDnr to deposit");
   });
+
+  it("names the swap an empty balance cannot cover", () => {
+    const empty = { input: "1", spendable: 0n, action: "swap" } as const;
+
+    expect(
+      validateBridgeAmount({ ...empty, symbol: "USDnr", decimals: 6, native: false }).error,
+    ).toBe("You have no USDnr to swap");
+    expect(validateBridgeAmount({ ...empty, symbol: "ETH" }).error).toBe(
+      "Not enough ETH to cover the swap and its gas",
+    );
+  });
 });

@@ -9,7 +9,7 @@ import {
   usePrivy,
   useUser,
 } from "./privyAdapter";
-import type { Hash } from "viem";
+import { createPublicClient, type Hash } from "viem";
 import {
   createFluentConnectForWidget,
   FLUENT_CONNECT_DEFAULT_SILENT_SIGNING,
@@ -50,6 +50,7 @@ import {
   writeStoredValue,
 } from "../core/browserStorage";
 import { FluentAuthError } from "../core/authToken";
+import { createFluentRpcTransport } from "../core/rpc";
 import type { FluentAccountType } from "./batchOperation";
 import {
   clearLinkXMarker,
@@ -97,6 +98,8 @@ import { useFluentSession } from "./hooks/useFluentSession";
 import { useWidgetExecution } from "./hooks/useWidgetExecution";
 import { FLUENT_SWAP_OP_ID } from "../swap/calls";
 import { useFluentDepositSwap } from "./hooks/useFluentDepositSwap";
+import { useArrivedTokens } from "./hooks/useArrivedTokens";
+import { useFluentSwap } from "./hooks/useFluentSwap";
 import { useFluentWithdrawal } from "./hooks/useFluentWithdrawal";
 import { useTokenTransfer } from "./hooks/useTokenTransfer";
 import { useFluentSendRetry, withFluentInsufficientGasTokenNotice } from "./gasTokenFee";
@@ -1015,8 +1018,9 @@ export function FluentWidgetContent({
     useSignatureReview({ onOpen: closeAccountMenu });
 
   // Leaving the Review page: the drawer and tab go back to where the Review found them, except
-  // that a confirmed Send opens its Transfer page, and a confirmed Fluent swap the Two-step
-  // deposit's Transfer page, Pending until it settles.
+  // that a confirmed Send opens its Transfer page, and the confirmed Fluent swap of a Two-step
+  // deposit that deposit's Transfer page, Pending until it settles. A Fluent swap sent from the
+  // Swap form goes back to the Bridge page it was sent from.
   const leaveReviewPage = useCallback(
     (outcome: "confirmed" | "cancelled") => {
       const origin = reviewOriginRef.current;
@@ -1193,13 +1197,24 @@ export function FluentWidgetContent({
     refreshBalances,
     orderDepositUrl: resolvedConfig.orderDepositUrl,
   });
-  // A finished Two-step deposit or Withdrawal is shown once: leaving the Bridge page clears it.
+  // Held here for the same reason: a Fluent swap's own Review unmounts the Bridge page.
+  const swap = useFluentSwap({
+    widget: widgetApi,
+    network: resolvedConfig.network,
+    gasSymbol: gasPaymentToken,
+    track,
+    refreshBalances,
+  });
+  // A finished Two-step deposit, Withdrawal or Fluent swap is shown once: leaving the Bridge
+  // page clears it.
   // Keyed to what is on screen, not to the page unmounting, which StrictMode and the Review
   // page also cause.
   const depositSwapRef = useRef(depositSwap);
   depositSwapRef.current = depositSwap;
   const withdrawalRef = useRef(withdrawal);
   withdrawalRef.current = withdrawal;
+  const swapRef = useRef(swap);
+  swapRef.current = swap;
   const bridgeOnScreen = accountOpen && isBridgeTab(walletMenuTab);
   const bridgeWasOnScreenRef = useRef(bridgeOnScreen);
   useEffect(() => {
@@ -1207,6 +1222,7 @@ export function FluentWidgetContent({
     bridgeWasOnScreenRef.current = bridgeOnScreen;
     if (left && depositSwapRef.current.state.phase === "settled") depositSwapRef.current.reset();
     if (left && withdrawalRef.current.state.phase === "settled") withdrawalRef.current.reset();
+    if (left && swapRef.current.state.phase === "settled") swapRef.current.reset();
   }, [bridgeOnScreen]);
   const gasContext = useMemo(
     () =>
@@ -1857,6 +1873,28 @@ export function FluentWidgetContent({
     setGasPaymentToken,
   });
 
+  // The bridged token of a Deposit of an Unverified token joins the person's User tokens once
+  // it has arrived, so the token list shows its balance. Waited for here, above the drawer:
+  // the Bridge page that sent the Deposit is gone as soon as another tab opens.
+  const arrivalClient = useMemo(
+    () => createPublicClient({ chain, transport: createFluentRpcTransport(chain) }),
+    [chain],
+  );
+  const awaitArrivedToken = useArrivedTokens({
+    client: arrivalClient,
+    store: userTokenStore,
+    holder: connectedAddress ?? fluentAccountAddress,
+    ready: !settingsPending,
+    refreshBalances,
+  });
+  const noteSentDeposit = useCallback(
+    (deposit: SentBridgeDeposit) => {
+      addSentDeposit(deposit);
+      if (deposit.arrivesAs) awaitArrivedToken(deposit.arrivesAs);
+    },
+    [addSentDeposit, awaitArrivedToken],
+  );
+
   // Hands the ZeroDev hook what it could not be given at construction. Only a Fluent ID ends up
   // with a token here; the resolver in `core/sponsoredClient` decides that from `accountType`
   // and from what the exchange answers.
@@ -2023,7 +2061,8 @@ export function FluentWidgetContent({
             track={track}
             depositSwap={bridgeDepositSwap}
             withdrawal={withdrawal}
-            onDepositSent={addSentDeposit}
+            swap={swap}
+            onDepositSent={noteSentDeposit}
             onGoHome={onClose}
           />
         </div>
@@ -2051,7 +2090,8 @@ export function FluentWidgetContent({
       track,
       bridgeDepositSwap,
       withdrawal,
-      addSentDeposit,
+      swap,
+      noteSentDeposit,
       requestDisconnect,
       hasConnectedAccount,
       status,
@@ -2191,7 +2231,8 @@ export function FluentWidgetContent({
                 track={track}
                 depositSwap={bridgeDepositSwap}
                 withdrawal={withdrawal}
-                onDepositSent={addSentDeposit}
+                swap={swap}
+                onDepositSent={noteSentDeposit}
                 onGoHome={() => setWalletMenuTab("home")}
               />
             )}

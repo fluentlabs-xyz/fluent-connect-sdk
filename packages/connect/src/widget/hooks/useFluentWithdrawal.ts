@@ -8,7 +8,7 @@ import {
   type OrderDepositQuote,
 } from "../../bridge/orderDepositApi";
 import { getFluentBridgeRoute } from "../../bridge/route";
-import type { BridgeToken, BridgeTokenSymbol } from "../../bridge/tokens";
+import type { BridgeTokenSymbol, ListedBridgeToken } from "../../bridge/tokens";
 import { findBridgeTxBySentHash, getBridgeTransactions } from "../../bridge/txHistory";
 import {
   buildFluentWithdrawalCalls,
@@ -72,7 +72,7 @@ function hasPayoutArrived(withdrawal: FluentSentWithdrawal, balance: bigint): bo
 
 /** What the Bridge page asks to be withdrawn. */
 export type FluentWithdrawalRequest = {
-  token: BridgeToken;
+  token: ListedBridgeToken;
   /** In the token's smallest unit. */
   amount: bigint;
   /** The amount as the person typed it, kept so a refused Review returns to the same form. */
@@ -89,7 +89,7 @@ export type FluentWithdrawalRequest = {
    * Present for an Order withdrawal: the quote the form showed for `amount`, and the token the
    * solver pays on Ethereum.
    */
-  order?: { quote: OrderDepositQuote; delivered: BridgeToken };
+  order?: { quote: OrderDepositQuote; delivered: ListedBridgeToken };
 };
 
 /**
@@ -238,7 +238,7 @@ export function useFluentWithdrawal({
     async ({ token, amount, amountText, recipient, feeBudget, order }) => {
       if (!route || !clients || !address || !subjectKey || inFlight.current) return;
       inFlight.current = true;
-      const named = (bridged: BridgeToken): FluentWithdrawalToken => ({
+      const named = (bridged: ListedBridgeToken): FluentWithdrawalToken => ({
         symbol: bridged.symbol,
         decimals: bridged.decimals,
         l1Address: bridged.route === "native" ? undefined : bridged.l1Address,
