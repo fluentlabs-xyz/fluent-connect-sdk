@@ -1,7 +1,7 @@
 import { FluentWidget } from "@fluent.xyz/connect";
 
 import { AuthPanel } from "./components/AuthPanel";
-import { SignPanel } from "./components/SignPanel";
+import { Stage2aPanel } from "./components/Stage2aPanel";
 import { FLUENT_WIDGET_CONFIG } from "./consts";
 
 export default function App() {
@@ -13,7 +13,7 @@ export default function App() {
         renderPage={(ctx) => (
           <>
             <AuthPanel ctx={ctx} />
-            <SignPanel ctx={ctx} />
+            <Stage2aPanel ctx={ctx} />
           </>
         )}
       />
