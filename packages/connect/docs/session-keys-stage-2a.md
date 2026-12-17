@@ -241,9 +241,12 @@ refuses a sum above its ceiling, and so does the SDK before it signs:
 
 | Operation | Ceiling |
 | --- | --- |
-| deploys the account and enables the permission | 1,500,000 |
-| enables the permission of a deployed account | 1,200,000 |
+| deploys the account and enables the permission | 2,500,000, provisional |
+| enables the permission of a deployed account | 2,000,000 |
 | any later operation | 600,000 |
+
+The 2,500,000 is provisional: it is projected from an estimate on a deployed account and is to be
+replaced by a value measured on a real new account.
 
 The SDK estimates the whole operation at the bundler with a stub in place of the signature, as long
 as the real one and wrapped in the enable envelope when the real one is, and with the grant's

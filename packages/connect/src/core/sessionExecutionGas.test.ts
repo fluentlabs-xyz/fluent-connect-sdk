@@ -59,8 +59,8 @@ describe("readSessionGasLimits", () => {
 
 describe("exceedsSessionGasCeiling", () => {
   it.each([
-    [{ deploys: true, enables: true }, 1_500_000n],
-    [{ deploys: false, enables: true }, 1_200_000n],
+    [{ deploys: true, enables: true }, 2_500_000n],
+    [{ deploys: false, enables: true }, 2_000_000n],
     [{ deploys: false, enables: false }, 600_000n],
   ])("lets an operation that %j reach its ceiling and not pass it", (operation, ceiling) => {
     const limits: SessionGasLimits = {
@@ -74,5 +74,19 @@ describe("exceedsSessionGasCeiling", () => {
     expect(exceedsSessionGasCeiling({ ...limits, callGasLimit: ceiling - 3n }, operation)).toBe(
       true,
     );
+  });
+
+  // A bundler estimate (eth_estimateUserOperationGas) of an operation of a deployed account that
+  // enables its permission; an estimate, not a measured execution.
+  it("lets the bundler estimate of a deployed account that enables its permission pass", () => {
+    const estimate: SessionGasLimits = {
+      callGasLimit: 16_323n,
+      verificationGasLimit: 1_554_178n,
+      preVerificationGas: 129_405n,
+      paymasterVerificationGasLimit: 30_741n,
+      paymasterPostOpGasLimit: 1n,
+    };
+    expect(SESSION_GAS_FIELDS.reduce((sum, field) => sum + estimate[field], 0n)).toBe(1_730_648n);
+    expect(exceedsSessionGasCeiling(estimate, { deploys: false, enables: true })).toBe(false);
   });
 });
