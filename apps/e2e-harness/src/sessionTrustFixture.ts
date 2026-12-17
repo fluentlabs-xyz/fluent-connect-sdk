@@ -1,7 +1,7 @@
 /**
  * The trust table `/?sessionKeys=fictional` compares the App's modules with, and `undefined` on
- * every other page, which leaves the table the SDK ships, an empty one. `vite.config.ts` passes it
- * to the real `isSessionGrantReadyForChain`.
+ * every other page, which leaves the table the SDK ships. `vite.config.ts` passes it to the real
+ * `isSessionGrantReadyForChain`.
  *
  * An offline fixture: the code hashes and commits are made up, so no module deployed on a chain
  * matches them. The addresses are the ones the installed ZeroDev packages use, which the real

@@ -27,7 +27,7 @@ Feature: Execution with a Session grant
     And no wallet window or Review opened
 
   Scenario: Execution under the trust table the SDK ships
-    Given the App holds a Session grant and the SDK trusts no module
+    Given the App holds a Session grant and the SDK does not trust the App's modules
     When they run the App action
     Then the App action is refused with "consent_required"
     And the bundler received no operation

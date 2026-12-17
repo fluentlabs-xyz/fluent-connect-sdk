@@ -176,7 +176,7 @@ describe(`${GUIDE}: consent and the Session grant`, () => {
     expect(recovery).toContain("consent_required");
   });
 
-  it("says a grant does not execute yet: the partial-execution boundary", () => {
+  it("says which calls a grant executes and which are refused: the partial-execution boundary", () => {
     const body = section(guide, /execution/i);
     expect(body).toMatch(/grant/i);
     expect(body).toContain("consent_required");
@@ -286,23 +286,64 @@ describe(`${GUIDE}: session execution`, () => {
     expect(body).toContain("0.10.0 default is deferred");
     expect(body).toMatch(/redirect/i);
     expect(body).toMatch(/messages/i);
-    expect(body).toMatch(/table .*empty|empty .*table/is);
+    expect(body).toMatch(
+      /trusts the nine reviewed modules of chain `20994` and of no other\s+chain/,
+    );
+    expect(guide).not.toMatch(/table[^.]*\bempty\b|trusts no module/i);
   });
 
-  it("documents the pending integration: its gates, its procedure and no claimed receipt", () => {
-    const body = section(guide, /integration/i);
-    for (const term of ["START", "merge", "CLOSE", "undeployed", "deployed", "installed"]) {
-      expect(body).toContain(term);
+  it("documents the 2026-12-15 testnet result: what it covered and what it left uncovered", () => {
+    expect(guide).not.toMatch(/pending integration|real integration is pending/i);
+    expect(guide).toContain("A testnet procedure ran on 2026-12-15");
+    const body = section(guide, /testnet result/i);
+    const [covered = "", uncovered = ""] = body.split(/^Uncovered:$/m);
+    for (const term of [
+      "2026-12-15",
+      "`20994`",
+      "`2ce6831f`",
+      "#266 and #267",
+      "`b4ccd12e`",
+      "`session_gas_limit_exceeded`",
+      "2,000,000",
+      "block 45339463",
+      "block 45339473",
+      "blocks 45339658 and 45339664",
+      "**A lost consent answer.**",
+      "block 45339942",
+      "**A lost Session key.**",
+      "`out_of_policy`",
+      "explicit permission",
+      "**Logout.**",
+      "**Login again.**",
+      "**A 15-minute grant.**",
+      "same instant",
+      "block 45347746",
+      "**Expiry.**",
+      "**Inclusion windows.**",
+      "iOS Simulator",
+      "block 45354468, status 1",
+      "factory path did not run",
+    ]) {
+      expect(covered).toContain(term);
     }
-    expect(body).toMatch(/real integration is pending/i);
-    expect(body).toMatch(/explicit permission/i);
+    for (const term of [
+      "**A new account's first operation.**",
+      "2,500,000",
+      "**A real iPhone.**",
+      "**Ending a grant without logging out.**",
+      "no public API",
+      "**Live consent refusals.**",
+      "fakes only",
+      "**Service session expiry in real time.**",
+    ]) {
+      expect(uncovered).toContain(term);
+    }
     expect(body).toMatch(/offline fixtures?/i);
     expect(body).toMatch(/not (a )?chain (proof|receipt)/i);
-    for (const step of ["reload", "recover", "out_of_policy", "Safari"]) {
-      expect(body).toContain(step);
-    }
-    // A 32-byte hash in the guide would read as the receipt of an operation that was never sent.
-    expect(guide).not.toMatch(/0x[0-9a-f]{64}/i);
+    // The one 32-byte hash is the recorded iOS receipt; any other would read as an unsent operation.
+    expect(guide.match(/0x[0-9a-f]{64}/gi)).toEqual([
+      "0xf4bc98cf653d565b19d7870d88ef1ccbde89eebdb97e33bb8ebf56510c27b121",
+    ]);
   });
 });
 
