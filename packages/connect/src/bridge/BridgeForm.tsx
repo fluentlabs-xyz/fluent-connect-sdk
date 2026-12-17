@@ -1189,12 +1189,15 @@ export function BridgeForm({
           ) : null}
           {/* Only an Order deposit and the swap route get a note: the stepper already announces
             an ERC-20's two signatures. An Order deposit's approval is asked for only while the
-            allowance the chain holds falls short of the one its quote names. */}
+            allowance the chain holds falls short of the one its quote names, and the note
+            promises neither count while that allowance is not known. */}
           {bridge.order ? (
             <span className="text-xs text-foreground/60">
-              {(bridge.needsApproval
+              {(bridge.orderConfirmations === 2
                 ? `You'll confirm twice in your wallet: approve ${token.symbol}, then deposit. `
-                : "You'll confirm the deposit in your wallet. ") +
+                : bridge.orderConfirmations === 1
+                  ? "You'll confirm the deposit in your wallet. "
+                  : `You'll confirm the deposit in your wallet, after an approval of ${token.symbol} if it needs one. `) +
                 `Your ${deliveredToken.symbol} arrives on Fluent in ${fillTime}.`}
             </span>
           ) : unverified && !unverifiedChecked ? (

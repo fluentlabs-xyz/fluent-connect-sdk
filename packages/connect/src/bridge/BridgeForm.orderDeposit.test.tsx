@@ -45,8 +45,8 @@ const SOLVER_FEE = 1_000_000n;
 
 const word = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}` as Hex;
 
-/** What the chain holds of USDC for the order book, from the wallet. */
-let allowance = 0n;
+/** What the chain holds of USDC for the order book, from the wallet; `undefined` fails the read. */
+let allowance: bigint | undefined = 0n;
 /** The solver's estimate of the time to fill, in seconds. */
 let fillSeconds = 60;
 
@@ -112,7 +112,9 @@ function widgetConfig(): Config {
       if (method === "eth_call") {
         const [{ data }] = params as [{ data?: Hex }];
         // `allowance(address,address)`; every other read is a balance.
-        return data?.startsWith("0xdd62ed3e") ? word(allowance) : word(1_000_000_000n);
+        if (!data?.startsWith("0xdd62ed3e")) return word(1_000_000_000n);
+        if (allowance === undefined) throw new Error("the allowance read failed");
+        return word(allowance);
       }
       throw new Error(`${method} is not answered in this test`);
     },
@@ -193,6 +195,19 @@ describe("BridgeForm's note on an Order deposit", () => {
     expect(
       await screen.findByText(
         "You'll confirm the deposit in your wallet. Your USDnr arrives on Fluent in about a minute.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/confirm twice/)).toBeNull();
+  });
+
+  it("promises neither count while the allowance cannot be read", async () => {
+    allowance = undefined;
+    await renderDepositOf40Usdc();
+
+    expect(
+      await screen.findByText(
+        "You'll confirm the deposit in your wallet, after an approval of USDC if it needs one. " +
+          "Your USDnr arrives on Fluent in about a minute.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/confirm twice/)).toBeNull();
