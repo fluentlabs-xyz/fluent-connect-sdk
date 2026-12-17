@@ -58,7 +58,7 @@ const ACCOUNT_LABELS: Record<FluentSwapAccountKind, string> = {
 };
 
 /**
- * The account a swap is sent by, written after the Sell card's "Sell from": a menu where a
+ * The account a swap is sent by, written after the Sell card's "Swap from": a menu where a
  * person has two accounts, a Fluent ID and an External wallet connected beside it, and plain
  * text otherwise.
  */
@@ -420,7 +420,7 @@ export function BridgeSwapForm({
           label={
             account ? (
               <>
-                Sell from
+                Swap from
                 <AccountPicker
                   value={account}
                   accounts={swap.accounts}

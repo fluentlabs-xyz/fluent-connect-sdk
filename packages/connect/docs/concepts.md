@@ -323,7 +323,7 @@ crosses a chain.
 - **It is sent by the account that holds the token.** That is the Widget
   account: a Fluent ID, or an External wallet. A user with a Fluent ID and an
   External wallet connected beside it picks which of the two swaps, from the
-  menu on the "Sell from" card; the form opens on the Fluent ID. The account
+  menu after "Swap from" on the Sell card; the form opens on the Fluent ID. The account
   that sells is the one credited, and the "Buy" card names it.
 - **For a Fluent ID it is one Batch operation.** The smart account approves
   exactly the amount being sold, where what is sold is an ERC-20, and calls the
