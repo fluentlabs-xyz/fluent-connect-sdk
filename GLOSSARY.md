@@ -213,7 +213,7 @@ An ERC-20 on Ethereum that the Bridge page does not list, named by its contract 
 _Avoid_: unlisted token, custom token, pasted token, imported token, unknown token
 
 **Fluent swap**:
-A trade between two Default tokens on Fluent, sent by the Fluent ID itself through FluxFlow. Fluent mainnet only: FluxFlow has no other deployment.
+A trade between two Default tokens on Fluent through FluxFlow, sent by the account that holds the token sold: a Fluent ID as one Batch operation, or an External wallet, the Widget account or the one connected beside a Fluent ID, as one transaction per call. Fluent mainnet only: FluxFlow has no other deployment.
 _Avoid_: exchange, trade, DEX swap, FluxFlow swap
 
 **Two-step deposit**:

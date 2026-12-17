@@ -102,7 +102,12 @@ export function useOrderDepositRoute({
   /** Its counterpart on Fluent. */
   deliveredToken: BridgeToken;
   direction?: OrderDirection;
-}): { available: boolean; checking: boolean } {
+}): {
+  available: boolean;
+  checking: boolean;
+  /** The probe's quote, for a round amount nobody typed: a second reading of the solver's fee. */
+  probe?: OrderDepositQuote;
+} {
   const pair = readOrderDepositPair(route, token, deliveredToken, direction);
   const probe = useQuery({
     queryKey: [
@@ -115,7 +120,7 @@ export function useOrderDepositRoute({
     ],
     queryFn: async ({ signal }) => {
       if (!pair) throw new Error("useOrderDepositRoute: pair is missing");
-      const quote = await readSignableQuote(
+      return readSignableQuote(
         pair,
         {
           amountIn: parseUnits(
@@ -127,7 +132,6 @@ export function useOrderDepositRoute({
         },
         signal,
       );
-      return quote !== null;
     },
     enabled: Boolean(pair),
     staleTime: ORDER_DEPOSIT_PROBE_STALE_MS,
@@ -135,8 +139,9 @@ export function useOrderDepositRoute({
     refetchOnWindowFocus: false,
   });
   return {
-    available: Boolean(pair) && probe.data === true,
+    available: Boolean(pair) && Boolean(probe.data),
     checking: Boolean(pair) && probe.isPending,
+    probe: pair ? (probe.data ?? undefined) : undefined,
   };
 }
 

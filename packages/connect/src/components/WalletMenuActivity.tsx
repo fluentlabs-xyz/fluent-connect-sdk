@@ -18,7 +18,7 @@ import {
   describeFluentTransaction,
   FLUENT_TRANSACTION_STATUS_LABELS,
   formatFluentTransactionAmount,
-  splitFluentSwap,
+  summarizeFluentSwap,
   type FluentTransactionHistoryEntry,
   type FluentTransactionMovementEntry,
 } from "../core/transactionHistory";
@@ -457,8 +457,8 @@ function ActivityAmount({
  * names itself instead.
  *
  * A swap reads as its pair: the tile shows what it received, the detail line `ETH → BLEND`, and
- * the amount column what came in over what was paid for it; its USD lines are left to the detail
- * screen. Any other row prints one amount and its USD, the movement worth the most (so a send
+ * the amount column what came in over what was paid for it, gas charged in the token it sold
+ * included (`summarizeFluentSwap`); its USD lines are left to the detail screen. Any other row prints one amount and its USD, the movement worth the most (so a send
  * whose gas was paid in a Gas token shows what was sent); the detail screen lists the rest.
  */
 function FluentActivityRow({
@@ -472,7 +472,7 @@ function FluentActivityRow({
 }) {
   const movements = entry.kind === "movement" ? [entry] : entry.movements;
   const summary = describeFluentTransaction(entry);
-  const swap = splitFluentSwap(movements);
+  const swap = summarizeFluentSwap(movements);
   const movement = swap ? swap.received[0] : pickFluentHeadlineMovement(movements, priceOf);
   const statusLabel = FLUENT_TRANSACTION_STATUS_LABELS[entry.status];
   const detail = swap
@@ -511,7 +511,7 @@ function FluentActivityRow({
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
           {swap ? (
-            [...swap.received, ...swap.paid].map((item) => (
+            [...swap.received, ...swap.paid, ...swap.fees].map((item) => (
               <ActivityAmount
                 key={item.id}
                 movement={item}

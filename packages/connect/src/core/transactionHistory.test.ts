@@ -4,6 +4,7 @@ import { FLUENT_DECIMAL_SEPARATOR } from "../utils";
 import {
   describeFluentTransaction,
   splitFluentSwap,
+  summarizeFluentSwap,
   fetchFluentTransactionHistory,
   fetchFluentTransactionHistoryPage,
   filterFluentTransactionHistory,
@@ -785,6 +786,113 @@ describe("describing a row", () => {
   it("splits nothing that went one way", () => {
     expect(splitFluentSwap([movement(), movement({ symbol: "U" })])).toBeUndefined();
     expect(splitFluentSwap([movement({ direction: "received" })])).toBeUndefined();
+  });
+});
+
+describe("summarizing a swap", () => {
+  /** Who the ERC-20 paymaster has an account pay its gas to on Fluent mainnet. */
+  const GAS_FEE_RECIPIENT = "0x766362585c175D0f2983D8D193252E4a05Cd8077";
+  const POOL = "0x09663e0Cf88C786C874fD05D996FB0E5e12e4dAE";
+
+  function movement(
+    id: string,
+    direction: FluentTransactionMovementEntry["direction"],
+    symbol: string,
+    amount: string,
+    counterparty: string = POOL,
+  ) {
+    return {
+      kind: "movement",
+      id,
+      hash: "0x1",
+      direction,
+      status: "confirmed",
+      tokenIdentity: `25363:${symbol.toLowerCase()}`,
+      symbol,
+      amount,
+      counterparty,
+      timestamp: NOW,
+    } as FluentTransactionMovementEntry;
+  }
+
+  const received = movement("received", "received", "USDnr", "3.520419");
+  const sold = movement("sold", "sent", "BLEND", "100");
+
+  it("adds gas charged in the token sold to what was paid, to the last digit", () => {
+    const gas = movement("gas", "sent", "BLEND", "0.012553564544674322", GAS_FEE_RECIPIENT);
+
+    expect(summarizeFluentSwap([received, sold, gas])).toEqual({
+      received: [received],
+      paid: [{ ...sold, amount: "100.012553564544674322" }],
+      fees: [],
+      sold: [sold],
+    });
+  });
+
+  it("matches the gas recipient case-insensitively", () => {
+    const gas = movement("gas", "sent", "BLEND", "0.5", GAS_FEE_RECIPIENT.toLowerCase());
+
+    expect(summarizeFluentSwap([received, sold, gas])?.paid).toEqual([
+      { ...sold, amount: "100.5" },
+    ]);
+  });
+
+  it("leaves a swap without a gas charge as it moved", () => {
+    expect(summarizeFluentSwap([received, sold])).toEqual({
+      received: [received],
+      paid: [sold],
+      fees: [],
+      sold: [sold],
+    });
+  });
+
+  it("keeps a second outgoing movement to any other address as paid, whatever its size", () => {
+    const second = movement("second", "sent", "BLEND", "0.01", PEER);
+
+    expect(summarizeFluentSwap([received, sold, second])).toEqual({
+      received: [received],
+      paid: [sold, second],
+      fees: [],
+      sold: [sold, second],
+    });
+  });
+
+  it("keeps gas charged in another token apart from what was paid", () => {
+    const gas = movement("gas", "sent", "USDnr", "0.000527", GAS_FEE_RECIPIENT);
+
+    expect(summarizeFluentSwap([received, sold, gas])).toEqual({
+      received: [received],
+      paid: [sold],
+      fees: [gas],
+      sold: [sold],
+    });
+  });
+
+  it("keeps gas apart where two movements sold its token, as it belongs to neither", () => {
+    const second = movement("second", "sent", "BLEND", "50", PEER);
+    const gas = movement("gas", "sent", "BLEND", "0.01", GAS_FEE_RECIPIENT);
+
+    expect(summarizeFluentSwap([received, sold, second, gas])).toEqual({
+      received: [received],
+      paid: [sold, second],
+      fees: [gas],
+      sold: [sold, second],
+    });
+  });
+
+  it("counts a gas charge as what was paid when nothing else was sent", () => {
+    const gas = movement("gas", "sent", "BLEND", "0.01", GAS_FEE_RECIPIENT);
+
+    expect(summarizeFluentSwap([received, gas])).toEqual({
+      received: [received],
+      paid: [gas],
+      fees: [],
+      sold: [gas],
+    });
+  });
+
+  it("summarizes nothing that went one way", () => {
+    expect(summarizeFluentSwap([sold])).toBeUndefined();
   });
 });
 
