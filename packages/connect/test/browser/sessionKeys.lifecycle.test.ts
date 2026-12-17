@@ -3228,13 +3228,50 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     await readyAndRequest(first);
     const late = await walletGrant(env, accountId, pubkey);
     await postOnLeave(env, first, { v: 1, type: "granted", grant: late });
-    const second = await popupFrom(context, () => clickButton(page, "covered-deposit"));
-    if (!second) fail("a second covered click opens a new consent window");
+    // A second covered call while the window is open shares it: one page-local consent prompt.
+    const opened = opens(await read<TraceEvent[]>(page, "trace")).length;
+    const joined = await popupFrom(context, () => clickButton(page, "covered-deposit"));
+    check(
+      !joined && opens(await read<TraceEvent[]>(page, "trace")).length === opened,
+      "a second covered click while the window is open opens no other window",
+      await read(page, "trace"),
+    );
+    check(
+      (await read<Settled[]>(page, "clicks")).every((click) => click.pending === true),
+      "both covered calls wait on the one window",
+      await read(page, "clicks"),
+    );
+    await roundTrip(first);
+    check(
+      (await consentRequests(first)).length === 1,
+      "the shared window receives no second consent_request",
+      await received(first),
+    );
+    // Away and back: the open request ends and a later click replaces its window.
+    const setConfig = (change: Record<string, unknown>) =>
+      page.evaluate((value) => {
+        (window as never as { __harness: { setConfig(v: unknown): void } }).__harness.setConfig(
+          value,
+        );
+      }, change);
+    await setConfig({ appId: APP_B });
+    await setConfig({ appId: APP_A });
+    for (const index of [0, 1]) {
+      expectCode(
+        await clickResult(page, index),
+        ["consent_required"],
+        `away and back settles shared covered call ${index + 1} without success`,
+      );
+    }
     await resultArrived(page, late, "the replaced window's answer arrives as it closes");
+    await waitStatus(page, "connected", "the App account is restored after away and back");
+    await awaitPolicyRead(env);
+    const second = await popupFrom(context, () => clickButton(page, "covered-deposit"));
+    if (!second) fail("a covered click after away and back opens a new consent window");
     await roundTrip(second);
     check(
       (await knownGrant(page, accountId)) === null,
-      "a grant from a window a later click replaced is not kept",
+      "a grant from a window a later request replaced is not kept",
     );
     await readyAndRequest(second);
     const grant = await walletGrant(env, accountId, pubkey);

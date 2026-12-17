@@ -325,9 +325,16 @@ session key login: a 0.9.x opt-in on testnet, described in full in
   itself. A passkey is not offered, and `privyClientId` is not read.
 - **What the App account can do**: `execute()` runs a covered call only on chain `20994`, when the
   service serves the manifest of the nine reviewed modules the SDK trusts and a ready Session grant
-  exists. Without a ready grant it rejects with `FluentAuthError` `consent_required`, or with the
-  outcome of the consent window it opened. [The testnet result](session-keys-stage-2a.md#the-testnet-result)
-  lists what ran on chain and what did not.
+  exists. With no grant kept, a covered `execute()` opens the consent window and, once the person
+  allows, executes the same operation and resolves with its result; before this release it
+  rejected with `consent_required` and needed a second call, which an App now drops. A call
+  outside the App's policy rejects with `out_of_policy` and opens no window. Any other outcome of
+  the window rejects as [the consent window](session-keys-stage-2a.md#the-consent-window) says.
+  [The testnet result](session-keys-stage-2a.md#the-testnet-result) lists what ran on chain and
+  what did not.
+- **Experimental members it adds**: `widget.requestConsent()` asks for the consent alone and sends
+  nothing, and `execute({ signal })` withdraws an operation of the App account before it is sent
+  ([consent before any operation](session-keys-stage-2a.md#consent-before-any-operation)).
 - **What it does not do yet**: the App account cannot sign messages or typed data, and cannot
   execute with a Review, another Gas payment or fixed gas limits. `signMessage()`,
   `signTypedData()` and such an `execute()` reject with `consent_required`

@@ -152,6 +152,20 @@ describe("the widget object", () => {
     expect(widget.get("signingMode")?.typeText).toBe("FluentSigningMode");
     expect(widget.has("confirmationMode")).toBe(false);
   });
+
+  it("has an experimental requestConsent that takes nothing and resolves with nothing", () => {
+    const requestConsent = membersOf("FluentBatchApi").get("requestConsent");
+    expect(requestConsent?.typeText).toBe("() => Promise<void>");
+    expect(requestConsent?.text).toContain("@experimental");
+  });
+});
+
+describe("FluentBatchOperationExecuteOptions.signal", () => {
+  it("is an optional experimental AbortSignal", () => {
+    const signal = membersOf("FluentBatchOperationExecuteOptions").get("signal");
+    expect(signal?.typeText).toBe("AbortSignal");
+    expect(signal?.text).toContain("@experimental");
+  });
 });
 
 describe("FluentGasPayment.sponsorship's TSDoc", () => {

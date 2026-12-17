@@ -39,6 +39,7 @@ function widgetWith(account: Partial<FluentWidgetAccount> = {}): FluentBatchApi 
     createBatchOp: vi.fn(),
     signMessage: vi.fn(),
     signTypedData: vi.fn(),
+    requestConsent: vi.fn(),
   };
 }
 

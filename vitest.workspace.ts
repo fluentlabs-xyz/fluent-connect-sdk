@@ -7,4 +7,5 @@ export default defineWorkspace([
   "apps/sponsorship-demo",
   "apps/chess",
   "apps/paymaster-transfer",
+  "apps/auth-demo",
 ]);
