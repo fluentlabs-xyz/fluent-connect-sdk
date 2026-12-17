@@ -7,7 +7,8 @@
  * login method ends within `WALLET_LOGIN_STORAGE_TIMEOUT_MS` in a navigation or an error the modal
  * shows, closing the modal releases its methods, a storage probe that never answered is asked
  * again, and a login started in a modal that was closed meanwhile, at any of its awaited steps,
- * neither stores its attempt nor leaves the page.
+ * neither stores its attempt nor leaves the page. The pending session key of a login that does not
+ * leave for the wallet is removed once its write settles.
  *
  * Fakes, and nothing else (`test/fakes/fluentId.ts` says what each mirrors and how):
  * - IndexedDB whose `open` fires no event until the case answers it, with an in-memory store
@@ -60,8 +61,8 @@ const CONFIG = {
 
 /**
  * IndexedDB whose `open` requests stay pending until `answer()`, which opens each pending one
- * onto an in-memory store. `opened` counts the `open` calls, `committed` the transactions that
- * completed. One serves the whole file: the widget probes storage once per page, and a probe
+ * onto an in-memory store, `keys`. `opened` counts the `open` calls, `committed` the transactions
+ * that completed. One serves the whole file: the widget probes storage once per page, and a probe
  * an earlier case left pending is answered by the same `answer()`.
  */
 function silentIndexedDb() {
@@ -93,6 +94,7 @@ function silentIndexedDb() {
   };
   return {
     counts,
+    keys,
     pendingOpens: () => pending.length,
     answer: () => {
       for (const open of pending.splice(0)) open.onsuccess?.();
@@ -136,6 +138,12 @@ async function outwaitStorage() {
 const drain = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
 const storedAttempt = () => window.sessionStorage.getItem(FLUENT_WALLET_LOGIN_ATTEMPT_KEY);
+
+/** Whether the faked IndexedDB holds the pending session key of the stored login attempt. */
+function pendingKeyHeld(): boolean {
+  const { state } = JSON.parse(storedAttempt() ?? "null") as { state: string };
+  return [...storage.keys.keys()].some((slot) => slot.endsWith(`/pending/${state}`));
+}
 
 /** Holds the next SHA-256 digests, the PKCE challenge's, until `release()` answers them. */
 function holdDigest() {
@@ -286,5 +294,78 @@ describe("a wallet login whose IndexedDB never answers", () => {
       expect(navigation).toHaveBeenCalledTimes(1);
     });
     expect(String(navigation.mock.calls[0]?.[0])).toMatch(/^https:\/\/wallet\.example\/login\?/);
+  });
+});
+
+describe("the pending session key of a wallet login", () => {
+  it("is removed once written when the modal closed while it was stored", async () => {
+    const digest = holdDigest();
+    fireEvent.click(await openModal());
+    await vi.waitFor(() => {
+      storage.answer();
+      expect(digest.spy).toHaveBeenCalled();
+    });
+    digest.release();
+    await vi.waitFor(() => expect(storage.pendingOpens()).toBe(1));
+    closeModal();
+    await drain();
+    const committed = storage.counts.committed;
+    storage.answer();
+    await vi.waitFor(() => expect(storage.counts.committed).toBe(committed + 1));
+    await drain();
+    expect(pendingKeyHeld()).toBe(true);
+    await vi.waitFor(() => {
+      storage.answer();
+      expect(pendingKeyHeld()).toBe(false);
+    });
+    expect(navigation).not.toHaveBeenCalled();
+  });
+
+  it("is removed once its write settles after the storage timeout, without holding the methods", async () => {
+    const email = await openModal();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(email);
+    await vi.waitFor(() => {
+      if (storedAttempt() === null) storage.answer();
+      expect(storedAttempt()).not.toBeNull();
+    });
+    await vi.waitFor(() => expect(storage.pendingOpens()).toBe(1));
+    await outwaitStorage();
+    expect(errorShown()).not.toBeNull();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Continue with email" }).disabled,
+    ).toBe(false);
+    storage.answer();
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(pendingKeyHeld()).toBe(true);
+    });
+    await vi.waitFor(async () => {
+      storage.answer();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(pendingKeyHeld()).toBe(false);
+    });
+    expect(navigation).not.toHaveBeenCalled();
+  });
+
+  it("is kept for the login that leaves for the wallet", async () => {
+    let heldAtNavigation = false;
+    navigation.mockImplementation(() => {
+      heldAtNavigation = pendingKeyHeld();
+    });
+    fireEvent.click(await openModal());
+    await vi.waitFor(() => {
+      storage.answer();
+      expect(navigation).toHaveBeenCalledTimes(1);
+    });
+    await drain();
+    storage.answer();
+    await drain();
+    expect(heldAtNavigation).toBe(true);
+    expect(pendingKeyHeld()).toBe(true);
   });
 });

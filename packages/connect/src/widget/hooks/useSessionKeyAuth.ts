@@ -46,6 +46,7 @@ import {
 } from "../../core/sessionCredentials";
 import {
   createSessionKey,
+  deleteSessionKeys,
   loadSessionKey,
   probeSessionKeyStorage,
   sessionKeySlot,
@@ -376,8 +377,27 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         sessionEnd: readSessionEnd(appId, chainId),
         isCurrent,
       });
-      await withinStorageTimeout(createSessionKey(sessionKeySlot(appId, chainId, attemptId)));
-      if (!isCurrent()) return;
+      const slot = sessionKeySlot(appId, chainId, attemptId);
+      const write = createSessionKey(slot);
+      // Only a login that leaves for the wallet uses its pending key; any other removes it once
+      // the write settles, without holding the modal or the next click.
+      const discard = () => {
+        void write
+          .catch(() => {})
+          .then(() => deleteSessionKeys(slot))
+          .then((removed) => {
+            if (!removed)
+              debugWarn("[fluent widget] an unused pending session key was not removed");
+          });
+      };
+      await withinStorageTimeout(write).catch((error: unknown) => {
+        discard();
+        throw error;
+      });
+      if (!isCurrent()) {
+        discard();
+        return;
+      }
       setLoginError(null);
       walletNavigation.assign(url);
     },
