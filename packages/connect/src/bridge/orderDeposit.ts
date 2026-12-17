@@ -274,6 +274,30 @@ export function getOrderDepositFeeShare(quote: OrderDepositQuote): number | unde
 }
 
 /**
+ * Returns what the solver keeps out of the amount sent, in the smallest unit both amounts are
+ * counted in, or `undefined` when the quote pays out more than it takes. The caller checks that
+ * the two tokens share their decimals.
+ */
+export function getOrderSolverFee(quote: OrderDepositQuote): bigint | undefined {
+  return quote.amountIn >= quote.amountOut ? quote.amountIn - quote.amountOut : undefined;
+}
+
+/**
+ * Reports whether the solver charged the same fee for two quotes of different amounts on one
+ * pair, which is the evidence the form has that the fee does not grow with the amount. Two
+ * quotes of one amount say nothing about it, and neither does a quote without a fee.
+ */
+export function isOrderSolverFeeFlat(quote: OrderDepositQuote, other: OrderDepositQuote): boolean {
+  const fee = getOrderSolverFee(quote);
+  return fee !== undefined && quote.amountIn !== other.amountIn && fee === getOrderSolverFee(other);
+}
+
+/** Returns the solver's estimate of the time to fill in whole minutes, a minute where it has none. */
+export function getOrderFillMinutes(fillSeconds?: number): number {
+  return Math.max(1, Math.round((fillSeconds ?? 60) / 60));
+}
+
+/**
  * Above this share of the amount sent the solver fee is a large part of the deposit: the fee is
  * flat, about one token, so a small deposit loses a large part of itself to it.
  */

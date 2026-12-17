@@ -80,6 +80,10 @@ const USDC = getAddress("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48");
 const ORDER_BOOK = getAddress("0xe39B012AB3b20E94a9beEa557eB0DE4171D4D3E4");
 /** What the solver keeps of an order leaving Fluent, whatever its size: five USDnr. */
 const SOLVER_FEE = 5_000_000n;
+/** What the solver keeps of an order of `amountIn`; flat unless a test prices it otherwise. */
+let solverFeeOf: (amountIn: bigint) => bigint = () => SOLVER_FEE;
+/** The solver's estimate of the time to fill, in seconds. */
+let fillSeconds = 60;
 
 type OrderQuoteRequest = {
   route: { source: { chain: string; address: Address }; destination: { chain: string } };
@@ -97,12 +101,13 @@ type OrderQuoteRequest = {
 function orderQuote(request: OrderQuoteRequest): Response {
   if (request.route.source.chain !== "Fluent") return new Response("{}", { status: 200 });
   const amountIn = BigInt(request.amountIn);
-  if (amountIn <= SOLVER_FEE) {
+  const solverFee = solverFeeOf(amountIn);
+  if (amountIn <= solverFee) {
     return new Response(JSON.stringify({ code: "NoQuotesAvailable", message: "No quotes" }), {
       status: 404,
     });
   }
-  const amountOut = amountIn - SOLVER_FEE;
+  const amountOut = amountIn - solverFee;
   const evm = (to: Address, data: Hex) => ({
     provider: "limit-order",
     data: { type: "evm", chain: "Fluent", chainId: 25363, to, data, value: "0" },
@@ -127,7 +132,7 @@ function orderQuote(request: OrderQuoteRequest): Response {
     amountIn: request.amountIn,
     recipient: request.recipient,
     amountOut: amountOut.toString(),
-    estFillTime: 60,
+    estFillTime: fillSeconds,
     payloads: [
       evm(
         USDNR,
@@ -318,6 +323,8 @@ class SignalFreeRequest extends Request {
 
 beforeEach(() => {
   tokenBalance = TOKEN_BALANCE;
+  solverFeeOf = () => SOLVER_FEE;
+  fillSeconds = 60;
   vi.stubGlobal("Request", SignalFreeRequest);
   vi.stubGlobal(
     "fetch",
@@ -539,6 +546,17 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
     expect(await screen.findByText("5 USDnr", undefined, { timeout: 3_000 })).toBeTruthy();
     expect(screen.getByText("Solver fee")).toBeTruthy();
     expect(screen.getByText("about a minute")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "A solver pays out USDC to your wallet on Ethereum, usually within a minute.",
+      ),
+    ).toBeTruthy();
+    // Five USDnr for the 40 typed and for the amount the form probed the pair with.
+    expect(
+      screen.getByText(
+        "The solver fee is a flat 5 USDnr at any amount. Larger withdrawals cost less per dollar.",
+      ),
+    ).toBeTruthy();
     const press = screen.getByRole("button", { name: "Withdraw to Ethereum" });
     await vi.waitFor(() => expect((press as HTMLButtonElement).disabled).toBe(false));
     await act(async () => {
@@ -570,6 +588,28 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
     });
   });
 
+  it("states the quoted fee and the solver's own estimate when the fee grows with the amount", async () => {
+    solverFeeOf = (amountIn) => amountIn / 10n;
+    fillSeconds = 180;
+    await renderPage();
+    const input = await openUsdnr();
+
+    fireEvent.change(input, { target: { value: "40" } });
+
+    expect(
+      await screen.findByText("The solver fee for this withdrawal is 4 USDnr.", undefined, {
+        timeout: 3_000,
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/flat/)).toBeNull();
+    expect(screen.getByText("about 3 minutes")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "A solver pays out USDC to your wallet on Ethereum, usually within 3 minutes.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("says no solver takes an amount its fee would leave nothing of", async () => {
     await renderPage();
     const input = await openUsdnr();
@@ -595,7 +635,9 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Token to receive" }));
     const options = screen.getAllByRole("option").map((option) => option.textContent);
-    expect(options.join(" ")).toMatch(/USDC.*Paid by a solver.*USDnr.*Over the fast path/);
+    expect(options.join(" ")).toMatch(
+      /USDC.*Arrives in about a minute.*USDnr.*Arrives in a few minutes/,
+    );
     fireEvent.click(screen.getByRole("option", { name: /USDnr/ }));
 
     expect(await screen.findByText("Settlement fee")).toBeTruthy();

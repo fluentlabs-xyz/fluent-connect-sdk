@@ -43,7 +43,8 @@ const selections = {
       hash: hash("7a7b"),
       transactionHash: hash("8c8d"),
       movements: [
-        movement("s-fee", "sent", "USDnr", "0.0006"),
+        // Paid to the address the ERC-20 paymaster charges gas to, which makes it the Fee row.
+        movement("s-fee", "sent", "USDnr", "0.0006", "0x766362585c175D0f2983D8D193252E4a05Cd8077"),
         movement("s-send", "sent", "USDnr", "40"),
       ],
     },
