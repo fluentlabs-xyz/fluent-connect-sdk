@@ -469,8 +469,9 @@ Later the same day it covered:
 - **Expiry.** After the grant's end the service reported it ended as expired, the next covered call
   asked for consent again, and nothing was sent.
 - **Inclusion windows.** Checked in the code, not on chain: the SDK waits 150 seconds for
-  inclusion, longer than the service's 120-second paymaster approval, and a resend reuses the
-  operation's EntryPoint nonce, so one operation is not included twice.
+  inclusion, longer than the service's 120-second paymaster approval, and never resends an
+  operation. When one was not included, the next operation uses a fresh nonce key, and the old one
+  can no longer be included because its approval has ended.
 - **iOS Safari in the Simulator.** A person logged in with X in Safari on the iOS Simulator, allowed
   a grant and ran a covered call with no window: transaction
   `0xf4bc98cf653d565b19d7870d88ef1ccbde89eebdb97e33bb8ebf56510c27b121`, block 45354468, status 1.
