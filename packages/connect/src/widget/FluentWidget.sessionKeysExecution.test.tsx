@@ -19,6 +19,8 @@
  *   it is, and Web Locks, one holder per name in request order;
  * - WebCrypto is Node's own, its `sign` wrapped to count session signatures;
  * - `window.open`: the wallet's consent window, with the version-1 messages it posts;
+ * - the `wallet` prop: an External wallet the App connects itself, whose client records what it is
+ *   asked to sign or send and answers nothing;
  * - `@privy-io/react-auth` 2.25.0 and `@reown/appkit/react` 1.8.20 (`test/fakes/fluentId.ts`),
  *   Privy wrapped to record that it was called;
  * - the table of trusted modules, injected through the third parameter of the real
@@ -41,6 +43,7 @@ import {
   encodeFunctionData,
   encodeFunctionResult,
   erc20Abi,
+  getAddress,
   type Hex,
   hexToBigInt,
   hexToBytes,
@@ -56,6 +59,8 @@ import { getUserOperationHash } from "viem/account-abstraction";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FluentWidgetConfig } from "../core/config";
+import { SESSION_CONSENT_TIMEOUT_MS } from "../core/sessionConsentWindow";
+import type { FluentExternalWalletState } from "../core/types";
 import { appCredentialsStorageKey } from "../core/sessionCredentials";
 import { storeSessionGrant } from "../core/sessionGrant";
 import { sessionGrantStorageKey } from "../core/sessionGrantCleanup";
@@ -754,11 +759,12 @@ const configOf = (change: object = {}) =>
     ...change,
   }) as unknown as FluentWidgetConfig;
 
-async function widgetElement(config: FluentWidgetConfig) {
+async function widgetElement(config: FluentWidgetConfig, wallet?: FluentExternalWalletState) {
   const { FluentWidget } = await import("./FluentWidget");
   return (
     <FluentWidget
       config={config}
+      wallet={wallet}
       renderHome={(next) => {
         context = next;
         return null;
@@ -788,13 +794,14 @@ async function openApp(
   grant: SessionGrant | null = grantOf(
     account === "undeployed" ? concat([KERNEL_FACTORY, FACTORY_DATA]) : "0x",
   ),
+  wallet?: FluentExternalWalletState,
 ) {
   world.deployed = account !== "undeployed";
   world.installed = account === "installed";
   keys.set(sessionKeySlot(APP_ID, CHAIN_ID), await sessionKeyRecord(ACCOUNT));
   writeCredentials();
   if (grant) storeSessionGrant(grant);
-  const view = render(await widgetElement(configOf()));
+  const view = render(await widgetElement(configOf(), wallet));
   await connected();
   return view;
 }
@@ -812,7 +819,9 @@ async function executed(calls?: readonly Call[], options?: ExecuteOptions) {
 }
 
 /** Fakes `toFake` from the present moment of the case on; a running fake takes no other list. */
-function fakeClock(...toFake: Array<"Date" | "setTimeout" | "clearTimeout">) {
+function fakeClock(
+  ...toFake: Array<"Date" | "setTimeout" | "clearTimeout" | "setInterval" | "clearInterval">
+) {
   const now = Date.now();
   vi.useRealTimers();
   vi.useFakeTimers({ toFake, now });
@@ -822,8 +831,10 @@ function fakeClock(...toFake: Array<"Date" | "setTimeout" | "clearTimeout">) {
  * Runs an operation to its end with `setTimeout` faked, and advances the clock past each delay
  * between two attempts once the answers already on their way have arrived.
  */
-async function throughRetries<T>(operation: () => Promise<T>): Promise<T> {
-  fakeClock("Date", "setTimeout", "clearTimeout");
+async function throughRetries<T>(operation: () => Promise<T>, intervals = false): Promise<T> {
+  // A consent window is polled for being closed on an interval of its own.
+  if (intervals) fakeClock("Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval");
+  else fakeClock("Date", "setTimeout", "clearTimeout");
   let ended = false;
   const run = operation().finally(() => {
     ended = true;
@@ -880,6 +891,100 @@ function expectNothingSent() {
   expect(submitted()).toEqual([]);
   expect(requestsAt("bundler", "eth_sendUserOperation")).toEqual([]);
   expectNoFallback();
+}
+
+/** Each way the context an operation started in stops being the current one. */
+const CHANGES: Array<[string, (view: ReturnType<typeof render>) => void]> = [
+  ["the App session ends", () => window.localStorage.removeItem(CREDENTIALS)],
+  ["the account changes", () => writeCredentials({ account: OTHER_ACCOUNT })],
+  ["the session key changes", () => writeCredentials({ pubkey: `0x04${"12".repeat(64)}` })],
+  ["the grant is dropped", () => window.localStorage.removeItem(GRANT_RECORD)],
+  ["the grant expires", () => void vi.setSystemTime(VALID_UNTIL * 1000)],
+  ["the App moves to another chain", () => (world.metadata.chain_id = 1)],
+  ["the policy revision changes", () => (world.metadata.policy_revision.revision = 2)],
+  [
+    "a module address changes",
+    () => (at(world.metadata.module_manifest.modules, 0).address = OTHER_ACCOUNT),
+  ],
+  [
+    "a module code hash changes",
+    () => (at(world.metadata.module_manifest.modules, 1).code_hash = `0x${"e7".repeat(32)}`),
+  ],
+  [
+    "a module commit changes",
+    () => (at(world.metadata.module_manifest.modules, 5).source_commit = "9a".repeat(20)),
+  ],
+];
+
+/** A Session grant kept by this browser that ended before the present moment of every case. */
+function endedGrant(): SessionGrant {
+  const grant = grantOf();
+  const ended = { valid_after: VALID_AFTER - 3_600, valid_until: VALID_AFTER };
+  return { ...grant, policy: { ...grant.policy, ...ended }, validity: ended } as SessionGrant;
+}
+
+/** The calls an operation's `execute(mode, executionCalldata)` carries, as the chain reads them. */
+function sentCalls(op: WireOperation) {
+  const { args } = decodeFunctionData({
+    abi: parseAbi(["function execute(bytes32 mode, bytes executionCalldata)"]),
+    data: op.callData,
+  });
+  // A single call (0x00) is packed: its target, its value and its data.
+  if (slice(args[0], 0, 1) === "0x00") {
+    const [to, value, data] = [slice(args[1], 0, 20), slice(args[1], 20, 52), slice(args[1], 52)];
+    return [{ to: getAddress(to), value: hexToBigInt(value), data }];
+  }
+  const [calls] = decodeAbiParameters(
+    parseAbiParameters("(address to, uint256 value, bytes data)[]"),
+    args[1],
+  );
+  return calls;
+}
+const asSent = (calls: readonly Call[]) =>
+  calls.map(({ to, data, value = 0n }) => ({ to, value, data }));
+
+/**
+ * The wallet's consent window as `window.open` returns it: it posts `ready`, and answers the
+ * `consent_request` it gets with `answer`. `"hold"` answers only once `allow()` is called,
+ * `"close"` is closed by the person, and `"cut"` reads closed at once, as a cut opener does.
+ */
+function walletWindow(
+  answer: "allow" | "refuse" | "close" | "hold" | "cut" = "allow",
+  grant: SessionGrant = grantOf(),
+) {
+  let allow = () => {};
+  vi.mocked(window.open).mockImplementation(() => {
+    const popup = {
+      closed: answer === "cut",
+      close: () => {
+        popup.closed = true;
+      },
+      postMessage: (message: { type: string }) => {
+        if (message.type !== "consent_request") return;
+        if (answer === "allow") post({ v: 1, type: "granted", grant });
+        if (answer === "refuse") post({ v: 1, type: "refused", code: 4001 });
+        if (answer === "close") popup.closed = true;
+      },
+    };
+    const post = (data: object) =>
+      setTimeout(() => {
+        const event = new MessageEvent("message", { data, origin: WALLET_ORIGIN });
+        Object.defineProperty(event, "source", { value: popup });
+        window.dispatchEvent(event);
+      }, 0);
+    if (answer !== "cut") post({ v: 1, type: "ready" });
+    allow = () => post({ v: 1, type: "granted", grant });
+    return popup as unknown as Window;
+  });
+  return { allow: () => allow() };
+}
+
+/** Writes the stored App session as another tab would, and tells this page as the browser does. */
+function storeFromAnotherTab(write: () => void) {
+  act(() => {
+    write();
+    window.dispatchEvent(new StorageEvent("storage", { key: CREDENTIALS }));
+  });
 }
 
 beforeEach(() => {
@@ -1162,29 +1267,6 @@ describe("sponsored session operation", () => {
     expect(sponsorRequests()).toEqual([]);
     expectNothingSent();
   });
-
-  /** Each way the context an operation started in stops being the current one. */
-  const CHANGES: Array<[string, (view: ReturnType<typeof render>) => void]> = [
-    ["the App session ends", () => window.localStorage.removeItem(CREDENTIALS)],
-    ["the account changes", () => writeCredentials({ account: OTHER_ACCOUNT })],
-    ["the session key changes", () => writeCredentials({ pubkey: `0x04${"12".repeat(64)}` })],
-    ["the grant is dropped", () => window.localStorage.removeItem(GRANT_RECORD)],
-    ["the grant expires", () => void vi.setSystemTime(VALID_UNTIL * 1000)],
-    ["the App moves to another chain", () => (world.metadata.chain_id = 1)],
-    ["the policy revision changes", () => (world.metadata.policy_revision.revision = 2)],
-    [
-      "a module address changes",
-      () => (at(world.metadata.module_manifest.modules, 0).address = OTHER_ACCOUNT),
-    ],
-    [
-      "a module code hash changes",
-      () => (at(world.metadata.module_manifest.modules, 1).code_hash = `0x${"e7".repeat(32)}`),
-    ],
-    [
-      "a module commit changes",
-      () => (at(world.metadata.module_manifest.modules, 5).source_commit = "9a".repeat(20)),
-    ],
-  ];
 
   it.each(CHANGES)("drops execution before sponsorship when %s", async (_name, change) => {
     const view = await openApp("installed");
@@ -1853,27 +1935,6 @@ describe("refused session operation", () => {
 });
 
 describe("dispatch under the session key opt-in", () => {
-  /** The wallet's consent window, which answers the request it gets with `grant`. */
-  function openWalletWindow(grant: SessionGrant) {
-    const popup = {
-      closed: false,
-      close: () => {},
-      postMessage: (message: { type: string }) => {
-        if (message.type === "consent_request") post({ v: 1, type: "granted", grant });
-      },
-    };
-    const post = (data: object) =>
-      setTimeout(() => {
-        const event = new MessageEvent("message", { data, origin: WALLET_ORIGIN });
-        Object.defineProperty(event, "source", { value: popup });
-        window.dispatchEvent(event);
-      }, 0);
-    vi.mocked(window.open).mockImplementation(() => {
-      post({ v: 1, type: "ready" });
-      return popup as unknown as Window;
-    });
-  }
-
   it("executes a covered opted-in App operation from login and consent on", async () => {
     // The wallet login returns to the App, whose attempt holds the pending session key.
     const { url, attemptId } = await prepareWalletLogin({
@@ -1889,14 +1950,11 @@ describe("dispatch under the session key opt-in", () => {
     world.installed = false;
     render(await widgetElement(configOf()));
     await connected();
-    // The first click asks the wallet for the grant; it may also run the operation.
-    openWalletWindow(grantOf());
-    await Promise.allSettled([execute()]);
-    expect(window.open).toHaveBeenCalledTimes(1);
-    const before = submitted().length;
+    // The first click asks the wallet for the grant and runs the operation it was made for.
+    walletWindow("allow");
     const outcome = await executed();
     expect(window.open).toHaveBeenCalledTimes(1);
-    expect(submitted()).toHaveLength(before + 1);
+    expect(submitted()).toHaveLength(1);
     expect(outcome).toMatchObject({
       hash: TRANSACTION_HASH,
       hashes: [TRANSACTION_HASH],
@@ -1908,6 +1966,10 @@ describe("dispatch under the session key opt-in", () => {
     expect(outcome.receipt?.transactionHash).toBe(TRANSACTION_HASH);
     expect(privyCalls).toEqual([]);
     expect(screen.queryByRole("dialog")).toBeNull();
+    // The grant it kept runs the next operation without a window.
+    await executed();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(submitted()).toHaveLength(2);
   });
 
   it("keeps prompt and unsupported requests in consent refusal", async () => {
@@ -2008,5 +2070,481 @@ describe("dispatch under the session key opt-in", () => {
     }
     expect(sponsorRequests()).toEqual([]);
     expectNothingSent();
+  });
+});
+
+describe("consent in the person's click", () => {
+  const widget = () => (context as FluentWidgetRenderContext).widget;
+  const keptGrant = () => window.localStorage.getItem(GRANT_RECORD);
+  const enables = () => submitted().filter(isEnable);
+  /** Nothing was estimated, sponsored, signed with the session key or sent. */
+  const expectNoOperation = () => {
+    expect(estimated()).toEqual([]);
+    expect(sponsorRequests()).toEqual([]);
+    expect(sessionSignatures).toBe(0);
+    expect(requestsAt("bundler", "eth_sendUserOperation")).toEqual([]);
+    expect(submitted()).toEqual([]);
+  };
+
+  it("keeps a ready grant from consent alone and sends nothing", async () => {
+    await openApp("installed", null);
+    walletWindow("allow");
+    await expect(widget().requestConsent()).resolves.toBeUndefined();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(keptGrant()).not.toBeNull();
+    expectNoOperation();
+    // Ready: the next operation runs without a window.
+    await executed();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it("resolves consent for a ready grant without a window", async () => {
+    await openApp("installed");
+    await expect(widget().requestConsent()).resolves.toBeUndefined();
+    expectNothingSent();
+  });
+
+  it("rejects consent the browser cannot keep and reports nothing ready", async () => {
+    await openApp("installed", null);
+    walletWindow("allow");
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (key === GRANT_RECORD) throw new DOMException("full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    expect(await refusalOf(widget().requestConsent())).toMatchObject({
+      name: "FluentAuthError",
+      code: "unsupported_host",
+    });
+    expect(keptGrant()).toBeNull();
+    expectNoOperation();
+  });
+
+  it("rejects consent when the browser lost the session key", async () => {
+    await openApp("installed", null);
+    keys.clear();
+    walletWindow("allow");
+    expect(await refusalOf(widget().requestConsent())).toMatchObject({
+      name: "FluentAuthError",
+      code: "consent_required",
+    });
+    expectNoOperation();
+  });
+
+  it("opens the window inside the click and lets execution share it", async () => {
+    await openApp("installed", null);
+    const wallet = walletWindow("hold");
+    const consent = widget().requestConsent();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    const run = execute();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    wallet.allow();
+    await expect(consent).resolves.toBeUndefined();
+    await expect(run).resolves.toBeDefined();
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it.each([
+    ["missing", null],
+    ["ended", endedGrant()],
+  ])("completes the original execution after consent to a %s grant", async (_name, kept) => {
+    await openApp("installed", kept);
+    walletWindow("allow");
+    const run = execute([TRANSFER, DEPOSIT]);
+    // Opened in the click itself, before anything is awaited.
+    expect(window.open).toHaveBeenCalledTimes(1);
+    const outcome = await run;
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(submitted()).toHaveLength(1);
+    expect(outcome).toMatchObject({
+      hash: TRANSACTION_HASH,
+      userOpHash: hashOf(at(submitted(), 0)),
+      sponsored: true,
+    });
+    expect(sentCalls(at(submitted(), 0))).toEqual(asSent([TRANSFER, DEPOSIT]));
+  });
+
+  it("executes under a ready grant with one send and no window", async () => {
+    await openApp("installed");
+    await executed();
+    expect(window.open).not.toHaveBeenCalled();
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it.each([
+    ["refuses", "refuse", { code: "user_rejected", cause: 4001 }],
+    ["closes the window", "close", { code: "user_rejected", cause: 4001 }],
+    ["loses the opener", "cut", { code: "opener_lost" }],
+  ] as const)("sends nothing when the wallet %s", async (_name, answer, refusal) => {
+    await openApp("installed", null);
+    walletWindow(answer);
+    expect(await refusalOf(throughRetries(() => execute(), true))).toMatchObject({
+      name: "FluentAuthError",
+      ...refusal,
+    });
+    expect(keptGrant()).toBeNull();
+    expectNoOperation();
+  });
+
+  it("sends nothing when the consent window times out", async () => {
+    await openApp("installed", null);
+    walletWindow("hold");
+    fakeClock("Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval");
+    try {
+      const run = refusalOf(execute());
+      await vi.advanceTimersByTimeAsync(SESSION_CONSENT_TIMEOUT_MS + 1_000);
+      expect(await run).toMatchObject({ name: "FluentAuthError", code: "consent_required" });
+    } finally {
+      fakeClock("Date");
+    }
+    expectNoOperation();
+  });
+
+  it("keeps the blocked window's fallback to consent alone", async () => {
+    await openApp("installed", null);
+    expect(await refusalOf(execute())).toMatchObject({
+      name: "FluentAuthError",
+      code: "window_blocked",
+    });
+    walletWindow("allow");
+    // Rendered in the widget's toast layer, which jsdom's closed top-layer dialog hides.
+    const fallback = await screen.findByRole("button", { name: "Click to continue", hidden: true });
+    act(() => fallback.click());
+    await waitFor(() => expect(keptGrant()).not.toBeNull());
+    await settle();
+    expect(window.open).toHaveBeenCalledTimes(2);
+    expectNoOperation();
+  });
+
+  it.each([
+    ["a call outside the policy", [transfer(OTHER_ACCOUNT, 1n)], undefined, "out_of_policy"],
+    [
+      "a batch with one call outside",
+      [TRANSFER, DEPOSIT, transfer(OTHER_ACCOUNT, 0n)],
+      undefined,
+      "out_of_policy",
+    ],
+    ["a Review", [TRANSFER], { confirmation: "prompt" }, "consent_required"],
+    ["a Gas token", [TRANSFER], { gasPayment: { symbol: "BLEND" } }, "consent_required"],
+    [
+      "no Sponsorship",
+      [TRANSFER],
+      { gasPayment: { symbol: "ETH", sponsorship: "never" } },
+      "consent_required",
+    ],
+  ] as Array<[string, Call[], ExecuteOptions, string]>)(
+    "refuses %s with no grant, no window and no send",
+    async (_name, calls, options, code) => {
+      await openApp("installed", null);
+      walletWindow("allow");
+      expect(await refusalOf(execute(calls, options))).toMatchObject({
+        name: "FluentAuthError",
+        code,
+      });
+      expectNothingSent();
+    },
+  );
+
+  it("shares one window between two identical operations and sends both in turn", async () => {
+    await openApp("deployed", null);
+    const wallet = walletWindow("hold");
+    const operations = [execute([TRANSFER]), execute([TRANSFER])];
+    expect(window.open).toHaveBeenCalledTimes(1);
+    wallet.allow();
+    const outcomes = await Promise.all(operations);
+    // Either may take the lock first; each resolves with its own operation.
+    expect(outcomes.map(({ userOpHash }) => userOpHash).sort()).toEqual(
+      submitted().map(hashOf).sort(),
+    );
+    expect(submitted()).toHaveLength(2);
+    expect(enables()).toHaveLength(1);
+    expect(window.open).toHaveBeenCalledTimes(1);
+  });
+
+  /** Each way the context a consent was asked in stops being the current one while it is open. */
+  const DURING_CONSENT: Array<[string, (view: ReturnType<typeof render>) => Promise<void> | void]> =
+    [
+      [
+        "the account changes",
+        () => storeFromAnotherTab(() => writeCredentials({ account: OTHER_ACCOUNT })),
+      ],
+      [
+        "the session key changes",
+        () => storeFromAnotherTab(() => writeCredentials({ pubkey: `0x04${"12".repeat(64)}` })),
+      ],
+      [
+        "the App session ends",
+        () => storeFromAnotherTab(() => window.localStorage.removeItem(CREDENTIALS)),
+      ],
+      [
+        "the account leaves and comes back",
+        () => {
+          storeFromAnotherTab(() => writeCredentials({ account: OTHER_ACCOUNT }));
+          storeFromAnotherTab(() => writeCredentials());
+        },
+      ],
+      [
+        "the App moves to another chain",
+        () => {
+          world.metadata.chain_id = 1;
+        },
+      ],
+      [
+        "the policy revision changes",
+        () => {
+          world.metadata.policy_revision.revision = 2;
+        },
+      ],
+      [
+        "a module address changes",
+        () => {
+          at(world.metadata.module_manifest.modules, 0).address = OTHER_ACCOUNT;
+        },
+      ],
+      [
+        "the page moves to another App",
+        async (view) => {
+          const otherApp = await widgetElement(configOf({ appId: OTHER_APP_ID }));
+          act(() => view.rerender(otherApp));
+        },
+      ],
+    ];
+
+  it.each(DURING_CONSENT)("drops the execution when %s during consent", async (_name, change) => {
+    const view = await openApp("installed", null);
+    const wallet = walletWindow("hold");
+    const run = refusalOf(execute());
+    expect(window.open).toHaveBeenCalledTimes(1);
+    await change(view);
+    wallet.allow();
+    expect((await run).name).toBe("FluentAuthError");
+    await settle();
+    expectNoOperation();
+  });
+
+  it("lets a fresh execution ask again once a consent was dropped", async () => {
+    await openApp("installed", null);
+    const wallet = walletWindow("hold");
+    const dropped = refusalOf(execute());
+    storeFromAnotherTab(() => writeCredentials({ account: OTHER_ACCOUNT }));
+    storeFromAnotherTab(() => writeCredentials());
+    wallet.allow();
+    expect(await dropped).toMatchObject({ name: "FluentAuthError", code: "consent_required" });
+    await waitFor(() => expect(context?.widget.account.address).toBe(ACCOUNT));
+    walletWindow("allow");
+    await executed();
+    expect(window.open).toHaveBeenCalledTimes(2);
+    expect(submitted()).toHaveLength(1);
+  });
+
+  /**
+   * Changes of the App's config that move its session elsewhere. Under the opt-in `network` is
+   * `"testnet"` only, and the chain and the service URL follow it: leaving them is leaving the
+   * opt-in for another network's config, which the widget accepts and renders.
+   */
+  const CONFIG_CHANGES: Array<[string, object]> = [
+    ["the wallet origin changes", { walletLoginUrl: "https://other-wallet.example/login" }],
+    [
+      "the network, its chain and its service change",
+      { network: "mainnet", sessionKeys: false, privyClientId: "client-test" },
+    ],
+  ];
+
+  it.each(CONFIG_CHANGES)("drops the execution when %s during consent", async (_name, change) => {
+    const view = await openApp("installed", null);
+    const wallet = walletWindow("hold");
+    const run = refusalOf(execute());
+    expect(window.open).toHaveBeenCalledTimes(1);
+    const changed = await widgetElement(configOf(change));
+    act(() => view.rerender(changed));
+    wallet.allow();
+    expect((await run).name).toBe("FluentAuthError");
+    await settle();
+    expectNoOperation();
+  });
+
+  it.each(CONFIG_CHANGES)(
+    "drops a continued execution before sponsorship when %s",
+    async (_name, change) => {
+      const view = await openApp("installed", null);
+      walletWindow("allow");
+      const changed = await widgetElement(configOf(change));
+      let estimatedOnce = false;
+      world.onRequest = ({ method }) => {
+        if (estimatedOnce || method !== "eth_estimateUserOperationGas") return;
+        estimatedOnce = true;
+        act(() => view.rerender(changed));
+      };
+      const refusal = await refusalOf(execute());
+      expect(estimatedOnce, "the operation was estimated").toBe(true);
+      expect(refusal.name).toBe("FluentAuthError");
+      expect(sponsorRequests()).toEqual([]);
+      expect(submitted()).toEqual([]);
+    },
+  );
+
+  describe("when an External wallet becomes the Widget account", () => {
+    /** What the External wallet's client was asked for, which no case expects. */
+    let asked: string[];
+    const externalWallet = (): FluentExternalWalletState => ({
+      configured: true,
+      connected: true,
+      address: OTHER_ACCOUNT,
+      chainId: CHAIN_ID,
+      // Only the members the widget calls; viem's client type has many more.
+      walletClient: {
+        account: { address: OTHER_ACCOUNT },
+        signMessage: async () => void asked.push("signMessage"),
+        sendTransaction: async () => void asked.push("sendTransaction"),
+      } as never,
+      open: () => {},
+      disconnect: () => {},
+      switchChain: async () => {},
+    });
+    /**
+     * Under the opt-in the App account takes precedence over a connected External wallet, so the
+     * wallet becomes the Widget account when the App's session ends, here in another tab.
+     */
+    const showWallet = () => storeFromAnotherTab(() => window.localStorage.removeItem(CREDENTIALS));
+    const showAppAccount = async () => {
+      storeFromAnotherTab(() => writeCredentials());
+      await waitFor(() => expect(context?.widget.account.address).toBe(ACCOUNT));
+      await connected();
+    };
+
+    beforeEach(() => {
+      asked = [];
+    });
+
+    it("drops the execution when it happens during consent, and a fresh one executes", async () => {
+      await openApp("installed", null, externalWallet());
+      expect(context?.widget.account.type).toBe("smart");
+      const wallet = walletWindow("hold");
+      const run = refusalOf(execute());
+      showWallet();
+      await waitFor(() => expect(context?.widget.account.type).toBe("eoa"));
+      wallet.allow();
+      expect(await run).toMatchObject({ name: "FluentAuthError", code: "consent_required" });
+      await settle();
+      expectNoOperation();
+      expect(asked).toEqual([]);
+      await showAppAccount();
+      walletWindow("allow");
+      await executed();
+      expect(window.open).toHaveBeenCalledTimes(2);
+      expect(submitted()).toHaveLength(1);
+      expect(asked).toEqual([]);
+    });
+
+    it("drops a continued execution when it happens before sponsorship, and a fresh one executes", async () => {
+      await openApp("installed", null, externalWallet());
+      walletWindow("allow");
+      let shown = false;
+      world.onRequest = ({ method }) => {
+        if (shown || method !== "eth_estimateUserOperationGas") return;
+        shown = true;
+        showWallet();
+      };
+      expect(await refusalOf(execute())).toMatchObject({
+        name: "FluentAuthError",
+        code: "consent_required",
+      });
+      expect(context?.widget.account.type).toBe("eoa");
+      expect(sponsorRequests()).toEqual([]);
+      expect(submitted()).toEqual([]);
+      expect(asked).toEqual([]);
+      world.onRequest = () => {};
+      await showAppAccount();
+      await executed();
+      expect(submitted()).toHaveLength(1);
+      expect(asked).toEqual([]);
+    });
+  });
+
+  it.each(CHANGES)(
+    "drops a continued execution before sponsorship when %s",
+    async (_name, change) => {
+      const view = await openApp("installed", null);
+      walletWindow("allow");
+      let changed = false;
+      world.onRequest = ({ method }) => {
+        if (changed || method !== "eth_estimateUserOperationGas") return;
+        changed = true;
+        change(view);
+      };
+      const refusal = await refusalOf(execute());
+      expect(changed, "the operation was estimated").toBe(true);
+      expect(refusal).toMatchObject({ name: "FluentAuthError", code: "consent_required" });
+      expect(sponsorRequests()).toEqual([]);
+      expect(submitted()).toEqual([]);
+    },
+  );
+
+  it("sends the calls encoded when the operation was created", async () => {
+    await openApp("installed");
+    const input = { calls: [{ ...TRANSFER }] };
+    const operation = widget().createBatchOp(input);
+    // Both stay within the policy: only the captured calls may be sent.
+    Object.assign(at(operation.encodedCalls, 0), { to: DEPOSIT.to, data: DEPOSIT.data });
+    Object.assign(at(input.calls, 0), DEPOSIT);
+    await expect(operation.execute()).resolves.toBeDefined();
+    expect(sentCalls(at(submitted(), 0))).toEqual(asSent([TRANSFER]));
+  });
+
+  it("sends nothing for an operation the App aborted before its submission", async () => {
+    await openApp("installed");
+    const controller = new AbortController();
+    world.onRequest = ({ method }) => {
+      if (method === "eth_estimateUserOperationGas") controller.abort();
+    };
+    expect(await refusalOf(execute([TRANSFER], { signal: controller.signal }))).toMatchObject({
+      name: "FluentAuthError",
+      code: "consent_required",
+    });
+    expect(sponsorRequests()).toEqual([]);
+    expect(submitted()).toEqual([]);
+  });
+
+  it("completes the other operation sharing a consent when one is aborted", async () => {
+    await openApp("installed", null);
+    const wallet = walletWindow("hold");
+    const controller = new AbortController();
+    const aborted = refusalOf(execute([TRANSFER], { signal: controller.signal }));
+    const kept = execute([DEPOSIT]);
+    controller.abort();
+    wallet.allow();
+    expect(await aborted).toMatchObject({ name: "FluentAuthError", code: "consent_required" });
+    await expect(kept).resolves.toBeDefined();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(submitted()).toHaveLength(1);
+    expect(sentCalls(at(submitted(), 0))).toEqual(asSent([DEPOSIT]));
+  });
+
+  it("sends nothing on a reload that recovers the grant", async () => {
+    world.recoverable = grantOf();
+    await openApp("installed", null);
+    await waitFor(() => expect(keptGrant()).not.toBeNull());
+    await settle();
+    expectNothingSent();
+  });
+
+  it("neither sends again nor asks again after an uncertain submission", async () => {
+    await openApp("installed", null);
+    walletWindow("allow");
+    world.outage = ({ method }) =>
+      method === "eth_getUserOperationReceipt" ? "no_response" : null;
+    expect(await refusalOf(throughRetries(() => execute(), true))).toMatchObject({
+      name: "FluentAuthError",
+      code: "request_failed",
+    });
+    await settle();
+    expect(submitted()).toHaveLength(1);
+    expect(requestsAt("bundler", "eth_sendUserOperation")).toHaveLength(1);
+    expect(window.open).toHaveBeenCalledTimes(1);
   });
 });

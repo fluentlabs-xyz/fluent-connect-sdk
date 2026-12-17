@@ -15,7 +15,7 @@
  * config derives the chain and the service from one `network`, so no App can change only one of
  * them: for that, a page whose config names `hook` renders the widget's own session hook from
  * source instead of the widget, with the settings the scenario gives, and the same buttons call
- * its `refuseExecution`.
+ * its `execute`.
  */
 import "@fluent.xyz/connect/styles.css";
 import {
@@ -41,7 +41,7 @@ type HarnessConfig = {
 type HookAuth = {
   restored: boolean;
   account: string | undefined;
-  refuseExecution: (calls: unknown) => Promise<Error>;
+  execute: (operation: Record<string, unknown>) => Promise<unknown>;
   loginError: string | null;
   startLogin: (method: string) => Promise<void>;
 };
@@ -285,9 +285,13 @@ function HookProbe({ useAuth }: { useAuth: (settings: unknown) => HookAuth }) {
     widget: {
       account: { address: auth.account },
       createBatchOp: ({ calls }: { calls: unknown }) => ({
+        // No send is reached in a hook scenario: the operation names the hook's chain id alone.
         execute: () =>
-          auth.refuseExecution(calls).then((error) => {
-            throw error;
+          auth.execute({
+            encodedCalls: calls,
+            isCurrent: () => true,
+            chain: { id: settings?.chainId },
+            sponsorshipUrl: "",
           }),
       }),
     },

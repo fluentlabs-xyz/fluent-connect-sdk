@@ -105,6 +105,18 @@ describe(GUIDE, () => {
       expect(body).toContain(call);
     }
   });
+
+  it("says the execute() that asked for consent executes, and no longer to call it again", () => {
+    const body = section(guide, /execution gate/i);
+    for (const term of ["requestConsent()", "signal", "AbortSignal", "out_of_policy"]) {
+      expect(body).toContain(term);
+    }
+    expect(body).toMatch(/same `execute\(\)`[^.]*resolves with the result/);
+    for (const doc of [guide, readShipped("docs/errors.md"), readShipped("docs/experimental.md")]) {
+      expect(doc).not.toMatch(/the next `?execute\(\)`? (uses|executes) (it|the grant)/i);
+      expect(doc).not.toMatch(/Call `execute\(\)` again from a click/);
+    }
+  });
 });
 
 describe(`${GUIDE}: consent and the Session grant`, () => {
