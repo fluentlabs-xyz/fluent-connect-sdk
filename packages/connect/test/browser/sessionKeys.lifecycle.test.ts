@@ -2101,6 +2101,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       typeof state === "string" && typeof verifier === "string" && verifier.length >= 43,
       "the App page holds the attempt's state and verifier",
     );
+    const keysBefore = (await scanKeys(page)).length;
     await context.clock.setSystemTime(start + 600_001 + 5_000);
     await page.goto(`${env.baseUrl}/?code=expired-code&state=${state}`);
     await waitReady(page);
@@ -2109,6 +2110,11 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       10_000,
       "an expired callback sets loginError to say the login took too long",
       () => page.url(),
+    );
+    check(
+      (await read(page, "status")) === "disconnected" &&
+        (await scanKeys(page)).length <= keysBefore,
+      "an expired callback without a stored session makes no session key",
     );
     const message = String(await loginError());
     check(
@@ -2129,6 +2135,62 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       () => loginError(),
     );
     check((await attempt()).state !== state, "the new attempt stores a fresh state");
+  },
+
+  async "expired-login-repairs-stored-key"(env) {
+    // source-core: the stored session is made through the core modules, then the hook restores it.
+    const context = await env.newContext();
+    const start = Date.now();
+    await context.clock.install({ time: start });
+    const core = await corePage(env, context);
+    const stored = await coreLogin(env, core, CHAIN_ID);
+    check(stored, "a completed login stores the App's credentials", stored);
+    await core.close();
+    const page = await openConsentApp(env, context, 0, {
+      hook: {
+        module: env.coreModule("../widget/hooks/useSessionKeyAuth.ts"),
+        logger: env.coreModule("debugLogger.ts"),
+        settings: {
+          appId: APP_A,
+          publicApiUrl: env.serviceBase,
+          renewalOffsetSeconds: 60,
+          chainId: CHAIN_ID,
+          redirectUri: `${env.baseUrl}/`,
+          walletLoginUrl: env.walletLoginUrl,
+        },
+      },
+    });
+    await waitStatus(page, "connected", "the hook restores the stored session");
+    // A 204 from the wallet cancels the navigation, so the tab stays on the App page.
+    await page.route(`${env.walletLoginUrl}**`, (route) => route.fulfill({ status: 204 }));
+    const started = await read<Promise<Settled>>(page, "startLogin");
+    check(started.ok, "a new login attempt starts", started);
+    const { state } = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem("fluent:session-login:v1") ?? "{}"),
+    );
+    await loseKeys(env, context);
+    await context.clock.setSystemTime(start + 600_001 + 5_000);
+    await page.goto(`${env.baseUrl}/?code=expired-code&state=${state}`);
+    await waitReady(page);
+    await until(
+      async () =>
+        (await read<string | null>(page, "loginError")) ===
+        "Your login took too long. Log in again to continue.",
+      10_000,
+      "an expired callback sets loginError to say the login took too long",
+    );
+    await waitStatus(page, "connected", "the stored session stays restored");
+    await until(
+      async () => (await scanKeys(page)).length > 0,
+      10_000,
+      "an expired callback still repairs the stored session's lost key",
+    );
+    expectOneDurableKey(await scanKeys(page), "after the expired callback");
+    check(
+      (await read<string | null>(page, "loginError")) ===
+        "Your login took too long. Log in again to continue.",
+      "the repair keeps the expiry message",
+    );
   },
 
   async "pending-login-keeps-live-key"(env) {
