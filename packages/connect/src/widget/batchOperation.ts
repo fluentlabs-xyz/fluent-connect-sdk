@@ -540,7 +540,11 @@ function isQuickSignWhitelisted(
   return calls.every((call) => allowed.has(call.to.toLowerCase()));
 }
 
-function encodeBatchCall(call: FluentBatchCallInput): FluentEncodedBatchCall {
+/**
+ * Returns `call` as the address, value and calldata a transaction carries. Throws an `Error`
+ * when the call has neither raw `data` nor an `abi` with a `method`.
+ */
+export function encodeBatchCall(call: FluentBatchCallInput): FluentEncodedBatchCall {
   if (call.data) {
     return {
       id: call.id,

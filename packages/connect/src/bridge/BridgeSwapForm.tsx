@@ -32,7 +32,11 @@ import {
   type FluentSwapToken,
 } from "../swap/tokens";
 import { useFluentSwapQuote } from "../swap/useFluentSwapQuote";
-import type { FluentSwap, FluentSwapSide } from "../widget/hooks/useFluentSwap";
+import type {
+  FluentSwap,
+  FluentSwapAccountKind,
+  FluentSwapSide,
+} from "../widget/hooks/useFluentSwap";
 import { sanitizeBridgeAmountInput, validateBridgeAmount } from "./amount";
 import { StatusGlyph } from "./BridgeForm";
 import { BridgeTokenPicker, TokenPickerTrigger } from "./BridgeTokenPicker";
@@ -43,6 +47,50 @@ const DEFAULT_PAIR = { sell: "USDnr", buy: "ETH" };
 /** An amount of one side of a swap with its symbol, as the status screen writes it. */
 function sideText({ amount, decimals, symbol }: FluentSwapSide): string {
   return `${formatAmount(amount, decimals, symbol)} ${symbol}`;
+}
+
+const ACCOUNT_LABELS: Record<FluentSwapAccountKind, string> = {
+  "fluent-id": "Fluent account",
+  "external-wallet": "Wallet",
+};
+
+/**
+ * The Swap form's switch between the accounts it can sell from, drawn where a person has two:
+ * a Fluent ID and an External wallet connected beside it.
+ */
+function AccountSwitch({
+  value,
+  kinds,
+  onChange,
+}: {
+  value: FluentSwapAccountKind;
+  /** The accounts offered, in the order they are drawn. */
+  kinds: readonly FluentSwapAccountKind[];
+  onChange: (next: FluentSwapAccountKind) => void;
+}) {
+  return (
+    <fieldset
+      aria-label="Account to swap from"
+      className="m-0 flex min-w-auto items-center gap-1 border-0 p-0 text-sm"
+    >
+      <span className="mr-1 text-foreground/60">Swap from</span>
+      {kinds.map((kind) => (
+        <button
+          key={kind}
+          type="button"
+          aria-pressed={kind === value}
+          className={`h-7 rounded-lg px-2.5 font-medium transition-colors ${
+            kind === value
+              ? "bg-foreground/10 text-foreground"
+              : "text-foreground/60 hover:text-foreground"
+          }`}
+          onClick={() => onChange(kind)}
+        >
+          {ACCOUNT_LABELS[kind]}
+        </button>
+      ))}
+    </fieldset>
+  );
 }
 
 /** A Fluent swap from the press on, drawn from the state held above the drawer. */
@@ -68,7 +116,9 @@ function SwapStatusView({
         : "Swap not confirmed";
   const detail =
     state.phase === "swapping"
-      ? `Your ${from.symbol} is being swapped for ${to.symbol} on ${fluent.name}.`
+      ? `Your ${from.symbol} is being swapped for ${to.symbol} on ${fluent.name}.` +
+        // An External wallet asks for each transaction itself; a Fluent ID's Review has been.
+        (swap.account?.kind === "external-wallet" ? " Confirm it in your wallet." : "")
       : state.phase === "settled"
         ? // The figure bought is the quote's: the pool pays what it stands at when the swap is mined.
           `You sold ${sideText(from)} for about ${sideText(to)}.`
@@ -117,9 +167,10 @@ function SwapStatusView({
 }
 
 /**
- * The Bridge page's Swap form: an amount of one Default token the Fluent ID holds on Fluent, and
- * the Default token it is traded for. The Fluent ID sends the Fluent swap as one Batch operation,
- * through `swap`, which also holds its outcome above the drawer.
+ * The Bridge page's Swap form: an amount of one Default token the picked account holds on
+ * Fluent, and the Default token it is traded for. The account is the Fluent ID or the External
+ * wallet, picked on the form where a person has both. `swap` sends the Fluent swap, a Fluent
+ * ID's as one Batch operation, and holds its outcome above the drawer.
  */
 export function BridgeSwapForm({
   fluent,
@@ -160,7 +211,8 @@ export function BridgeSwapForm({
   const sellsNative = sellToken ? isNativeFluentSwapToken(sellToken) : false;
 
   const fluentClient = usePublicClient({ chainId: fluent.id });
-  const sender = account.connected ? account.address : undefined;
+  const sender = account?.address;
+  const fromWallet = account?.kind === "external-wallet";
 
   const {
     data: ethBalance,
@@ -169,7 +221,8 @@ export function BridgeSwapForm({
   } = useBalance({
     address: sender,
     chainId: fluent.id,
-    query: { enabled: Boolean(sender) && sellsNative },
+    // An External wallet pays gas in ETH whatever it sells, so its ETH is read for a token too.
+    query: { enabled: Boolean(sender) && (sellsNative || fromWallet) },
   });
   const {
     data: tokenBalance,
@@ -205,7 +258,7 @@ export function BridgeSwapForm({
 
   // A Fluent ID that pays its gas in the token it sells is charged that token on top of the
   // amount, so the reserve's worth of it is kept back, priced by what Fluent's swap pays for it.
-  const gasInToken = !sellsNative && gasSymbol === pair.sell;
+  const gasInToken = !fromWallet && !sellsNative && gasSymbol === pair.sell;
   const gasReserveQuery = useQuery({
     queryKey: ["fluent-bridge-swap-gas-reserve", fluent.id, pair.sell],
     queryFn: async () => {
@@ -259,7 +312,12 @@ export function BridgeSwapForm({
         : swapQuote.error
           ? "The swap cannot be priced right now. Try again in a moment."
           : undefined;
-  const shownError = validated.error ?? quoteError;
+  // Flagged before the wallet is asked: with no ETH it cannot send the approval at all.
+  const walletGasError =
+    fromWallet && !sellsNative && validated.wei !== undefined && ethBalance?.value === 0n
+      ? `This wallet holds no ETH on ${fluent.name} to pay for gas.`
+      : undefined;
+  const shownError = validated.error ?? walletGasError ?? quoteError;
 
   const priceTokens = useMemo(() => {
     const defaults = getFluentTokenDefaults(network) as Record<
@@ -332,7 +390,7 @@ export function BridgeSwapForm({
     `${formatAmount(wei, token.decimals, token.symbol)} ${token.symbol}`;
   const quoteLoading = validated.wei !== undefined && !shownError && !quote;
   const canSubmit =
-    Boolean(sender) && account.executionReady && !swap.busy && !shownError && quote !== undefined;
+    Boolean(sender) && account?.ready === true && !swap.busy && !shownError && quote !== undefined;
 
   const submit = () => {
     if (!quote) return;
@@ -342,6 +400,18 @@ export function BridgeSwapForm({
   return (
     <div className="flex w-full flex-col gap-4 flex-1">
       {header}
+      {account && swap.accounts.length > 1 ? (
+        <AccountSwitch
+          value={account.kind}
+          kinds={swap.accounts.map((offered) => offered.kind)}
+          onChange={(next) => {
+            if (next === account.kind) return;
+            // The amount was typed against the other account's balance.
+            setAmount("");
+            swap.selectAccount(next);
+          }}
+        />
+      ) : null}
       <div className="flex flex-col gap-2">
         <AmountCard label="Sell">
           <div className="flex items-center gap-5">
@@ -469,13 +539,21 @@ export function BridgeSwapForm({
         </TooltipProvider>
       ) : null}
 
+      {/* An External wallet sends the approval and the swap as two transactions of its own. */}
+      {fromWallet && !sellsNative ? (
+        <span className="text-xs text-foreground/60">
+          {`You'll confirm twice in your wallet: approve ${pair.sell}, then swap. ` +
+            "Gas is paid in ETH."}
+        </span>
+      ) : null}
+
       {state.error ? <span className="text-xs text-destructive">{state.error}</span> : null}
 
       <Button className="w-full" disabled={!canSubmit} onClick={submit}>
-        {!sender || !account.executionReady ? (
+        {!account?.ready ? (
           <>
             <Spinner className="size-4" />
-            Preparing your account…
+            {fromWallet ? "Preparing your wallet…" : "Preparing your account…"}
           </>
         ) : swap.busy ? (
           <>
