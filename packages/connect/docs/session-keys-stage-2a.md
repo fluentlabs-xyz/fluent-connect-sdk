@@ -195,10 +195,58 @@ Execution is always silent and always paid by the App's Sponsorship: `execute()`
 `userOperationGas`, reject with `consent_required` (or `unsupported_host`, as above) and open no
 window. The Gas token a person picked in the widget is not read.
 
-A call the App's policy covers, with no grant kept, first opens [the consent window](#the-consent-window)
-and rejects with `consent_required` once the grant is kept; the next `execute()` uses it. An
-operation created before a logout, or before the account changed, keeps refusing after it. Nothing
-is routed to Direct login's signing, to a redirect or to the account paying its own gas instead.
+A call the App's policy covers, with no grant kept, first opens [the consent window](#the-consent-window).
+Once the person allows and the grant is kept, the same `execute()` checks everything above again
+and executes the operation, and its Promise resolves with the result: one click, one window, one
+operation. A call outside the App's policy, or an operation with one such call, rejects with
+`out_of_policy` and opens no window. Operations asking while a window is open share it, and each
+then executes on its own, in turn. An operation created before a logout, or before the account
+changed, keeps refusing after it. Nothing is routed to Direct login's signing, to a redirect or to
+the account paying its own gas instead.
+
+**Changed in this release:** before it, the `execute()` that opened the window rejected with
+`consent_required` after the person allowed, and the App had to call `execute()` again. That call
+now executes. An App that caught `consent_required` and called `execute()` again drops that retry:
+it would send a second operation. `consent_required` still means that nothing was sent.
+
+`execute()` captures the calls when `createBatchOp()` encodes them: changing the input or the
+operation's `encodedCalls` afterwards changes nothing that is sent. To withdraw an operation before
+it is sent, when the action the person chose changes or its view unmounts, pass an `AbortSignal` as
+`execute({ signal })` and abort it: the operation sends nothing and rejects with `consent_required`,
+while another operation waiting on the same consent goes on. An operation already submitted cannot
+be withdrawn.
+
+### Consent before any operation
+
+`widget.requestConsent()` asks for the session's consent alone, for an App that wants the person to
+allow its session before they choose an operation:
+
+```tsx
+import { FluentAuthError, useFluentWidget } from "@fluent.xyz/connect";
+
+export function GrantSessionAccess({ onReady }: { onReady: () => void }) {
+  const { widget } = useFluentWidget();
+  // Called in the click itself: the consent window opens before requestConsent() returns.
+  const grant = () =>
+    widget.requestConsent().then(onReady, (error: unknown) => {
+      if (error instanceof FluentAuthError) console.warn("No consent:", error.code);
+    });
+  return (
+    <button type="button" onClick={grant}>
+      Grant session access
+    </button>
+  );
+}
+```
+
+Call it inside the person's click, as `execute()`. It opens the consent window, then verifies and
+keeps the grant and checks it is ready for the chain; it estimates, sponsors, signs and sends
+nothing. With a ready grant kept it resolves without a window. An `execute()` called while its
+window is open shares it. It rejects as the table of [the consent window](#the-consent-window)
+says, with `not_connected` while the App account is not connected, and with `unsupported_host` when
+the browser does not keep the grant. Under Direct login and for an External wallet it resolves at
+once: they need no Session grant. A reload keeps the grant, not an operation: nothing waits to be
+sent after it.
 
 An External wallet connected with the opt-in on is the Widget account as usual, and executes and
 signs as without the opt-in, with no consent window ([errors.md](errors.md#fluentautherror)).
@@ -262,8 +310,8 @@ Each refusal rejects `execute()` with a `FluentAuthError`, and nothing is sent a
 
 | `code` | When | What the App does |
 | --- | --- | --- |
-| `consent_required` | No Session grant ready for the chain covers the operation, the session, the key or the grant changed while it ran, or the service no longer takes the grant (`grant_absent`, `grant_ended`, `revision_invalid` and the like) | Call `execute()` again from a click: it asks for a grant when none is kept |
-| `out_of_policy` | A call is outside the grant, the gas is above the ceiling, or the App's Sponsorship rules refuse the target, the gas or the account | Change the call, or the App's policy or rules |
+| `consent_required` | No Session grant ready for the chain covers the operation, the session, the key, the Widget account or the grant changed while it ran, its `signal` aborted, or the service no longer takes the grant (`grant_absent`, `grant_ended`, `revision_invalid` and the like) | Nothing was sent. When the person acts again, a new `execute()` from their click asks for a grant when none is kept; never retry automatically |
+| `out_of_policy` | A call is outside the App's policy or the grant, the gas is above the ceiling, or the App's Sponsorship rules refuse the target, the gas or the account | Change the call, or the App's policy or rules |
 | `budget_exhausted` | The grant's cap for the period, the App's budget or one of its limits is used up | Wait for the next period, or raise the budget |
 | `rate_limited` | Too many operations or requests | Wait, then retry |
 | `request_failed` | The chain, the bundler or the service did not answer, refused a request or gave an answer that does not read or contradicts itself, or the included operation reverted | Retry unless the operation was sent; see below |
@@ -295,11 +343,12 @@ token, signature, URL or request body is in the error.
 
 Once the App account is connected, the widget reads the App's policy from
 `GET /wallet/apps/{app_id}?chain_id=` (see [the testnet configuration](#the-testnet-configuration-for-consent)).
-A `createBatchOp(...).execute()` whose every call that policy covers, while no Session grant is
-kept for the session key, opens the wallet's consent page, the `/consent` path of the origin of
-`walletLoginUrl`, with `window.open` before `execute()` returns: call it inside the person's click,
-before any `await`, or the browser blocks the window. No URL of the window names the session key
-or the account. A login, a call the policy does not cover, and `signMessage()` or
+A `createBatchOp(...).execute()` whose every call that policy covers, or a `requestConsent()`,
+while no Session grant is kept for the session key, opens the wallet's consent page, the `/consent`
+path of the origin of `walletLoginUrl`, with `window.open` before it returns: call it inside the
+person's click, before any `await`, or the browser blocks the window. One window serves every
+call made while it is open, in this page; another tab opens its own. No URL of the window names
+the session key or the account. A login, a call the policy does not cover, and `signMessage()` or
 `signTypedData()` open no window.
 
 The window and the App page exchange version-1 messages with `postMessage` (the A.4 contract):
@@ -316,13 +365,15 @@ ignored. A `granted` grant is kept only once it verifies (see [the Session grant
 one that does not is ignored and the window stays open. A request settles once, removes its
 listener and timers, and closes its window when it ends early.
 
-How each outcome reaches the App, from the `execute()` that opened the window:
+How each outcome reaches the App, from every `execute()` and `requestConsent()` waiting on the
+window; only the first row sends anything, and only from an `execute()`:
 
-| What happened | `execute()` rejects with | What the person sees |
+| What happened | The call settles with | What the person sees |
 | --- | --- | --- |
-| The wallet granted, and the grant verified and was kept | `consent_required`; the next `execute()` uses the grant | The window closes as the wallet leaves it |
+| The wallet granted, and the grant verified and was kept | `execute()` executes its operation and resolves with the result; `requestConsent()` resolves once the grant is ready | The window closes as the wallet leaves it |
+| The wallet granted, and the browser did not keep the grant | `unsupported_host` | Nothing more |
 | The wallet refused, or the person closed the window | `user_rejected`, with `cause` `4001` | Nothing more |
-| The browser blocked the window | `window_blocked` | A notice with "Click to continue", whose click opens the window again |
+| The browser blocked the window | `window_blocked` | A notice with "Click to continue", whose click asks for consent alone: the operation that was blocked does not run, and the person acts again once allowed |
 | The browser cut the window's link to the App page | `opener_lost` | Nothing more; the message names `same-origin-allow-popups` |
 | The browser cannot keep a session key | `unsupported_host` | A notice with "Open in browser", whose click opens the page in a new browser tab |
 | No answer within ten minutes, or the session changed | `consent_required` | The window closes |
@@ -478,7 +529,15 @@ Later the same day it covered:
 - **iOS Safari in the Simulator.** A person logged in with X in Safari on the iOS Simulator, allowed
   a grant and ran a covered call with no window: transaction
   `0xf4bc98cf653d565b19d7870d88ef1ccbde89eebdb97e33bb8ebf56510c27b121`, block 45354468, status 1.
-  That account was already deployed, so the factory path did not run.
+  That account was already deployed, so the factory path did not run. This ran the earlier flow,
+  in which the call that opened the window rejected with `consent_required` and a second call
+  executed; it is not evidence for the flow this release describes.
+
+Every run above predates this release's consent flow, in which the `execute()` that opens the
+consent window executes after the person allows. That flow, and `requestConsent()`, ran only
+against fakes. Its live check is pending: the user runs click, window, Allow and the result on the
+original invocation, and Cancel, in real macOS Safari and real iOS Safari, recording each
+browser's version, under a send limit agreed for that check alone.
 
 Uncovered:
 

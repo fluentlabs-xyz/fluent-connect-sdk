@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { createPublicClient, type Address, type Chain, type PublicClient } from "viem";
 
 import type { FluentAnalyticsTrack } from "../../core/analytics";
@@ -80,6 +80,11 @@ export function useWidgetExecution(params: {
    * `execute()` before any await, so a consent window it opens stays within the person's click.
    */
   appAccountExecution?: ((operation: SessionKeyOperation) => Promise<FluentExecuteResult>) | null;
+  /**
+   * With the session key opt-in, `requestConsent()` for the App account; called before any await,
+   * so the consent window it opens stays within the person's click.
+   */
+  appAccountConsent?: (() => Promise<void>) | null;
 }): FluentBatchApi {
   const {
     chain,
@@ -98,7 +103,15 @@ export function useWidgetExecution(params: {
     track: trackEvent,
     appAccountRefusal = null,
     appAccountExecution = null,
+    appAccountConsent = null,
   } = params;
+
+  // A new value each time another Widget account is shown, so that an operation built while one
+  // account was shown never runs after another one was, even once the first is shown again. Set
+  // during render: the API built in the same render must capture it.
+  const accountKey = `${widgetAccount.type}:${widgetAccount.address ?? ""}`;
+  const shownAccount = useRef({ key: accountKey });
+  if (shownAccount.current.key !== accountKey) shownAccount.current = { key: accountKey };
 
   // Waits for the receipts of an External wallet's transactions.
   const eoaPublicClient = useMemo<PublicClient>(
@@ -233,36 +246,47 @@ export function useWidgetExecution(params: {
       gasPayment: selectedGasPaymentToken,
       createBatchOp,
       ...signApi,
+      // Direct login and an External wallet act without a Session grant.
+      requestConsent: async () => {},
     };
     if (!refuseAppAccount) return api;
     const refuse = async (): Promise<never> => {
       throw await refuseAppAccount();
     };
+    const shown = shownAccount.current;
     return {
       ...api,
       createBatchOp: (input) => {
         const operation = createBatchOp(input);
         if (!executeAppOperation) return { ...operation, execute: refuse };
+        // Kept apart from the operation the App holds: what it changes there is never sent.
+        const encodedCalls = operation.encodedCalls.map(({ to, value, data }) => ({
+          to,
+          value,
+          data,
+        }));
         return {
           ...operation,
           // Not an async function: a consent window opens in the caller's own task, its click.
-          execute: (options) =>
-            sessionKeyExecutes(options, defaultSponsorship)
-              ? executeAppOperation({
-                  calls: input.calls,
-                  encodedCalls: operation.encodedCalls,
-                  chain,
-                  sponsorshipUrl,
-                }).then((result) => {
-                  track("wallet_gas_sponsored", { sponsored: result.sponsored });
-                  refreshBalances();
-                  return result;
-                })
-              : refuse(),
+          execute: (options) => {
+            if (!sessionKeyExecutes(options, defaultSponsorship)) return refuse();
+            const signal = options?.signal;
+            return executeAppOperation({
+              encodedCalls,
+              chain,
+              sponsorshipUrl,
+              isCurrent: () => shownAccount.current === shown && !signal?.aborted,
+            }).then((result) => {
+              track("wallet_gas_sponsored", { sponsored: result.sponsored });
+              refreshBalances();
+              return result;
+            });
+          },
         };
       },
       signMessage: refuse,
       signTypedData: refuse,
+      requestConsent: appAccountConsent ?? refuse,
     };
   }, [
     widgetAccount,
@@ -272,6 +296,7 @@ export function useWidgetExecution(params: {
     signApi,
     refuseAppAccount,
     executeAppOperation,
+    appAccountConsent,
     defaultSponsorship,
     chain,
     sponsorshipUrl,

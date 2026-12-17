@@ -267,10 +267,10 @@ describe("useWidgetExecution", () => {
       const { execute, appAccountExecution, refreshBalances } = renderAppAccount();
       await expect(execute(options)).resolves.toBe(smartAccountResult);
       expect(appAccountExecution).toHaveBeenCalledWith({
-        calls,
         encodedCalls: [{ to: TARGET, data: "0x", value: 0n }],
         chain,
         sponsorshipUrl: "https://service.invalid",
+        isCurrent: expect.any(Function),
       });
       expect(refreshBalances).toHaveBeenCalledOnce();
     });
@@ -299,6 +299,46 @@ describe("useWidgetExecution", () => {
       await expect(
         execute({ gasPayment: { symbol: "ETH", sponsorship: "auto" } }),
       ).resolves.toBeDefined();
+    });
+
+    it("ends an operation once another Widget account is shown, even after it comes back", async () => {
+      const appAccountExecution = vi.fn(async () => smartAccountResult as FluentExecuteResult);
+      const appAccount: FluentWidgetAccount = {
+        type: "smart",
+        address: TARGET,
+        connected: true,
+        executionReady: true,
+        executionStatus: "ready",
+        capabilities: { atomicBatch: true, erc20Gas: true },
+      };
+      const { result, rerender } = renderHook(
+        ({ widgetAccount }: { widgetAccount: FluentWidgetAccount }) =>
+          useWidgetExecution({
+            chain,
+            fluentAccountReady: false,
+            wallet,
+            smartAccount: smartAccountStub(),
+            widgetAccount,
+            defaultSigningMode: "silent",
+            selectedGasPaymentToken: { symbol: "ETH", decimals: 18 },
+            confirmBatchOperation: async () => {},
+            confirmSignature: async () => {},
+            refreshBalances: () => {},
+            track: vi.fn(),
+            appAccountExecution,
+            appAccountRefusal: async () => new Error("refused"),
+          }),
+        { initialProps: { widgetAccount: appAccount } },
+      );
+      await result.current.createBatchOp({ calls: [...calls] }).execute();
+      const [[{ isCurrent }]] = appAccountExecution.mock.calls as unknown as [
+        [{ isCurrent: () => boolean }],
+      ];
+      expect(isCurrent()).toBe(true);
+      rerender({ widgetAccount: { ...appAccount, type: "eoa", address: EOA } });
+      expect(isCurrent()).toBe(false);
+      rerender({ widgetAccount: { ...appAccount } });
+      expect(isCurrent()).toBe(false);
     });
   });
 });

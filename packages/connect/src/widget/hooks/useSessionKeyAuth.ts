@@ -14,11 +14,13 @@ import { debugLog, debugWarn } from "../../core/debugLogger";
 import {
   openSessionConsent,
   type SessionConsent,
+  type SessionConsentOutcome,
   type SessionConsentRequest,
 } from "../../core/sessionConsentWindow";
 import {
   executeSessionCalls,
   forgetSessionOperations,
+  type SessionCall,
   type SessionExecutionContext,
   type SessionExecutionEnvironment,
 } from "../../core/sessionExecution";
@@ -42,6 +44,7 @@ import {
   readAppCredentials,
   readSessionEnd,
   requireWebLocks,
+  sessionEpoch,
   subscribeAppCredentials,
 } from "../../core/sessionCredentials";
 import {
@@ -56,11 +59,7 @@ import {
   type FluentWalletLoginMethod,
   prepareWalletLogin,
 } from "../../core/sessionLogin";
-import type {
-  FluentBatchCallInput,
-  FluentEncodedBatchCall,
-  FluentExecuteResult,
-} from "../batchOperation";
+import type { FluentExecuteResult } from "../batchOperation";
 
 /** What the session key opt-in needs from the resolved config. */
 export type SessionKeySettings = {
@@ -74,9 +73,13 @@ export type SessionKeySettings = {
 
 /** A Batch operation of the App account, and where it runs. */
 export type SessionKeyOperation = SessionExecutionEnvironment & {
-  /** The calls as the App gave them, and the same calls encoded. */
-  calls: readonly FluentBatchCallInput[];
-  encodedCalls: readonly FluentEncodedBatchCall[];
+  /** The calls encoded when the operation was created, a copy no App code holds. */
+  encodedCalls: readonly SessionCall[];
+  /**
+   * Whether the operation is still wanted: its Widget account is still the one shown and the App
+   * has not aborted it. Read after consent and at every step up to the submission.
+   */
+  isCurrent: () => boolean;
 };
 
 /** The App's session under the session key opt-in, as the widget reads and drives it. */
@@ -108,19 +111,21 @@ export type SessionKeyAuth = {
    */
   refusal: () => Promise<FluentAuthError>;
   /**
-   * The error a Batch operation of the App account rejects with while no Session grant is kept. A
-   * call the App's policy covers first opens the wallet's consent window before this returns, so
-   * it must be called inside the person's click: a grant the window returns is verified and kept,
-   * and this operation still rejects with `consent_required`; the next one executes. A refusal or
-   * a closed window gives `user_rejected` with `cause` `4001`; a blocked window `window_blocked`,
-   * offering "Click to continue"; a cut opener `opener_lost`.
+   * The Widget API's `requestConsent()` for the App account: the consent window of the session,
+   * opened before this returns unless a Session grant is kept, and the grant it returns verified,
+   * kept and checked ready for the chain. Sends nothing.
    */
-  refuseExecution: (calls: readonly FluentBatchCallInput[]) => Promise<FluentAuthError>;
+  requestConsent: () => Promise<void>;
   /**
    * Executes a Batch operation of the App account with its session key under the kept Session
-   * grant, silently and paid by the App's Sponsorship (`executeSessionCalls`). Rejects with
-   * `refuseExecution(calls)` while no grant is kept, so it too must be called inside the person's
-   * click.
+   * grant, silently and paid by the App's Sponsorship (`executeSessionCalls`). With no grant kept,
+   * a call the App's policy covers first opens the wallet's consent window before this returns, so
+   * it must be called inside the person's click; once the grant the window returns is kept, this
+   * same operation executes, after every check again. Operations asking while a window is open
+   * share it. A refusal or a closed window rejects with `user_rejected` and `cause` `4001`; a
+   * blocked window with `window_blocked`, offering a "Click to continue" that asks for consent
+   * alone; a cut opener with `opener_lost`; a call outside the policy with `out_of_policy`,
+   * opening no window.
    */
   execute: (operation: SessionKeyOperation) => Promise<FluentExecuteResult>;
 };
@@ -171,6 +176,61 @@ function consentRequired(): FluentAuthError {
     "The App account acts only through its session key: a silent Batch operation, paid by the App's Sponsorship, that a Session grant ready for this chain covers.",
   );
 }
+
+function outOfPolicy(): FluentAuthError {
+  return new FluentAuthError(
+    "out_of_policy",
+    "A call of the operation is outside the App's session policy, which no consent can cover.",
+  );
+}
+
+function notConnected(): FluentAuthError {
+  return new FluentAuthError("not_connected", "The App account is not connected.");
+}
+
+function grantNotKept(): FluentAuthError {
+  return new FluentAuthError(
+    "unsupported_host",
+    "This browser cannot keep the Session grant: localStorage refuses the write.",
+  );
+}
+
+/** The error a consent request that settled without a kept grant ends its callers with. */
+function consentError(outcome: SessionConsentOutcome): FluentAuthError {
+  if (outcome.kind === "refused") {
+    const error = new FluentAuthError(
+      "user_rejected",
+      "The wallet's consent to the session key was refused, or its window was closed.",
+    );
+    // The wallet's own rejection code, as the standard `Error.cause`.
+    error.cause = outcome.code;
+    return error;
+  }
+  if (outcome.kind === "failed" && outcome.reason === "window_blocked") {
+    return new FluentAuthError(
+      "window_blocked",
+      "The browser blocked the wallet's consent window; call again from a click.",
+    );
+  }
+  if (outcome.kind === "failed" && outcome.reason === "opener_lost") {
+    return new FluentAuthError(
+      "opener_lost",
+      "The wallet's consent window lost its link to this page: serve the App page with Cross-Origin-Opener-Policy same-origin-allow-popups or unsafe-none.",
+    );
+  }
+  return consentRequired();
+}
+
+/** One rendering of a consent scope: leaving a scope and coming back to it starts another one. */
+type ScopeGeneration = { scope: string };
+
+/** The consent request of one scope generation and session epoch, which its callers share. */
+type PendingConsent = {
+  generation: ScopeGeneration;
+  epoch: string;
+  request: SessionConsent;
+  kept: Promise<void>;
+};
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
@@ -225,11 +285,11 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   const [rules, setRules] = useState<{ key: string; rules: SessionGrantRule[] | null } | null>(
     null,
   );
-  const consent = useRef<SessionConsent | null>(null);
+  const consent = useRef<PendingConsent | null>(null);
   /** The "Click to continue" notice of a blocked window, while it is offered. */
   const blockedNotice = useRef<string | null>(null);
   /** The session consent may be asked for now; a call or an answer of another one is dropped. */
-  const activeScope = useRef<string | null>(null);
+  const activeScope = useRef<ScopeGeneration | null>(null);
 
   useEffect(() => {
     if (!appId) return;
@@ -318,10 +378,10 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       : null;
   useEffect(() => {
     if (!consentScope) return;
-    activeScope.current = consentScope;
+    activeScope.current = { scope: consentScope };
     return () => {
       activeScope.current = null;
-      consent.current?.invalidate();
+      consent.current?.request.invalidate();
       consent.current = null;
       if (blockedNotice.current) toast.close(blockedNotice.current);
       blockedNotice.current = null;
@@ -426,7 +486,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
 
   const endSession = useCallback(async () => {
     if (!appId) return;
-    consent.current?.invalidate();
+    consent.current?.request.invalidate();
     consent.current = null;
     const ending = readAppCredentials(appId, chainId);
     if (ending) forgetSessionOperations(appId, ending.account, chainId);
@@ -439,139 +499,134 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   );
 
   /**
-   * Opens the consent window for `request` from the click running this, replacing any window
-   * still open, and keeps the grant it returns while `isCurrent` holds.
+   * Whether the session `generation` and `epoch` were captured in is still the one rendered and
+   * stored: the same App, chain, service, wallet, account and key, never left meanwhile.
    */
-  const askConsent = useCallback(
-    (request: SessionConsentRequest, pubkey: string, origin: string, isCurrent: () => boolean) => {
-      consent.current?.invalidate();
-      let verified: SessionGrant | null = null;
-      const opened = openSessionConsent({
-        walletOrigin: origin,
-        request,
-        accept: async (raw) => {
-          const grant = await verifySessionGrant(raw, {
-            appId: request.app_id,
-            appOrigin: window.location.origin,
-            chainId: request.chain_id,
-            account: request.account,
-            pubkey,
-            now: nowSeconds(),
-          });
-          if (!grant) {
-            debugWarn("[fluent widget] the consent window's Session grant does not verify");
-            return false;
-          }
-          if (!isCurrent()) return false;
-          verified = grant;
-          return true;
-        },
-      });
-      consent.current = opened;
-      return opened.outcome.then((outcome) => {
-        if (consent.current === opened) consent.current = null;
-        if (outcome.kind === "granted" && verified && isCurrent()) storeSessionGrant(verified);
-        return outcome;
-      });
-    },
-    [],
+  const stillCurrent = useCallback(
+    (generation: ScopeGeneration | null, epoch: string) =>
+      Boolean(
+        appId &&
+          connected &&
+          pubkey &&
+          generation &&
+          generation.scope === consentScope &&
+          activeScope.current === generation &&
+          sessionEpoch(appId, chainId) === epoch &&
+          sessionStillNames(appId, chainId, connected, pubkey),
+      ),
+    [appId, chainId, connected, pubkey, consentScope],
   );
 
-  const refuseExecution = useCallback(
-    (calls: readonly FluentBatchCallInput[]): Promise<FluentAuthError> => {
+  /**
+   * Resolves once a Session grant of the session is kept. With none kept, it opens the consent
+   * window before it returns, so it must run inside the person's click, or joins the window still
+   * open for the same session; `calls` outside the App's policy open none. Resolving says only
+   * that a grant is kept: execution checks it again.
+   */
+  const awaitConsent = useCallback(
+    (calls: readonly SessionCall[] | null): Promise<void> => {
       if (durable !== true) {
         return hasDurableStorage().then((kept) => {
-          if (kept) return consentRequired();
+          if (kept) throw consentRequired();
           offerOpenInBrowser();
-          return unsupportedHost();
+          throw unsupportedHost();
         });
       }
-      if (!appId || !connected || !pubkey || !walletOrigin || !activeRules) return refusal();
-      // An operation, a retry or an answer of a session that changed since asks and keeps nothing.
-      const isCurrent = () =>
-        activeScope.current === consentScope &&
-        sessionStillNames(appId, chainId, connected, pubkey);
-      if (!isCurrent() || !sessionRulesCover(activeRules, connected, calls)) return refusal();
-      if (readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() })) {
-        return Promise.resolve(consentRequired());
+      if (!appId || !connected || !pubkey || !walletOrigin || !activeRules) {
+        return refusal().then((error) => Promise.reject(error));
       }
+      const generation = activeScope.current;
+      const epoch = sessionEpoch(appId, chainId);
+      // An operation, a retry or an answer of a session that changed since asks and keeps nothing.
+      const isCurrent = () => stillCurrent(generation, epoch);
+      if (!generation || !isCurrent()) return Promise.reject(consentRequired());
+      if (calls && !sessionRulesCover(activeRules, connected, calls)) {
+        return Promise.reject(outOfPolicy());
+      }
+      if (readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() })) {
+        return Promise.resolve();
+      }
+      const open = consent.current;
+      if (open && open.generation === generation && open.epoch === epoch) return open.kept;
+
       const request: SessionConsentRequest = {
         app_id: appId,
         chain_id: chainId,
         account: connected,
         session_pubkey: { x: `0x${pubkey.slice(4, 68)}`, y: `0x${pubkey.slice(68)}` },
       };
-      const ask = () => askConsent(request, pubkey, walletOrigin, isCurrent);
-      return ask().then((outcome) => {
-        if (outcome.kind === "refused") {
-          const error = new FluentAuthError(
-            "user_rejected",
-            "The wallet's consent to the session key was refused, or its window was closed.",
-          );
-          // The wallet's own rejection code, as the standard `Error.cause`.
-          error.cause = outcome.code;
-          return error;
-        }
-        if (outcome.kind === "failed" && outcome.reason === "window_blocked") {
-          const id = toast.add({
-            type: "warning",
-            title: "The wallet window was blocked",
-            description: "Allow it to give this App's session its consent.",
-            actionProps: {
-              children: "Click to continue",
-              onClick: () => {
-                toast.close(id);
-                if (isCurrent()) void ask();
-              },
-            },
+      const ask = (): Promise<void> => {
+        consent.current?.request.invalidate();
+        let verified: SessionGrant | null = null;
+        const opened = openSessionConsent({
+          walletOrigin,
+          request,
+          accept: async (raw) => {
+            const grant = await verifySessionGrant(raw, {
+              appId,
+              appOrigin: window.location.origin,
+              chainId,
+              account: connected,
+              pubkey,
+              now: nowSeconds(),
+            });
+            if (!grant) {
+              debugWarn("[fluent widget] the consent window's Session grant does not verify");
+              return false;
+            }
+            if (!isCurrent()) return false;
+            verified = grant;
+            return true;
+          },
+        });
+        const kept = opened.outcome
+          .then((outcome) => {
+            if (outcome.kind === "granted" && verified && isCurrent()) {
+              if (!storeSessionGrant(verified)) throw grantNotKept();
+              return;
+            }
+            if (outcome.kind === "failed" && outcome.reason === "window_blocked") offerFallback();
+            throw consentError(outcome);
+          })
+          .finally(() => {
+            // A newer request is not this one's to clear.
+            if (consent.current?.request === opened) consent.current = null;
           });
-          blockedNotice.current = id;
-          return new FluentAuthError(
-            "window_blocked",
-            "The browser blocked the wallet's consent window; call again from a click.",
-          );
-        }
-        if (outcome.kind === "failed" && outcome.reason === "opener_lost") {
-          return new FluentAuthError(
-            "opener_lost",
-            "The wallet's consent window lost its link to this page: serve the App page with Cross-Origin-Opener-Policy same-origin-allow-popups or unsafe-none.",
-          );
-        }
-        return consentRequired();
-      });
+        consent.current = { generation, epoch, request: opened, kept };
+        return kept;
+      };
+      // The fallback of a blocked window asks for consent alone: the operations it was for ended.
+      const offerFallback = () => {
+        const id = toast.add({
+          type: "warning",
+          title: "The wallet window was blocked",
+          description: "Allow it to give this App's session its consent.",
+          actionProps: {
+            children: "Click to continue",
+            onClick: () => {
+              toast.close(id);
+              if (isCurrent()) ask().catch(() => {});
+            },
+          },
+        });
+        blockedNotice.current = id;
+      };
+      return ask();
     },
-    [
-      appId,
-      chainId,
-      connected,
-      pubkey,
-      consentScope,
-      durable,
-      walletOrigin,
-      activeRules,
-      refusal,
-      askConsent,
-    ],
+    [appId, chainId, connected, pubkey, durable, walletOrigin, activeRules, refusal, stillCurrent],
   );
 
-  const execute = useCallback(
-    ({
-      calls,
-      encodedCalls,
-      ...environment
-    }: SessionKeyOperation): Promise<FluentExecuteResult> => {
-      const heldGrant = () =>
-        appId && connected && pubkey
-          ? readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() })
-          : null;
-      if (!appId || !connected || !pubkey || !heldGrant()) {
-        // Asked before any await: the consent window opens only inside the person's click.
-        return refuseExecution(calls).then((error) => {
-          throw error;
-        });
-      }
-
-      const current = async (): Promise<SessionExecutionContext> => {
+  /**
+   * Builds the `current` of `executeSessionCalls`: all an operation of the session may act with,
+   * read at one moment, while the session `generation` and `epoch` name is current and `wanted`
+   * holds; otherwise it rejects with `consent_required`.
+   */
+  const sessionContext = useCallback(
+    (generation: ScopeGeneration | null, epoch: string, wanted: () => boolean) =>
+      async (): Promise<SessionExecutionContext> => {
+        if (!appId || !connected || !pubkey) throw consentRequired();
+        const heldGrant = () =>
+          readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() });
         const metadata = await fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
         const key = await loadSessionKey(sessionKeySlot(appId, chainId));
         const grant = await verifySessionGrant(heldGrant(), {
@@ -583,8 +638,8 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           now: nowSeconds(),
         });
         const isCurrent = () =>
-          activeScope.current === consentScope &&
-          sessionStillNames(appId, chainId, connected, pubkey) &&
+          wanted() &&
+          stillCurrent(generation, epoch) &&
           heldGrant()?.permission_id === grant?.permission_id;
         if (!grant || !key || !sameHex(key.pubkey, pubkey) || !isCurrent()) {
           throw consentRequired();
@@ -602,19 +657,44 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         // A renewal may outlast the session or the grant.
         if (!isCurrent()) throw consentRequired();
         return { grant, key, authToken };
-      };
-      return executeSessionCalls({ calls: encodedCalls, current, environment });
+      },
+    [appId, chainId, connected, pubkey, publicApiUrl, renewalOffsetSeconds, stillCurrent],
+  );
+
+  const requestConsent = useCallback((): Promise<void> => {
+    if (!appId || !connected) return Promise.reject(notConnected());
+    const generation = activeScope.current;
+    const epoch = sessionEpoch(appId, chainId);
+    // Asked before any await: the consent window opens only inside the person's click.
+    return awaitConsent(null)
+      .then(sessionContext(generation, epoch, () => true))
+      .then(() => {});
+  }, [appId, chainId, connected, awaitConsent, sessionContext]);
+
+  const execute = useCallback(
+    ({ encodedCalls, isCurrent, ...environment }: SessionKeyOperation) => {
+      const generation = activeScope.current;
+      const epoch = appId ? sessionEpoch(appId, chainId) : "";
+      const run = () =>
+        executeSessionCalls({
+          calls: encodedCalls,
+          current: sessionContext(generation, epoch, isCurrent),
+          environment,
+        });
+      const held =
+        appId &&
+        connected &&
+        pubkey &&
+        readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() });
+      if (held) return run();
+      // Asked before any await: the consent window opens only inside the person's click. Once the
+      // grant is kept, this same operation runs, and `executeSessionCalls` checks it all again.
+      return awaitConsent(encodedCalls).then(() => {
+        if (!isCurrent()) throw consentRequired();
+        return run();
+      });
     },
-    [
-      appId,
-      chainId,
-      connected,
-      pubkey,
-      consentScope,
-      publicApiUrl,
-      renewalOffsetSeconds,
-      refuseExecution,
-    ],
+    [appId, chainId, connected, pubkey, awaitConsent, sessionContext],
   );
 
   return useMemo(
@@ -628,7 +708,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
             getAuthToken,
             endSession,
             refusal,
-            refuseExecution,
+            requestConsent,
             execute,
           }
         : null,
@@ -641,7 +721,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       getAuthToken,
       endSession,
       refusal,
-      refuseExecution,
+      requestConsent,
       execute,
     ],
   );

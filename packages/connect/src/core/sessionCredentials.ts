@@ -134,7 +134,7 @@ const generations = new Map<string, number>();
  * on this page and in every other tab of the origin, so work that captured it before an await
  * can tell afterwards that the session it was for is gone.
  */
-function sessionEpoch(appId: string, chainId: number): string {
+export function sessionEpoch(appId: string, chainId: number): string {
   const key = `${appCredentialsStorageKey(appId, chainId)}:epoch`;
   return `${generations.get(key) ?? 0}:${readStoredValue(resolveLocalStorage(), key) ?? ""}`;
 }

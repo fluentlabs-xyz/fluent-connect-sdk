@@ -341,6 +341,17 @@ export type FluentBatchOperationExecuteOptions = {
    * omitting it, which lets the widget estimate, is the recommended setting.
    */
   userOperationGas?: FluentUserOperationGas;
+  /**
+   * Withdraws this operation before it is submitted: once aborted, an operation of the App
+   * account of the `sessionKeys` opt-in sends nothing and rejects with `FluentAuthError`
+   * `consent_required`, while it waits for consent or at any later step up to its submission. An
+   * operation already submitted cannot be withdrawn. Abort it when the action the person chose
+   * changes or its view unmounts; other operations waiting on the same consent go on. Ignored for
+   * a Fluent ID under Direct login and for an External wallet.
+   *
+   * @experimental Part of the `sessionKeys` opt-in, which may change in a minor release.
+   */
+  signal?: AbortSignal;
 };
 
 /** What a Batch operation's Review shows. Internal. */
@@ -405,14 +416,18 @@ export type FluentBatchOperation = {
    * @throws `FluentAuthError` only for the App account of the experimental `sessionKeys` opt-in,
    * whose session key signs the operation under a Session grant, silently and paid by the App's
    * Sponsorship. `code` is `consent_required` when no Session grant ready for the chain covers it,
-   * as with every grant while the SDK trusts no module of the chain, or when the options ask for a
-   * Review, another Gas payment or fixed gas; `unsupported_host` when the browser cannot keep the
-   * session key or the operation's record. With no grant kept, a call the App's policy covers first
-   * opens the wallet's consent window, so call it inside the person's click: it rejects with
-   * `user_rejected`, whose `cause` is `4001`, when the person refuses or closes the window,
-   * `window_blocked` when the browser blocks it, and `opener_lost` when the browser cuts the
-   * window's link to the page. `out_of_policy` is a call outside the grant or an operation the
-   * App's Sponsorship does not allow, and `budget_exhausted` one its budget no longer covers.
+   * as with every grant while the SDK trusts no module of the chain, when the options ask for a
+   * Review, another Gas payment or fixed gas, when the session, the Widget account or the App's
+   * configuration changed before the submission, or when its `signal` aborted;
+   * `unsupported_host` when the browser cannot keep the session key, the Session grant or the
+   * operation's record. With no grant kept, a call the App's policy covers first opens the wallet's
+   * consent window, so call it inside the person's click; once the person allows, this same call
+   * executes the operation and resolves with its result. It rejects with `user_rejected`, whose
+   * `cause` is `4001`, when the person refuses or closes the window, `window_blocked` when the
+   * browser blocks it, `opener_lost` when the browser cuts the window's link to the page, and
+   * `consent_required` when the window times out; none of them sends anything. `out_of_policy` is
+   * a call outside the App's policy or the grant, which opens no window, or an operation the App's
+   * Sponsorship does not allow, and `budget_exhausted` one its budget no longer covers.
    * `request_failed` is a chain, bundler or Sponsorship request that failed, or an included
    * operation that reverted, with its `transactionHash` in `cause`. Any other refusal of
    * Sponsorship is `rate_limited`, `internal`, `bad_request`, `service_refused`, `app_mismatch`,
@@ -441,6 +456,25 @@ export type FluentBatchApi = FluentSignApi & {
    * `method`; a call naming its function in 0.5's `functionName` has neither.
    */
   createBatchOp: (input: FluentBatchOperationInput) => FluentBatchOperation;
+  /**
+   * Asks the person for the consent of the App's session under the `sessionKeys` opt-in, without
+   * any operation: it opens the wallet's consent window, then verifies and keeps the Session grant
+   * the wallet returns and resolves once that grant is ready for the chain. It builds, sponsors,
+   * signs and sends nothing. With a ready grant already kept it resolves without a window. Call it
+   * inside the person's click, since the window opens before it returns; an `execute()` called
+   * while it waits shares the same window. Resolves at once for a Fluent ID under Direct login and
+   * for an External wallet, which need no Session grant.
+   *
+   * @experimental Part of the `sessionKeys` opt-in, which may change in a minor release.
+   * @throws `FluentAuthError` with `code` `not_connected` when the App account is not connected,
+   * `user_rejected`, whose `cause` is `4001`, when the person refuses or closes the window,
+   * `window_blocked` when the browser blocks it, `opener_lost` when the browser cuts the window's
+   * link to the page, `unsupported_host` when the browser cannot keep the session key or the
+   * Session grant, and `consent_required` when the window times out, the session changes while
+   * it is open, the browser lost the session key, or the grant is not ready for the chain.
+   * [session-keys-stage-2a.md](session-keys-stage-2a.md#execution-refusals) says what to do.
+   */
+  requestConsent: () => Promise<void>;
 };
 
 export function createFluentBatchOp(
