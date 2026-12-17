@@ -46,6 +46,7 @@ import {
 } from "../../core/sessionCredentials";
 import {
   createSessionKey,
+  deleteSessionKeys,
   loadSessionKey,
   probeSessionKeyStorage,
   sessionKeySlot,
@@ -88,12 +89,14 @@ export type SessionKeyAuth = {
   loginError: string | null;
   /**
    * Stores a new session key for this login attempt, beside the key of any session still held,
-   * and navigates to the wallet's login page.
+   * and navigates to the wallet's login page. Once `isCurrent` answers `false`, the attempt is
+   * dropped: it stores no attempt and does not leave the page.
    *
    * @throws `FluentAuthError` with `code` `unsupported_host` when the browser cannot keep the
-   * key or the attempt, or has no Web Locks; the page is not left then.
+   * key or the attempt, or has no Web Locks, and an `Error` when IndexedDB does not answer a step
+   * within `WALLET_LOGIN_STORAGE_TIMEOUT_MS`; the page is not left then.
    */
-  startLogin: (method: FluentWalletLoginMethod) => Promise<void>;
+  startLogin: (method: FluentWalletLoginMethod, isCurrent?: () => boolean) => Promise<void>;
   /** The render context's `getAuthToken()` for the App account. */
   getAuthToken: () => Promise<string>;
   /** Ends the App's session; rejects after the local cleanup when a remote step failed. */
@@ -121,6 +124,31 @@ export type SessionKeyAuth = {
    */
   execute: (operation: SessionKeyOperation) => Promise<FluentExecuteResult>;
 };
+
+/**
+ * How long a wallet login waits on each IndexedDB step before it gives up with an error the
+ * connect modal shows.
+ */
+export const WALLET_LOGIN_STORAGE_TIMEOUT_MS = 10_000;
+
+/** Settles as `step` does, or rejects once `WALLET_LOGIN_STORAGE_TIMEOUT_MS` has passed. */
+async function withinStorageTimeout<T>(step: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("This browser's storage did not answer in time. Please try again.")),
+      WALLET_LOGIN_STORAGE_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([step, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Leaves the page for the wallet's login; an object, so that a test can observe the call. */
+export const walletNavigation = { assign: (url: string) => window.location.assign(url) };
 
 /** Whether this browser keeps IndexedDB writes, probed once per page. */
 let durableStorage: Promise<boolean> | null = null;
@@ -345,20 +373,48 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   }, [appId, chainId, publicApiUrl, renewalOffsetSeconds, connected, pubkey, activeRules]);
 
   const startLogin = useCallback(
-    async (method: FluentWalletLoginMethod) => {
+    async (method: FluentWalletLoginMethod, isCurrent: () => boolean = () => true) => {
       if (!appId) return;
-      if (!(await hasDurableStorage())) throw unsupportedHost();
+      const probe = hasDurableStorage();
+      const durable = await withinStorageTimeout(probe).catch((error: unknown) => {
+        // A probe that has not answered is not kept for the page: the next click asks again.
+        if (durableStorage === probe) durableStorage = null;
+        throw error;
+      });
+      if (!durable) throw unsupportedHost();
       requireWebLocks();
+      if (!isCurrent()) return;
       const { url, attemptId } = await prepareWalletLogin({
         appId,
         method,
         redirectUri,
         walletLoginUrl,
         sessionEnd: readSessionEnd(appId, chainId),
+        isCurrent,
       });
-      await createSessionKey(sessionKeySlot(appId, chainId, attemptId));
+      const slot = sessionKeySlot(appId, chainId, attemptId);
+      const write = createSessionKey(slot);
+      // Only a login that leaves for the wallet uses its pending key; any other removes it once
+      // the write settles, without holding the modal or the next click.
+      const discard = () => {
+        void write
+          .catch(() => {})
+          .then(() => deleteSessionKeys(slot))
+          .then((removed) => {
+            if (!removed)
+              debugWarn("[fluent widget] an unused pending session key was not removed");
+          });
+      };
+      await withinStorageTimeout(write).catch((error: unknown) => {
+        discard();
+        throw error;
+      });
+      if (!isCurrent()) {
+        discard();
+        return;
+      }
       setLoginError(null);
-      window.location.assign(url);
+      walletNavigation.assign(url);
     },
     [appId, chainId, redirectUri, walletLoginUrl],
   );
