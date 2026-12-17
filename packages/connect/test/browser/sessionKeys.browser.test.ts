@@ -1095,6 +1095,10 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       env.service.requests("POST /auth/token").length === 0,
       "a callback with a foreign state is never redeemed",
     );
+    check(
+      (await page.getByText("Your login took too long").count()) === 0,
+      "a callback with a foreign state shows no message",
+    );
     // The real login still works afterwards: the refusals are not an always-off switch.
     const fresh = await openApp(env, context, optIn(env));
     await login(env, fresh);
@@ -1117,6 +1121,34 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       "a callback whose login attempt is older than 600000 ms is never redeemed",
     );
     check((await read(page, "status")) !== "connected", "a stale callback does not connect");
+    const url = new URL(page.url());
+    check(
+      !url.searchParams.has("code") && !url.searchParams.has("state"),
+      "a stale callback leaves the URL",
+      page.url(),
+    );
+    check(
+      !(await storageText(page)).includes(visit.query.state),
+      "a stale callback's login attempt is removed",
+    );
+    const shown = await page.getByText("Your login took too long").allInnerTexts();
+    check(
+      shown.length > 0,
+      "a stale callback tells the person the login took too long",
+      await page.locator("body").textContent(),
+    );
+    noSecrets(
+      shown.join("\n"),
+      [String(visit.code), visit.query.state],
+      "the message names neither the code nor the state",
+    );
+    const fresh = await login(env, page);
+    expectLoginQuery(env, fresh, "x");
+    check(fresh.query.state !== visit.query.state, "a new login starts a fresh attempt");
+    check(
+      (await page.getByText("Your login took too long").count()) === 0,
+      "the new login clears the message",
+    );
   },
 
   async "replayed-state-refused"(env) {

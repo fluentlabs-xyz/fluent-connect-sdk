@@ -132,12 +132,13 @@ export type FluentWalletLoginCallback = {
  * Reads the Wallet login callback in the page's URL for the App, and consumes it when it answers
  * this tab's attempt: the attempt is removed before anything is redeemed, so a replayed or a
  * second reading of the same callback finds nothing, and `code` and `state` leave the URL while
- * the rest of it stays. Returns `null` for anything else, which is left as it is.
+ * the rest of it stays. Returns `"expired"` for a callback of this tab's attempt that came back
+ * later than `FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS` after the attempt started, consumed the same way
+ * and never redeemed, and `null` for anything else, which is left as it is.
  *
  * Accepted only on the exact origin and path of `redirectUri`, with `code` and `state` in the
- * query, for the App and the `redirectUri` that started the attempt, within
- * `FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS` of its start. A fragment is never read: the wallet returns
- * the code in the query.
+ * query, for the App and the `redirectUri` that started the attempt. A fragment is never read:
+ * the wallet returns the code in the query.
  *
  * @throws `FluentAuthError` with `code` `unsupported_host` when `sessionStorage` reads the attempt
  * but does not remove it: a callback that cannot be consumed is refused, not redeemed.
@@ -145,7 +146,7 @@ export type FluentWalletLoginCallback = {
 export function consumeWalletLoginCallback(params: {
   appId: string;
   redirectUri: string;
-}): FluentWalletLoginCallback | null {
+}): FluentWalletLoginCallback | "expired" | null {
   if (typeof window === "undefined") return null;
   const here = new URL(window.location.href);
   const expected = new URL(params.redirectUri);
@@ -176,7 +177,7 @@ export function consumeWalletLoginCallback(params: {
       "This browser does not remove the used login attempt from sessionStorage, so its callback is refused.",
     );
   }
-  if (Date.now() - attempt.startedAt > FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS) return null;
+  if (Date.now() - attempt.startedAt > FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS) return "expired";
   return {
     code,
     verifier: attempt.verifier,
