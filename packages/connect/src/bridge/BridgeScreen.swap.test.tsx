@@ -237,6 +237,20 @@ function openSwap() {
   return screen.getByLabelText("Amount to swap in USDnr");
 }
 
+/** Opens the Sell card's account menu and picks the account named `label`, as a pointer does. */
+async function pickAccount(label: string) {
+  fireEvent.click(screen.getByRole("combobox", { name: "Account to swap from" }));
+  const option = await screen.findByRole("option", { name: new RegExp(`^${label}`) });
+  fireEvent.pointerDown(option, { pointerType: "mouse", button: 0 });
+  fireEvent.pointerUp(option, { pointerType: "mouse", button: 0 });
+  fireEvent.click(option);
+  await vi.waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Account to swap from" }).textContent).toMatch(
+      new RegExp(`^${label}`),
+    ),
+  );
+}
+
 /** Types `amount` and waits for the press to be offered for it. */
 async function quoted(input: HTMLElement, amount: string, name: string) {
   fireEvent.change(input, { target: { value: amount } });
@@ -337,8 +351,10 @@ describe("BridgeScreen with a Fluent swap held above it", () => {
         "You'll confirm twice in your wallet: approve USDnr, then swap. Gas is paid in ETH.",
       ),
     ).toBeTruthy();
-    // One account to swap from, so nothing to pick.
-    expect(screen.queryByRole("group", { name: "Account to swap from" })).toBeNull();
+    // One account to swap from, so it is named and nothing is picked.
+    expect(screen.queryByRole("combobox", { name: "Account to swap from" })).toBeNull();
+    expect(screen.getByText("Wallet")).toBeTruthy();
+    expect(screen.getByText("To Wallet")).toBeTruthy();
 
     await act(async () => {
       fireEvent.click(press);
@@ -368,7 +384,8 @@ describe("BridgeScreen with a Fluent swap held above it", () => {
     renderPage();
     await quoted(openSwap(), "10", "Swap USDnr to ETH");
 
-    expect(screen.queryByRole("group", { name: "Account to swap from" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Account to swap from" })).toBeNull();
+    expect(screen.getByText("Fluent account")).toBeTruthy();
     expect(screen.queryByText(/confirm twice/)).toBeNull();
   });
 
@@ -377,13 +394,12 @@ describe("BridgeScreen with a Fluent swap held above it", () => {
     const { created } = renderPage({ wallet: beside.wallet });
     openSwap();
 
-    const accounts = screen.getByRole("group", { name: "Account to swap from" });
-    expect(accounts.textContent).toContain("Fluent account");
     // The Fluent ID is the Widget account, and the form opens on it.
-    expect(
-      screen.getByRole("button", { name: "Fluent account" }).getAttribute("aria-pressed"),
-    ).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Wallet" }));
+    const accounts = screen.getByRole("combobox", { name: "Account to swap from" });
+    expect(accounts.textContent).toMatch(/^Fluent account/);
+    expect(screen.getByText("To Fluent account")).toBeTruthy();
+    await pickAccount("Wallet");
+    expect(screen.getByText("To Wallet")).toBeTruthy();
 
     const press = await quoted(
       screen.getByLabelText("Amount to swap in USDnr"),
@@ -415,7 +431,7 @@ describe("BridgeScreen with a Fluent swap held above it", () => {
     });
     renderPage({ wallet: beside.wallet });
     openSwap();
-    fireEvent.click(screen.getByRole("button", { name: "Wallet" }));
+    await pickAccount("Wallet");
     const press = await quoted(
       screen.getByLabelText("Amount to swap in USDnr"),
       "10",

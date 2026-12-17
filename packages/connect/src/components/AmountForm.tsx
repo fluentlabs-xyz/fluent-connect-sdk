@@ -74,16 +74,27 @@ export const AMOUNT_INPUT_CLASS =
 
 export function AmountCard({
   label,
+  aside,
   children,
   footer,
 }: {
-  label: string;
+  /** The card's caption, which may carry a control, such as the account the amount is taken from. */
+  label: React.ReactNode;
+  /** Drawn at the end of the label's line, such as the account an amount is credited to. */
+  aside?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }) {
   return (
     <div className="flex w-full flex-col gap-2.5 rounded-2xl bg-foreground/5 p-5">
-      <span className="text-sm text-foreground/60">{label}</span>
+      {aside ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1 text-sm text-foreground/60">{label}</span>
+          {aside}
+        </div>
+      ) : (
+        <span className="flex items-center gap-1 text-sm text-foreground/60">{label}</span>
+      )}
       {children}
       {footer}
     </div>

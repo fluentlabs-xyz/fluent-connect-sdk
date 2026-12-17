@@ -14,6 +14,7 @@ import {
 } from "../components/AmountForm";
 import { Icon } from "../components/Icon";
 import { Button } from "../components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "../components/ui/select";
 import { Spinner } from "../components/ui/spinner";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { getFluentTokenDefaults, type FluentWidgetNetwork } from "../core/network";
@@ -32,8 +33,10 @@ import {
   type FluentSwapToken,
 } from "../swap/tokens";
 import { useFluentSwapQuote } from "../swap/useFluentSwapQuote";
+import { formatAddress } from "../utils";
 import type {
   FluentSwap,
+  FluentSwapAccount,
   FluentSwapAccountKind,
   FluentSwapSide,
 } from "../widget/hooks/useFluentSwap";
@@ -55,41 +58,53 @@ const ACCOUNT_LABELS: Record<FluentSwapAccountKind, string> = {
 };
 
 /**
- * The Swap form's switch between the accounts it can sell from, drawn where a person has two:
- * a Fluent ID and an External wallet connected beside it.
+ * The account a swap is sent by, written after the Sell card's "Sell from": a menu where a
+ * person has two accounts, a Fluent ID and an External wallet connected beside it, and plain
+ * text otherwise.
  */
-function AccountSwitch({
+function AccountPicker({
   value,
-  kinds,
+  accounts,
   onChange,
 }: {
-  value: FluentSwapAccountKind;
-  /** The accounts offered, in the order they are drawn. */
-  kinds: readonly FluentSwapAccountKind[];
+  value: FluentSwapAccount;
+  /** The accounts offered, in the order the menu lists them. */
+  accounts: readonly FluentSwapAccount[];
   onChange: (next: FluentSwapAccountKind) => void;
 }) {
+  if (accounts.length < 2) {
+    return (
+      <span className="font-medium text-foreground" title={value.address}>
+        {ACCOUNT_LABELS[value.kind]}
+      </span>
+    );
+  }
   return (
-    <fieldset
-      aria-label="Account to swap from"
-      className="m-0 flex min-w-auto items-center gap-1 border-0 p-0 text-sm"
+    <Select
+      value={value.kind}
+      onValueChange={(next) => {
+        if (next) onChange(next as FluentSwapAccountKind);
+      }}
     >
-      <span className="mr-1 text-foreground/60">Swap from</span>
-      {kinds.map((kind) => (
-        <button
-          key={kind}
-          type="button"
-          aria-pressed={kind === value}
-          className={`h-7 rounded-lg px-2.5 font-medium transition-colors ${
-            kind === value
-              ? "bg-foreground/10 text-foreground"
-              : "text-foreground/60 hover:text-foreground"
-          }`}
-          onClick={() => onChange(kind)}
-        >
-          {ACCOUNT_LABELS[kind]}
-        </button>
-      ))}
-    </fieldset>
+      <SelectTrigger
+        aria-label="Account to swap from"
+        title={value.address}
+        className="group !h-auto gap-0.5 rounded-sm border-0 bg-transparent p-0 font-medium text-foreground shadow-none dark:bg-transparent dark:hover:bg-transparent"
+      >
+        <span className="underline decoration-foreground/30 underline-offset-4 transition-colors group-hover:decoration-foreground/70">
+          {ACCOUNT_LABELS[value.kind]}
+        </span>
+      </SelectTrigger>
+      {/* Sized to the addresses, not the short label it hangs off. */}
+      <SelectContent align="start" alignItemWithTrigger={false} className="w-auto">
+        {accounts.map((offered) => (
+          <SelectItem key={offered.kind} value={offered.kind}>
+            <span>{ACCOUNT_LABELS[offered.kind]}</span>
+            <span className="font-normal text-foreground/50">{formatAddress(offered.address)}</span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -400,20 +415,28 @@ export function BridgeSwapForm({
   return (
     <div className="flex w-full flex-col gap-4 flex-1">
       {header}
-      {account && swap.accounts.length > 1 ? (
-        <AccountSwitch
-          value={account.kind}
-          kinds={swap.accounts.map((offered) => offered.kind)}
-          onChange={(next) => {
-            if (next === account.kind) return;
-            // The amount was typed against the other account's balance.
-            setAmount("");
-            swap.selectAccount(next);
-          }}
-        />
-      ) : null}
       <div className="flex flex-col gap-2">
-        <AmountCard label="Sell">
+        <AmountCard
+          label={
+            account ? (
+              <>
+                Sell from
+                <AccountPicker
+                  value={account}
+                  accounts={swap.accounts}
+                  onChange={(next) => {
+                    if (next === account.kind) return;
+                    // The amount was typed against the other account's balance.
+                    setAmount("");
+                    swap.selectAccount(next);
+                  }}
+                />
+              </>
+            ) : (
+              "Sell"
+            )
+          }
+        >
           <div className="flex items-center gap-5">
             <div className="flex min-w-0 flex-1 flex-col [container-type:inline-size]">
               <input
@@ -492,7 +515,17 @@ export function BridgeSwapForm({
           </button>
         </div>
 
-        <AmountCard label="Buy">
+        <AmountCard
+          label="Buy"
+          aside={
+            account ? (
+              // The account that sells is the one credited.
+              <span className="text-sm text-foreground/60">
+                {`To ${ACCOUNT_LABELS[account.kind]}`}
+              </span>
+            ) : null
+          }
+        >
           <div className="flex items-center justify-between gap-5">
             <div className="min-w-0 flex-1 [container-type:inline-size]">
               <span
