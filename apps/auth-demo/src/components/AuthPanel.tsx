@@ -8,7 +8,7 @@ import {
   type FluentXAccount,
 } from "@fluent.xyz/connect";
 
-import { APP_ID, FLUENT_AUTH_ISSUER } from "../consts";
+import { APP_ID, FLUENT_AUTH_ISSUER, FLUENT_WIDGET_CONFIG } from "../consts";
 import { appApi, type AppUser } from "../appApi";
 import { verifyFluentToken, type FluentClaims } from "../verify";
 
@@ -359,14 +359,19 @@ export function AuthPanel({ ctx }: { ctx: FluentWidgetRenderContext }) {
         </dl>
       ) : null}
 
-      <LinkXBlock
-        key={[widget.account.type, widget.account.address, ctx.session?.account.address ?? ""].join(
-          ":",
-        )}
-        accountType={widget.account.type}
-        executionReady={widget.account.executionReady}
-        getAuthToken={getAuthToken}
-      />
+      {/* Linking X needs a Privy session in this page, which a Wallet login does not start. */}
+      {FLUENT_WIDGET_CONFIG.sessionKeys ? null : (
+        <LinkXBlock
+          key={[
+            widget.account.type,
+            widget.account.address,
+            ctx.session?.account.address ?? "",
+          ].join(":")}
+          accountType={widget.account.type}
+          executionReady={widget.account.executionReady}
+          getAuthToken={getAuthToken}
+        />
+      )}
 
       <h2>App backend</h2>
       <p className="muted">
