@@ -21,7 +21,7 @@
  * - `Storage.prototype.setItem`, which writes through and records the marker and intent writes.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   FLUENT_CONNECT_TESTNET_PUBLIC_API_URL,
@@ -41,6 +41,8 @@ import { getPendingInlineOAuth, type InlineOAuthProvider } from "../utils/inline
 // The demo consumes the package entry; use the same source instance as the widget under test.
 vi.mock("@fluent.xyz/connect", async () => import("../index"));
 const { AuthPanel } = await import("../../../../apps/auth-demo/src/components/AuthPanel");
+const demoConfig: FluentWidgetConfig = (await import("../../../../apps/auth-demo/src/consts"))
+  .FLUENT_WIDGET_CONFIG;
 
 const SMART_ACCOUNT = "0x092AE7564C6611a114C20C6df766B5B35A52334A" as const;
 const SIGNER = "0x1111111111111111111111111111111111111111" as const;
@@ -654,8 +656,20 @@ function HookProbe() {
 /** Every session the widget set — through `setSession`, which is the only way one changes. */
 let sessionChanges: Array<unknown> = [];
 
-function renderWidget(options: { withHook: boolean; debug?: boolean; withDemo?: boolean }) {
-  const config = CONFIG;
+function renderWidget(options: {
+  withHook: boolean;
+  debug?: boolean;
+  demo?: { sessionKeys: boolean };
+}) {
+  if (options.demo) {
+    // AuthPanel reads the demo's config directly, so it must see the same login mode as the widget.
+    const previous = demoConfig.sessionKeys;
+    demoConfig.sessionKeys = options.demo.sessionKeys;
+    onTestFinished(() => {
+      demoConfig.sessionKeys = previous;
+    });
+  }
+  const config = options.demo ? { ...demoConfig, ...CONFIG } : CONFIG;
   // A fresh element per render pass on purpose: handed the very same element object, React
   // bails out of the subtree, and these cases move the mocked Privy rather than any prop.
   // `debug` mounts the debug panel, which is where the connect status is shown.
@@ -667,7 +681,7 @@ function renderWidget(options: { withHook: boolean; debug?: boolean; withDemo?: 
         sessionChanges.push(session);
       }}
       renderHome={(ctx) =>
-        options.withDemo ? (
+        options.demo ? (
           <>
             <ContextProbe />
             <AuthPanel ctx={ctx} />
@@ -2697,13 +2711,25 @@ describe("linkX(): Privy's SIWE steps and the wallet's prompt are bounded", () =
   });
 });
 
-describe("the auth demo reads the current X profile", () => {
+describe("the auth demo with session keys on", () => {
+  it("hides the X panel and skips the profile request for an External wallet", async () => {
+    connectWallet(EOA);
+    privySignedOut();
+    renderWidget({ withHook: false, demo: { sessionKeys: true } });
+    await screen.findByRole("heading", { name: "App backend" });
+    expect(probe.account?.type).toBe("eoa");
+    expect(screen.queryByRole("heading", { name: "Link an X account" })).toBeNull();
+    expect(wire.profilePosts).toBe(0);
+  });
+});
+
+describe("the auth demo reads the current X profile with session keys off", () => {
   it("waits for the wallet client on load, then reads the existing X account without a stale signer error", async () => {
     connectWallet(EOA, { hasClient: false });
     privySignedOut();
     wire.profileResponse = () =>
       jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
-    const { rerenderWidget } = renderWidget({ withHook: false, withDemo: true });
+    const { rerenderWidget } = renderWidget({ withHook: false, demo: { sessionKeys: false } });
     await flush();
     expect(probe.account?.type).toBe("eoa");
     expect(probe.account?.executionReady).toBe(false);
@@ -2730,7 +2756,7 @@ describe("the auth demo reads the current X profile", () => {
     seedWalletRefreshCredential();
     wire.profileResponse = () =>
       jsonResponse({ subject: "fcid_owner", appId: CONFIG.appId, x: X_ACCOUNT });
-    renderWidget({ withHook: false, withDemo: true });
+    renderWidget({ withHook: false, demo: { sessionKeys: false } });
     await waitFor(() => expect(screen.getByText(`✓ @${X_ACCOUNT.handle}`)).toBeTruthy());
     expect(fetch).toHaveBeenCalledWith(
       "https://api.fluent-connect.dev.gblend.xyz/api/v1/me/profile",
@@ -2747,7 +2773,7 @@ describe("the auth demo reads the current X profile", () => {
     fixture.onRefreshUser = () => fixture.setIdentityToken(fixture.mintIdentityToken(true));
     wire.identityResponse = () =>
       jsonResponse({ code: "privy_wallet_mismatch", message: "Profile link refused" }, 403);
-    renderWidget({ withHook: false, withDemo: true });
+    renderWidget({ withHook: false, demo: { sessionKeys: false } });
     await waitFor(() => expect(wire.profilePosts).toBe(1));
     fireEvent.click(screen.getByRole("button", { name: "Link X" }));
     await waitFor(() =>
