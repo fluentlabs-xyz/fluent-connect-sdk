@@ -2,7 +2,6 @@ import { useCallback, useState } from "react";
 import type { FluentBatchApi, FluentWidgetRenderContext } from "@fluent.xyz/connect";
 import { erc20Abi, type Address } from "viem";
 
-// The Stage 2a testnet procedure panel; the App mounts it only on a preview build.
 const BLEND: Address = "0x83Fed707A8dDDC2535aE591CF19fB6C91D542D8E";
 const OTHER: Address = "0x000000000000000000000000000000000000dEaD";
 
