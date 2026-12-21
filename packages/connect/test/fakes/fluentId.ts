@@ -83,6 +83,12 @@ export type Boundary = {
    * bundler receipt with no `paymaster` field and no event in its logs.
    */
   paidBy: Address | null;
+  /**
+   * Whether the settled operation's calls reverted: `success` is `false` on the bundler's receipt
+   * and in the chain's `UserOperationEvent`, as the EntryPoint v0.7 records a mined operation
+   * whose execution failed.
+   */
+  operationReverts: boolean;
   /** What reached each boundary, in order. */
   requests: Array<{ endpoint: Endpoint; method: string }>;
   providerRequests: string[];
@@ -125,6 +131,7 @@ function freshBoundary(): Boundary {
     submissions: ["accept"],
     vendorDetail: null,
     paidBy: zeroAddress,
+    operationReverts: false,
     requests: [],
     providerRequests: [],
     promptSignatures: 0,
@@ -314,7 +321,7 @@ function userOperationEvent(paymaster: Address) {
     }),
     data: encodeAbiParameters(
       [{ type: "uint256" }, { type: "bool" }, { type: "uint256" }, { type: "uint256" }],
-      [9n, true, 5_000_000_000_000n, 120_000n],
+      [9n, !boundary.operationReverts, 5_000_000_000_000n, 120_000n],
     ),
     blockNumber: numberToHex(INCLUDED_BLOCK),
     blockHash: BLOCK_HASH,
@@ -419,7 +426,7 @@ function answerBundler(id: unknown, method: string): Response | Unanswered {
       entryPoint: ENTRY_POINT,
       sender: SMART_ACCOUNT,
       nonce: numberToHex(9n),
-      success: true,
+      success: !boundary.operationReverts,
       ...(boundary.paidBy === null ? {} : { paymaster: boundary.paidBy }),
       actualGasCost: numberToHex(5_000_000_000_000n),
       actualGasUsed: numberToHex(120_000n),

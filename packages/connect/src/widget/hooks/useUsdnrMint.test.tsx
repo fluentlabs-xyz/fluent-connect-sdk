@@ -257,24 +257,24 @@ describe("useUsdnrMint: what it reports", () => {
     expect(track).toHaveBeenCalledWith("wallet_usdnr_mint_failed", { reason: "rejected" });
   });
 
-  it("toasts the error's own message when the operation fails", async () => {
+  it("toasts the mint's own sentence, not the error's text, when the operation fails", async () => {
     const { view } = mount({
       send: async () => {
-        throw new Error("execution reverted: ERC20: transfer amount exceeds balance");
+        throw new Error("Internal JSON-RPC error.");
       },
     });
 
     await act(async () => {
       expect(await view.result.current.mintUsdnr(RECIPIENT)).toEqual({
         status: "failed",
-        message: "execution reverted: ERC20: transfer amount exceeds balance",
+        message: "The mint was not sent. Try again.",
       });
     });
 
     expect(toastAdd).toHaveBeenCalledTimes(1);
     expect(toastAdd.mock.calls[0]![0]).toMatchObject({
       type: "error",
-      description: "execution reverted: ERC20: transfer amount exceeds balance",
+      description: "The mint was not sent. Try again.",
     });
   });
 });

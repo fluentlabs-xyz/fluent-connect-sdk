@@ -40,6 +40,34 @@ export type FluentSponsorshipFailure = {
 };
 
 /**
+ * The `FluentSponsorshipFallbackError`s whose own-gas submission failed because the network did not
+ * answer it, read from the thrown error before `fallbackError` summarizes it and loses its type.
+ * Held beside the class rather than on it, so the error an App receives keeps its shape.
+ */
+const unreachableFallbacks = new WeakSet<FluentSponsorshipFallbackError>();
+
+/**
+ * Reports whether `error` reads `unreachable`, and never throws: the read can run a vendor's
+ * getter or proxy trap, and an error escaping from the constructor would replace the one thrown.
+ */
+function isUnreachableFailure(error: unknown): boolean {
+  try {
+    return getSponsorshipFailure(error).reason === "unreachable";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reports whether `error` is a `FluentSponsorshipFallbackError` whose own-gas submission failed
+ * as `getSponsorshipFailure` reads `unreachable`: an HTTP status other than 401 and 403, no HTTP
+ * response, or a timeout.
+ */
+export function isFluentFallbackUnreachable(error: unknown): boolean {
+  return error instanceof FluentSponsorshipFallbackError && unreachableFallbacks.has(error);
+}
+
+/**
  * A Fluent ID's operation whose sponsored submission failed, and whose fallback, the account
  * paying its own gas, failed too. `code` (equal to `sponsorshipReason`) says why Sponsorship was
  * refused: `no_token`, `denied`, `unauthorized` or `unreachable`, never `not_requested`.
@@ -87,6 +115,7 @@ export class FluentSponsorshipFallbackError extends Error {
     this.code = params.sponsorshipReason;
     this.sponsorshipReason = params.sponsorshipReason;
     this.fallbackError = fallbackError;
+    if (isUnreachableFailure(params.fallbackError)) unreachableFallbacks.add(this);
   }
 }
 

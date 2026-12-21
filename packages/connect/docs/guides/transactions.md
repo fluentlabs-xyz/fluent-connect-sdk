@@ -213,6 +213,15 @@ whose `message` names the token; any other refusal by the paymaster rejects with
 ETH (`gasPayment: { symbol: "ETH" }`) or ask them to add more of the token. The full list is in
 [errors.md](../errors.md#fluentgaspaymenterror).
 
+The person learns of these failures from the widget too, because an App's Review has closed by
+the time the operation is prepared. When the Gas token cannot pay the fee, the widget shows a
+toast saying "Not enough {symbol} to pay the network fee. Pay the fee in ETH or add {symbol}.".
+When a Fluent ID cannot pay the gas in ETH, after a refused Sponsorship or with Sponsorship off,
+the toast says "Not enough ETH to pay the network fee. Add ETH, or choose USDnr as the Gas payment
+in Settings." In both cases `execute()` still rejects with the error as it was thrown, and the App
+need not show a message of its own for it. Every other rejection reaches the App alone, for the
+App to show.
+
 Gas limits can be fixed by hand with the experimental `userOperationGas` option
 ([experimental.md](../experimental.md#useroperationgas)); leaving it out lets the widget
 estimate.

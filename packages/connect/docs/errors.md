@@ -189,6 +189,16 @@ credential or an `x-api-key` header value.
 | `no_token` | `execute()` | The service refused the Auth token, and minting a fresh one failed. | Retry; check that `getAuthToken()` works for this person. |
 | `not_requested` | none | Never this error's code: it is the reason for an operation that did not ask for Sponsorship, which has no sponsored submission to fail. | Nothing. |
 
+When an App's operation for a Fluent ID fails because the account cannot pay its gas in ETH, the
+widget shows the person a toast: "Not enough ETH to pay the network fee. Add ETH, or choose USDnr
+as the Gas payment in Settings." That is an own-gas submission the bundler refused with the
+EntryPoint's `AA21` (`didn't pay prefund`): after a refused Sponsorship, read from
+`fallbackError` of a `FluentSponsorshipFallbackError` whose `code` is not `unreachable`, and with
+Sponsorship off, viem's `InsufficientPrefundError` along the `cause` chain of the error
+`execute()` rejects with. `execute()` still
+rejects with the error as it was thrown, so an App that shows its own message for this failure
+shows it beside the toast. Any other rejection reaches the App alone, with no toast.
+
 ### What the submissions threw
 
 The errors that reach the widget before it builds `cause` and `fallbackError`, on each of the two
@@ -228,7 +238,7 @@ it.
 | `code` | Thrown by | What it means | What to do |
 |---|---|---|---|
 | `paymaster_unavailable` | `execute()` | The request for the paymaster's address on the operation's Network failed, or its answer held no address, so the widget has no spender to approve the Gas token to. | Try again later, or pay in ETH (`gasPayment: { symbol: "ETH" }`). |
-| `insufficient_gas_token` | `execute()` | The paymaster's simulation of the operation could not charge the fee in the Gas token. | Ask the person to pay the fee in ETH (`gasPayment: { symbol: "ETH" }`) or to add more of the Gas token, then send the operation again. The widget's own flows say "Not enough {symbol} to pay the network fee. Pay the fee in ETH or add {symbol}." |
+| `insufficient_gas_token` | `execute()` | The paymaster's simulation of the operation could not charge the fee in the Gas token. | Ask the person to pay the fee in ETH (`gasPayment: { symbol: "ETH" }`) or to add more of the Gas token, then send the operation again. The widget's own flows say "Not enough {symbol} to pay the network fee. Pay the fee in ETH or add {symbol}.", and for an App's operation the widget shows the person that sentence in a toast. |
 | `paymaster_rejected` | `execute()` | The paymaster refused to charge the fee in the Gas token for another reason; `cause` holds its answer. | Pay in ETH (`gasPayment: { symbol: "ETH" }`) or try again later; report `cause` if it persists. |
 
 ## `FluentUserOperationGasError`

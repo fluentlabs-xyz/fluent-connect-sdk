@@ -99,7 +99,7 @@ import { FLUENT_SWAP_OP_ID } from "../swap/calls";
 import { useFluentDepositSwap } from "./hooks/useFluentDepositSwap";
 import { useFluentWithdrawal } from "./hooks/useFluentWithdrawal";
 import { useTokenTransfer } from "./hooks/useTokenTransfer";
-import { useFluentSendRetry, withFluentInsufficientGasTokenNotice } from "./gasTokenFee";
+import { useFluentSendRetry, withFluentGasPaymentNotice } from "./gasTokenFee";
 import { useUsdnrMint } from "./hooks/useUsdnrMint";
 import {
   FLUENT_SEND_TOKEN_OP_ID,
@@ -1987,10 +1987,10 @@ export function FluentWidgetContent({
   const hostSession = useMemo(() => toFluentWidgetSession(session), [session]);
 
   // The App's operations, and an iframe child's through it, say what the widget's own flows say
-  // when the Gas token cannot pay the fee: their Review is closed by then.
+  // when their gas cannot be paid, in the Gas token or in ETH: their Review is closed by then.
   const appWidgetApi = useMemo(
     () =>
-      withFluentInsufficientGasTokenNotice(widgetApi, (message) => {
+      withFluentGasPaymentNotice(widgetApi, (message) => {
         toast.add({ type: "error", title: "Transaction not sent", description: message });
       }),
     [widgetApi],

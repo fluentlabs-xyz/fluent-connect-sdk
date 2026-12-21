@@ -9,13 +9,19 @@
  * - `fetch`, carrying the JSON-RPC reads of Ethereum and Fluent as `viem@2.52.0`'s `http`
  *   transport sends them (FluxFlow's quoter through Multicall3's `aggregate3`), and the bridge
  *   indexer's GET;
- * - the batch API the widget hands this hook, whose `execute` decides the swap's fate.
+ * - the batch API the widget hands this hook, whose `execute` decides the swap's fate, in all but
+ *   the cases of a swap's gas: those build the batch API with the real `createFluentBatchOp` over
+ *   the `sendCalls` of `useFluentZeroDevAccount` (`test/fakes/smartAccountSend.ts`), whose own
+ *   fakes from `test/fakes/fluentId.ts` are `@privy-io/react-auth@2.25.0`, `@zerodev/sdk@5.5.10`
+ *   `createKernelAccount`, `@zerodev/ecdsa-validator@5.4.9` `signerToEcdsaValidator`, and `fetch`
+ *   for Fluent testnet, the ZeroDev bundler, the sponsorship paymaster and fluent-connect-service.
  * `localStorage` is jsdom's.
  *
  * `Request` is Node's own, minus the `signal`: viem builds one beside each `fetch`, and Node 24's
  * undici refuses jsdom's `AbortSignal` as another realm's. In a browser both share one realm.
  */
-import { act, renderHook } from "@testing-library/react";
+import { fluentTestnet } from "@fluent.xyz/connect-sdk";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   decodeFunctionData,
@@ -28,19 +34,33 @@ import {
 } from "viem";
 import { WaitForUserOperationReceiptTimeoutError } from "viem/account-abstraction";
 
+import { resetBoundary, stubNetwork, type Boundary } from "../../../test/fakes/fluentId";
+import { renderSmartAccount } from "../../../test/fakes/smartAccountSend";
 import { fluentSwapQuoterAbi } from "../../swap/abi";
 import { getFluentSwapContracts } from "../../swap/contracts";
 import type { FluentSwapQuote } from "../../swap/quote";
 import { findFluentSwapToken } from "../../swap/tokens";
-import type {
-  FluentBatchApi,
-  FluentBatchOperation,
-  FluentBatchOperationInput,
-  FluentExecuteResult,
+import {
+  createFluentBatchOp,
+  type FluentBatchApi,
+  type FluentBatchOperation,
+  type FluentBatchOperationInput,
+  type FluentExecuteResult,
 } from "../batchOperation";
 import { FluentReviewRejectedError } from "../reviewRejected";
 import { twoStepDepositStorageKey } from "./twoStepDepositStorage";
+import { resetAuthTokenSessions } from "./useAuthToken";
 import { FLUENT_DEPOSIT_ARRIVAL_POLL_MS, useFluentDepositSwap } from "./useFluentDepositSwap";
+
+vi.mock("@privy-io/react-auth", async () =>
+  (await import("../../../test/fakes/fluentId")).privyModule(),
+);
+vi.mock("@zerodev/sdk", async (importOriginal) =>
+  (await import("../../../test/fakes/fluentId")).zerodevSdkModule(await importOriginal()),
+);
+vi.mock("@zerodev/ecdsa-validator", async (importOriginal) =>
+  (await import("../../../test/fakes/fluentId")).zerodevValidatorModule(await importOriginal()),
+);
 
 const FLUENT_ID = getAddress("0x092AE7564C6611a114C20C6df766B5B35A52334A");
 const OTHER_FLUENT_ID = getAddress("0x1111111111111111111111111111111111111111");
@@ -176,6 +196,58 @@ const mined: FluentExecuteResult = {
   sponsored: false,
 };
 
+/** What the widget shows when gas can be neither sponsored nor paid from the account. */
+const CANNOT_PAY_GAS =
+  "Not enough ETH to pay the network fee. Add ETH, or choose USDnr as the Gas payment in Settings.";
+const BUNDLER_URL = "https://rpc.zerodev.app/api/v3/project/chain/25363";
+
+/**
+ * Returns the batch API of a Fluent ID whose operations run through the real
+ * `createFluentBatchOp` and `sendCalls`, against the boundary `script` describes, and the errors
+ * `sendCalls` rejected with. The smart account is on Fluent testnet, the one network
+ * `renderSmartAccount` builds; the reads of this hook still reach `fetchStub`. Timers are real:
+ * the send waits on the transports' own.
+ */
+async function smartAccountWidget(script: Partial<Boundary>, options: { sponsored: boolean }) {
+  vi.useRealTimers();
+  resetAuthTokenSessions();
+  resetBoundary(script);
+  stubNetwork();
+  const network = globalThis.fetch;
+  const smartAccountHosts = new Set([
+    new URL(fluentTestnet.rpcUrls.default.http[0] ?? "").host,
+    new URL(BUNDLER_URL).host,
+  ]);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "object" && "url" in input ? input.url : String(input));
+    const reachesSmartAccount =
+      smartAccountHosts.has(url.host) || /\/(paymaster|auth|me)\//.test(url.pathname);
+    return reachesSmartAccount ? network(input, init) : fetchStub(input, init);
+  });
+  const account = renderSmartAccount(options);
+  await waitFor(() => expect(account.current.privyAuthenticated).toBe(true));
+  const rejections: unknown[] = [];
+  const sendCalls = async (...args: Parameters<typeof account.current.sendCalls>) => {
+    try {
+      return await account.current.sendCalls(...args);
+    } catch (error) {
+      rejections.push(error);
+      throw error;
+    }
+  };
+  // Safe: `useFluentDepositSwap` reaches only `account` and `createBatchOp` of the Widget API.
+  const widget = {
+    account: { address: FLUENT_ID, connected: true, executionReady: true, type: "smart" },
+    createBatchOp: (input: FluentBatchOperationInput) =>
+      createFluentBatchOp(input, {
+        smartAccountReady: true,
+        defaultSigningMode: "silent",
+        sendCalls: sendCalls as never,
+      }),
+  } as unknown as FluentBatchApi;
+  return { widget, rejections };
+}
+
 function mount({
   address = FLUENT_ID,
   send = async () => mined,
@@ -184,7 +256,12 @@ function mount({
   send?: () => Promise<FluentExecuteResult>;
 } = {}) {
   const stub = widgetStub(address, send);
-  const view = renderHook(
+  return { ...stub, view: mountWith(stub.widget) };
+}
+
+/** Renders the hook over `widget`, the Widget API it is handed. */
+function mountWith(widget: FluentBatchApi) {
+  return renderHook(
     ({ widget }) =>
       useFluentDepositSwap({
         widget,
@@ -193,9 +270,8 @@ function mount({
         track: vi.fn(),
         refreshBalances: vi.fn(),
       }),
-    { initialProps: { widget: stub.widget } },
+    { initialProps: { widget } },
   );
-  return { ...stub, view };
 }
 
 function quote(amountIn: bigint): FluentSwapQuote {
@@ -411,6 +487,69 @@ describe("useFluentDepositSwap: the swap leg", () => {
     expect(view.result.current.state).toMatchObject({
       phase: "error",
       message: "There is no USDnr to ETH pool on Fluent right now.",
+    });
+  });
+
+  /**
+   * Leaves a Two-step deposit of 60 USDnr landed and ready to swap, as a reload finds it, so the
+   * hook sends the swap on mount without the arrival poll the fake timers would run.
+   */
+  function readyToSwap() {
+    chain.usdnr.set(FLUENT_ID.toLowerCase(), usd(60));
+    localStorage.setItem(
+      twoStepDepositStorageKey("mainnet", FLUENT_ID),
+      JSON.stringify({
+        phase: "ready",
+        leg: {
+          from: { symbol: "USDnr", decimals: 6, amount: { $bigint: "60000000" } },
+          to: { symbol: "ETH", decimals: 18 },
+        },
+      }),
+    );
+  }
+
+  it("asks for ETH or USDnr as the Gas payment when Sponsorship is refused and the account cannot pay the gas", async () => {
+    const { widget, rejections } = await smartAccountWidget(
+      { sponsorship: "denies", submissions: ["reject"] },
+      { sponsored: true },
+    );
+    readyToSwap();
+
+    const view = mountWith(widget);
+
+    await waitFor(() => expect(view.result.current.state.phase).toBe("error"));
+    expect(rejections).toHaveLength(1);
+    expect(view.result.current.state).toMatchObject({ phase: "error", message: CANNOT_PAY_GAS });
+  });
+
+  it("asks for ETH or USDnr as the Gas payment when Sponsorship is off and the account cannot pay the gas", async () => {
+    const { widget, rejections } = await smartAccountWidget(
+      { submissions: ["reject"] },
+      { sponsored: false },
+    );
+    readyToSwap();
+
+    const view = mountWith(widget);
+
+    await waitFor(() => expect(view.result.current.state.phase).toBe("error"));
+    expect(rejections).toHaveLength(1);
+    expect(view.result.current.state).toMatchObject({ phase: "error", message: CANNOT_PAY_GAS });
+  });
+
+  it("says the swap would fail when the operation is mined and its calls revert", async () => {
+    const { widget, rejections } = await smartAccountWidget(
+      { operationReverts: true },
+      { sponsored: false },
+    );
+    readyToSwap();
+
+    const view = mountWith(widget);
+
+    await waitFor(() => expect(view.result.current.state.phase).toBe("error"));
+    expect(rejections).toHaveLength(1);
+    expect(view.result.current.state).toMatchObject({
+      phase: "error",
+      message: "The transaction would fail. Check the amount and your balance, then try again.",
     });
   });
 

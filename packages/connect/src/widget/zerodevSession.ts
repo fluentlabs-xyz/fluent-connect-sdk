@@ -27,6 +27,7 @@ import {
   stringToHex,
   toEventSelector,
   zeroAddress,
+  ExecutionRevertedError,
   type Abi,
   type Address,
   type Hash,
@@ -1084,7 +1085,11 @@ export async function sendCalls(
       hash: receipt.receipt.transactionHash,
     });
     if (!receipt.success) {
-      throw new Error(receipt.reason ?? `UserOperation ${userOpHash} execution failed`);
+      // The cause names the failure by type, so the widget's flows can say so without reading
+      // the bundler's `reason`, which is what the message carries.
+      throw new Error(receipt.reason ?? `UserOperation ${userOpHash} execution failed`, {
+        cause: new ExecutionRevertedError(),
+      });
     }
     return {
       hash: receipt.receipt.transactionHash,

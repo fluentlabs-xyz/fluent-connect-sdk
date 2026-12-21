@@ -289,11 +289,9 @@ export function useFluentWithdrawal({
 
       try {
         if (order) {
-          // The solver keeps its fee out of the amount, so no fee is read and no ETH is sent.
-          const operation = widget.createBatchOp({
-            id: FLUENT_WITHDRAWAL_OP_ID,
-            reviewTitle: `Withdraw ${token.symbol}`,
-            calls: buildOrderWithdrawalCalls({
+          let calls: ReturnType<typeof buildOrderWithdrawalCalls>;
+          try {
+            calls = buildOrderWithdrawalCalls({
               route,
               quote: order.quote,
               token,
@@ -301,7 +299,22 @@ export function useFluentWithdrawal({
               delivered: order.delivered,
               sender: address,
               recipient,
-            }),
+            });
+          } catch (refusal) {
+            // The widget's own check of the quote, which says in its own words what it refused.
+            debugError("[FluentBridge] withdrawal quote refused", refusal);
+            track("bridge_withdrawal_failed", { reason: "execution_failed" });
+            commit(subjectKey, {
+              phase: "idle",
+              error: refusal instanceof Error ? refusal.message : "The withdrawal was not sent.",
+            });
+            return;
+          }
+          // The solver keeps its fee out of the amount, so no fee is read and no ETH is sent.
+          const operation = widget.createBatchOp({
+            id: FLUENT_WITHDRAWAL_OP_ID,
+            reviewTitle: `Withdraw ${token.symbol}`,
+            calls,
           });
           const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
           await finish(hash, token.symbol);

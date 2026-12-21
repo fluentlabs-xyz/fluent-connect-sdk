@@ -9,12 +9,21 @@
  * - `fetch`, carrying the JSON-RPC reads of Ethereum and Fluent as `viem@2.52.0`'s `http`
  *   transport sends them (FluxFlow's quoter through Multicall3's `aggregate3` among them), the
  *   bridge indexer's GET, and the order API's two reads, which match a sender by its exact text;
- * - the batch API the widget hands this hook, whose `execute` decides the send's fate.
+ * - the batch API the widget hands this hook, whose `execute` decides the send's fate, in all but
+ *   the cases of a failed send's message: those build the batch API with the real `createFluentBatchOp` over
+ *   the `sendCalls` of `useFluentZeroDevAccount` (`test/fakes/smartAccountSend.ts`), whose own
+ *   fakes from `test/fakes/fluentId.ts` are `@privy-io/react-auth@2.25.0`, `@zerodev/sdk@5.5.10`
+ *   `createKernelAccount`, `@zerodev/ecdsa-validator@5.4.9` `signerToEcdsaValidator`, and `fetch`
+ *   for Fluent testnet, the ZeroDev bundler, the sponsorship paymaster and fluent-connect-service;
+ *   a case may answer some of the ZeroDev bundler's JSON-RPC methods itself, in front of those
+ *   fakes, with the errors the bundler and its ERC-20 paymaster return (a revert at estimation,
+ *   an `AA50` postOp revert, an `AA25` nonce refusal).
  *
  * `Request` is Node's own, minus the `signal`: viem builds one beside each `fetch`, and Node 24's
  * undici refuses jsdom's `AbortSignal` as another realm's. In a browser both share one realm.
  */
-import { act, renderHook } from "@testing-library/react";
+import { fluentTestnet } from "@fluent.xyz/connect-sdk";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   decodeFunctionData,
   encodeFunctionResult,
@@ -25,29 +34,50 @@ import {
   padHex,
   type Hash,
   type Hex,
+  UserRejectedRequestError,
 } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  privyUserRejection,
+  resetBoundary,
+  stubNetwork,
+  type Boundary,
+} from "../../../test/fakes/fluentId";
+import { renderSmartAccount } from "../../../test/fakes/smartAccountSend";
 import { ORDER_API_QUOTE_40_USDNR_TO_USDC } from "../../../test/fixtures/orderDepositApi";
 import type { OrderDepositQuote } from "../../bridge/orderDepositApi";
 import { getFluentBridgeRoute } from "../../bridge/route";
 import { getBridgeToken } from "../../bridge/tokens";
 import type { BridgeTxItem } from "../../bridge/txHistory";
 import { FLUENT_WITHDRAWAL_OP_ID } from "../../bridge/withdrawal";
+import { setDebugLogging } from "../../core/debugLogger";
 import { fluentSwapQuoterAbi } from "../../swap/abi";
 import { getFluentSwapContracts } from "../../swap/contracts";
-import type {
-  FluentBatchApi,
-  FluentBatchOperation,
-  FluentBatchOperationInput,
-  FluentExecuteResult,
+import {
+  createFluentBatchOp,
+  type FluentBatchApi,
+  type FluentBatchOperation,
+  type FluentBatchOperationInput,
+  type FluentExecuteResult,
 } from "../batchOperation";
 import { FluentReviewRejectedError } from "../reviewRejected";
+import { resetAuthTokenSessions } from "./useAuthToken";
 import {
   FLUENT_WITHDRAWAL_POLL_MS,
   FLUENT_WITHDRAWAL_SLOW_AFTER_MS,
   useFluentWithdrawal,
 } from "./useFluentWithdrawal";
+
+vi.mock("@privy-io/react-auth", async () =>
+  (await import("../../../test/fakes/fluentId")).privyModule(),
+);
+vi.mock("@zerodev/sdk", async (importOriginal) =>
+  (await import("../../../test/fakes/fluentId")).zerodevSdkModule(await importOriginal()),
+);
+vi.mock("@zerodev/ecdsa-validator", async (importOriginal) =>
+  (await import("../../../test/fakes/fluentId")).zerodevValidatorModule(await importOriginal()),
+);
 
 const FLUENT_ID = getAddress("0x092AE7564C6611a114C20C6df766B5B35A52334A");
 const OTHER_FLUENT_ID = getAddress("0x1111111111111111111111111111111111111111");
@@ -252,21 +282,104 @@ const mined: FluentExecuteResult = {
   sponsored: false,
 };
 
-function mount(send: () => Promise<FluentExecuteResult> = async () => mined) {
+/** What the widget shows when gas can be neither sponsored nor paid from the account. */
+const CANNOT_PAY_GAS =
+  "Not enough ETH to pay the network fee. Add ETH, or choose USDnr as the Gas payment in Settings.";
+const BUNDLER_URL = "https://rpc.zerodev.app/api/v3/project/chain/25363";
+
+/** A JSON-RPC error as the ZeroDev bundler answers one: HTTP 200 with an `error` member. */
+function bundlerError(id: unknown, error: { code: number; message: string; data?: Hex }) {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", id, error }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** The ZeroDev bundler's own answer to some of its methods, ahead of `test/fakes/fluentId.ts`. */
+type BundlerAnswers = Record<string, (id: unknown) => Response>;
+
+/**
+ * Returns the batch API of a Fluent ID whose operations run through the real
+ * `createFluentBatchOp` and `sendCalls`, against the boundary `script` describes, and the errors
+ * `sendCalls` rejected with. The smart account is on Fluent testnet, the one network
+ * `renderSmartAccount` builds; the reads of this hook still reach `fetchStub`. Timers are real:
+ * the send waits on the transports' own. `signingMode` is the widget's default: `"prompt"` signs
+ * through Privy's `useSignMessage`, where `script.promptRefusal` can decline.
+ */
+async function smartAccountWidget(
+  script: Partial<Boundary>,
+  options: { sponsored: boolean; signingMode?: "silent" | "prompt"; reviewDismissed?: boolean },
+  bundler: BundlerAnswers = {},
+) {
+  vi.useRealTimers();
+  resetAuthTokenSessions();
+  resetBoundary(script);
+  stubNetwork();
+  const network = globalThis.fetch;
+  const smartAccountHosts = new Set([
+    new URL(fluentTestnet.rpcUrls.default.http[0] ?? "").host,
+    new URL(BUNDLER_URL).host,
+  ]);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "object" && "url" in input ? input.url : String(input));
+    const reachesSmartAccount =
+      smartAccountHosts.has(url.host) || /\/(paymaster|auth|me)\//.test(url.pathname);
+    if (!reachesSmartAccount) return fetchStub(input, init);
+    if (url.host === new URL(BUNDLER_URL).host && typeof init?.body === "string") {
+      const { id, method } = JSON.parse(init.body) as { id?: unknown; method?: string };
+      const answer = method === undefined ? undefined : bundler[method];
+      if (answer) return Promise.resolve(answer(id));
+    }
+    return network(input, init);
+  });
+  const account = renderSmartAccount(options);
+  await waitFor(() => expect(account.current.privyAuthenticated).toBe(true));
+  const rejections: unknown[] = [];
+  const sendCalls = async (...args: Parameters<typeof account.current.sendCalls>) => {
+    try {
+      return await account.current.sendCalls(...args);
+    } catch (error) {
+      rejections.push(error);
+      throw error;
+    }
+  };
+  // Safe: `useFluentWithdrawal` reaches only `account` and `createBatchOp` of the Widget API.
+  const widget = {
+    account: { address: FLUENT_ID, connected: true, executionReady: true, type: "smart" },
+    createBatchOp: (input: FluentBatchOperationInput) =>
+      createFluentBatchOp(input, {
+        smartAccountReady: true,
+        defaultSigningMode: options.signingMode ?? "silent",
+        // The widget's Review, which the person dismisses where a case says so.
+        confirm: async () => {
+          if (options.reviewDismissed) throw new FluentReviewRejectedError("transaction");
+        },
+        sendCalls: sendCalls as never,
+      }),
+  } as unknown as FluentBatchApi;
+  return { widget, rejections };
+}
+
+function mount(send: () => Promise<FluentExecuteResult> = async () => mined, gasSymbol = "ETH") {
   const stub = widgetStub(FLUENT_ID, send);
+  return { ...stub, ...mountWith(stub.widget, gasSymbol) };
+}
+
+/** Renders the hook over `widget`, the Widget API it is handed. */
+function mountWith(widget: FluentBatchApi, gasSymbol = "ETH") {
   const track = vi.fn();
   const view = renderHook(
     ({ widget }) =>
       useFluentWithdrawal({
         widget,
         network: "mainnet",
-        gasSymbol: "ETH",
+        gasSymbol,
         track,
         refreshBalances: vi.fn(),
       }),
-    { initialProps: { widget: stub.widget } },
+    { initialProps: { widget } },
   );
-  return { ...stub, track, view };
+  return { track, view };
 }
 
 type View = ReturnType<typeof mount>["view"];
@@ -414,7 +527,7 @@ describe("useFluentWithdrawal: the send", () => {
     });
   });
 
-  it("reports any other failure in the send's own words and follows nothing", async () => {
+  it("says the withdrawal was not sent for any other failure, and follows nothing", async () => {
     const { view } = mount(async () => {
       throw new Error("The bundler is unreachable");
     });
@@ -424,7 +537,7 @@ describe("useFluentWithdrawal: the send", () => {
 
     expect(view.result.current.state).toEqual({
       phase: "idle",
-      error: "The bundler is unreachable",
+      error: "The withdrawal was not sent. Try again.",
     });
     expect(world.indexerReads).toBe(0);
   });
@@ -438,6 +551,195 @@ describe("useFluentWithdrawal: the send", () => {
     act(() => view.result.current.reset());
 
     expect(view.result.current.draft).toBeUndefined();
+  });
+});
+
+/** The sentences a failed withdrawal shows besides the Gas payment's two. */
+const WOULD_FAIL = "The transaction would fail. Check the amount and your balance, then try again.";
+const UNREACHABLE = "Fluent could not be reached. Check your connection and try again.";
+const CANCELLED = "Cancelled.";
+const NOT_SENT = "The withdrawal was not sent. Try again.";
+const GAS_TOKEN_CANNOT_PAY =
+  "Not enough USDnr to pay the network fee. Pay the fee in ETH or add USDnr.";
+/** Every sentence a failed withdrawal may show the person, and nothing else. */
+const PLAIN_MESSAGES = [
+  CANNOT_PAY_GAS,
+  GAS_TOKEN_CANNOT_PAY,
+  CANCELLED,
+  WOULD_FAIL,
+  UNREACHABLE,
+  NOT_SENT,
+];
+
+/** The bundler's answer when the operation's calls revert at its gas estimate. */
+const revertsAtEstimate: BundlerAnswers = {
+  eth_estimateUserOperationGas: (id) =>
+    bundlerError(id, {
+      code: -32521,
+      message: "execution reverted: ERC20: transfer amount exceeds balance",
+    }),
+};
+/** The ERC-20 paymaster's answer when the Gas token cannot pay the fee in its `postOp`. */
+const gasTokenRefused: BundlerAnswers = {
+  zd_sponsorUserOperation: (id) =>
+    bundlerError(id, {
+      code: -32500,
+      message: "UserOperation reverted during simulation with reason: AA50 postOp reverted",
+      // `TransferFromFailed()`, the Gas token's `transferFrom` in `postOp`.
+      data: "0x7939f424",
+    }),
+};
+/** The bundler's refusal of a submission for a reason none of the other categories names. */
+const refusedForNonce: BundlerAnswers = {
+  eth_sendUserOperation: (id) =>
+    bundlerError(id, { code: -32500, message: "AA25 invalid account nonce" }),
+};
+
+type FailureCase = {
+  script: Partial<Boundary>;
+  sponsored: boolean;
+  signingMode?: "silent" | "prompt";
+  bundler?: BundlerAnswers;
+  gasSymbol?: string;
+  shows: string;
+};
+
+const FAILURES: Record<string, FailureCase> = {
+  "Sponsorship is refused and the account cannot pay the gas in ETH": {
+    script: { sponsorship: "denies", submissions: ["reject"] },
+    sponsored: true,
+    shows: CANNOT_PAY_GAS,
+  },
+  "Sponsorship is off and the account cannot pay the gas in ETH": {
+    script: { submissions: ["reject"] },
+    sponsored: false,
+    shows: CANNOT_PAY_GAS,
+  },
+  "the Gas token cannot pay the fee": {
+    script: {},
+    sponsored: false,
+    bundler: gasTokenRefused,
+    gasSymbol: "USDnr",
+    shows: GAS_TOKEN_CANNOT_PAY,
+  },
+  "the Signer declines to sign": {
+    script: { promptRefusal: privyUserRejection },
+    sponsored: false,
+    signingMode: "prompt",
+    shows: CANCELLED,
+  },
+  "the Signer declines to sign through viem": {
+    script: {
+      promptRefusal: () => new UserRejectedRequestError(new Error("User rejected the request.")),
+    },
+    sponsored: false,
+    signingMode: "prompt",
+    shows: CANCELLED,
+  },
+  "the calls revert at the bundler's estimate": {
+    script: {},
+    sponsored: false,
+    bundler: revertsAtEstimate,
+    shows: WOULD_FAIL,
+  },
+  "Sponsorship is refused and the calls revert at the bundler's estimate": {
+    script: { sponsorship: "denies" },
+    sponsored: true,
+    bundler: revertsAtEstimate,
+    shows: WOULD_FAIL,
+  },
+  "the operation is mined and its calls revert": {
+    script: { operationReverts: true },
+    sponsored: false,
+    shows: WOULD_FAIL,
+  },
+  "Fluent cannot be reached and the account cannot pay the gas": {
+    script: { sponsorship: "no_response", submissions: ["reject"] },
+    sponsored: true,
+    shows: UNREACHABLE,
+  },
+  "the bundler gets the submission and gives no answer": {
+    script: { submissions: ["no_response"] },
+    sponsored: false,
+    shows: UNREACHABLE,
+  },
+  "the bundler refuses the submission for another reason": {
+    script: {},
+    sponsored: false,
+    bundler: refusedForNonce,
+    shows: NOT_SENT,
+  },
+};
+
+/** Withdraws half an ETH over the real execution path `failure` scripts, and returns the rejection. */
+async function failWithdrawal(failure: FailureCase) {
+  const { widget, rejections } = await smartAccountWidget(
+    failure.script,
+    { sponsored: failure.sponsored, signingMode: failure.signingMode },
+    failure.bundler,
+  );
+  const { view } = mountWith(widget, failure.gasSymbol);
+
+  await withdraw(view);
+
+  expect(rejections).toHaveLength(1);
+  const state = view.result.current.state as { phase: string; error?: string };
+  expect(state.phase).toBe("idle");
+  return { shown: state.error, rejection: rejections[0] };
+}
+
+describe("useFluentWithdrawal: what the person reads when the send fails", () => {
+  it.each(Object.entries(FAILURES))("when %s", async (_when, failure) => {
+    const { shown } = await failWithdrawal(failure);
+
+    expect(shown).toBe(failure.shows);
+  });
+
+  it("is nothing when the person dismisses the Review, which a Withdrawal treats as no error", async () => {
+    const { widget, rejections } = await smartAccountWidget(
+      {},
+      { sponsored: false, signingMode: "prompt", reviewDismissed: true },
+    );
+    const { view } = mountWith(widget);
+
+    await withdraw(view);
+
+    // The Review comes before the send: `sendCalls` is never reached.
+    expect(rejections).toHaveLength(0);
+    expect(view.result.current.state).toEqual({ phase: "idle" });
+  });
+});
+
+describe("useFluentWithdrawal: the raw error of a failed send", () => {
+  afterEach(() => {
+    setDebugLogging(false);
+  });
+
+  it.each(Object.entries(FAILURES))(
+    "stays out of what the person reads, and reaches the debug log, when %s",
+    async (_when, failure) => {
+      setDebugLogging(true);
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const { shown, rejection } = await failWithdrawal(failure);
+
+      expect(PLAIN_MESSAGES).toContain(shown);
+      expect(shown).not.toMatch(
+        /AA\d\d|execution reverted|nonce|prefund|0x|fetch|HTTP|user rejected/i,
+      );
+      expect(logged).toHaveBeenCalledWith("[FluentBridge] withdrawal failed", rejection);
+    },
+  );
+
+  it("reaches no console while debug logging is off", async () => {
+    setDebugLogging(false);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { rejection } = await failWithdrawal(
+      FAILURES["the bundler refuses the submission for another reason"] as FailureCase,
+    );
+
+    expect(logged.mock.calls.flat()).not.toContain(rejection);
   });
 });
 
@@ -631,6 +933,32 @@ describe("useFluentWithdrawal: an Order withdrawal", () => {
       account_type: "smart",
       fee_symbol: "USDnr",
     });
+  });
+
+  it("asks for ETH or USDnr as the Gas payment when Sponsorship is refused and the account cannot pay the gas", async () => {
+    const { widget, rejections } = await smartAccountWidget(
+      { sponsorship: "denies", submissions: ["reject"] },
+      { sponsored: true },
+    );
+    const { view } = mountWith(widget);
+
+    await withdrawAsUsdc(view);
+
+    expect(rejections).toHaveLength(1);
+    expect(view.result.current.state).toEqual({ phase: "idle", error: CANNOT_PAY_GAS });
+  });
+
+  it("asks for ETH or USDnr as the Gas payment when Sponsorship is off and the account cannot pay the gas", async () => {
+    const { widget, rejections } = await smartAccountWidget(
+      { submissions: ["reject"] },
+      { sponsored: false },
+    );
+    const { view } = mountWith(widget);
+
+    await withdrawAsUsdc(view);
+
+    expect(rejections).toHaveLength(1);
+    expect(view.result.current.state).toEqual({ phase: "idle", error: CANNOT_PAY_GAS });
   });
 
   it("sends nothing for a quote whose order pays somebody else", async () => {
