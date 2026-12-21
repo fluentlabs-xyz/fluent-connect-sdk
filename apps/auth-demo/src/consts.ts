@@ -12,6 +12,10 @@ export const FLUENT_WIDGET_CONFIG = {
   appId: APP_ID,
   privyClientId: PRIVY_CLIENT_ID,
   network: FLUENT_NETWORK,
+  sessionKeys: true,
+  // The page's own origin, so the same build returns to localhost or to its deployment.
+  redirectUri: `${window.location.origin}/`,
+  walletLoginUrl: "https://fluent-connect-wallet.vercel.app/login",
   appName: "Fluent Auth Demo",
   source: "auth_demo",
 } satisfies FluentWidgetConfig;
