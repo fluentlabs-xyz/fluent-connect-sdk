@@ -185,14 +185,14 @@ function ReputationNotice({
   action,
 }: {
   title: string;
-  description: string;
+  description?: string;
   action?: { label: string; onClick: () => void; icon?: IconName };
 }) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-xl bg-foreground/5 px-4 py-8 text-center">
       <div className="flex flex-col gap-1">
         <span className="text-sm font-medium">{title}</span>
-        <span className="text-xs opacity-50">{description}</span>
+        {description ? <span className="text-xs opacity-50">{description}</span> : null}
       </div>
       {action ? (
         <Button variant="secondary" onClick={action.onClick}>
@@ -1207,7 +1207,20 @@ export function WalletMenuActionCard({
               </div>
             ) : null}
 
-            {reputation.phase === "disconnected" ? (
+            {reputation.phase === "disconnected" && externalWalletAccount ? (
+              // Reputation is read for a Fluent ID, and an External wallet alone has none: the
+              // way to one is the same sign-in the signup notice below offers.
+              <ReputationNotice
+                title="Connect with X to see your reputation"
+                action={{
+                  label: "Connect with X",
+                  icon: "x",
+                  onClick: onConnectWithX,
+                }}
+              />
+            ) : null}
+
+            {reputation.phase === "disconnected" && !externalWalletAccount ? (
               <ReputationNotice
                 title="Not connected"
                 description="Connect with Fluent ID to see your reputation."

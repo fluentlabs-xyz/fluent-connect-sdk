@@ -23,7 +23,13 @@ import type { FluentWithdrawal, FluentWithdrawalVia } from "../widget/hooks/useF
 import { sanitizeBridgeAmountInput, validateBridgeAmount } from "./amount";
 import { formatFee, formatFeeUsd, Notice, StatusGlyph, TokenChip } from "./BridgeForm";
 import { BridgeTokenPicker, TokenPickerTrigger, type BridgeTokenOption } from "./BridgeTokenPicker";
-import { getOrderDepositFeeNotice, getOrderDepositFeeShare } from "./orderDeposit";
+import {
+  getOrderDepositFeeNotice,
+  getOrderDepositFeeShare,
+  getOrderFillMinutes,
+  getOrderSolverFee,
+  isOrderSolverFeeFlat,
+} from "./orderDeposit";
 import type { FluentBridgeRoute } from "./route";
 import {
   getBridgeToken,
@@ -327,6 +333,9 @@ export function BridgeWithdrawForm({
     paused: false,
     direction: "withdrawal",
   });
+  // The solver's own estimate once a quote carries one, the usual minute until then.
+  const orderMinutes = getOrderFillMinutes(orderQuote.quote?.fillSeconds);
+  const orderArrival = orderMinutes === 1 ? ARRIVAL_TIME.order : `about ${orderMinutes} minutes`;
 
   // Shown, and checked against the balance; the send reads it again at the press. An Order
   // withdrawal pays the bridge nothing.
@@ -423,9 +432,8 @@ export function BridgeWithdrawForm({
           name: option.name,
           caption:
             option.symbol === token.symbol
-              ? `Over the ${isFastPath ? "fast path" : "bridge"}, in ` +
-                ARRIVAL_TIME[isFastPath ? "fast-path" : "bridge"]
-              : `Paid by a solver, in ${ARRIVAL_TIME.order}`,
+              ? `Arrives in ${ARRIVAL_TIME[isFastPath ? "fast-path" : "bridge"]}`
+              : `Arrives in ${orderArrival}`,
         }))}
         value={receiveToken.symbol}
         chain="source"
@@ -552,17 +560,22 @@ export function BridgeWithdrawForm({
         (!feeSwapWanted || feeBudget !== undefined));
   // What the solver keeps, in the token sent: only where both tokens count in the same unit.
   const solverFee =
-    order && token.decimals === receiveToken.decimals && order.amountIn >= order.amountOut
-      ? order.amountIn - order.amountOut
-      : undefined;
+    order && token.decimals === receiveToken.decimals ? getOrderSolverFee(order) : undefined;
   const solverFeeShare = order ? getOrderDepositFeeShare(order) : undefined;
-  // Flagged, not stopped: the fee is the solver's to set, and is read off the quote.
+  const solverFeeText =
+    solverFee === undefined
+      ? undefined
+      : `${formatAmount(solverFee, token.decimals, token.symbol)} ${token.symbol}`;
+  // Flagged, not stopped: the fee is the solver's to set, and is read off the quote. It is
+  // called flat only where the solver asked the same for the probe's amount as for this one.
   const solverFeeNotice =
-    solverFee !== undefined &&
+    solverFeeText !== undefined &&
     solverFeeShare !== undefined &&
     getOrderDepositFeeNotice(solverFeeShare) !== undefined
-      ? `The solver keeps ${formatAmount(solverFee, token.decimals, token.symbol)} ` +
-        `${token.symbol} of this withdrawal. A larger one loses a smaller share.`
+      ? order && orderRoute.probe && isOrderSolverFeeFlat(order, orderRoute.probe)
+        ? `The solver fee is a flat ${solverFeeText} at any amount. Larger withdrawals cost ` +
+          "less per dollar."
+        : `The solver fee for this withdrawal is ${solverFeeText}.`
       : undefined;
 
   const priceOf = (priced: string) => {
@@ -705,10 +718,10 @@ export function BridgeWithdrawForm({
         <div className="flex flex-col gap-3.5 py-2">
           {viaOrder ? (
             // In the token being sent: the solver takes it out of the amount, and no ETH is paid.
-            solverFee !== undefined ? (
+            solverFeeText !== undefined ? (
               <SummaryRow
                 label="Solver fee"
-                value={`${formatAmount(solverFee, token.decimals, token.symbol)} ${token.symbol}`}
+                value={solverFeeText}
                 tooltip={
                   "The solver that fills the order keeps this out of the amount you send. " +
                   "What you receive is already net of it."
@@ -739,7 +752,7 @@ export function BridgeWithdrawForm({
           )}
           <SummaryRow
             label="Arrives in"
-            value={ARRIVAL_TIME[viaOrder ? "order" : isFastPath ? "fast-path" : "bridge"]}
+            value={viaOrder ? orderArrival : ARRIVAL_TIME[isFastPath ? "fast-path" : "bridge"]}
           />
           <SummaryRow
             label="Withdraw to"
@@ -773,9 +786,8 @@ export function BridgeWithdrawForm({
 
       {viaOrder ? (
         <span className="text-xs text-foreground/60">
-          {`${token.symbol} leaves as a limit order on ${fluent.name}: a solver pays ` +
-            `${receiveToken.symbol} to your wallet on ${ethereum.name}, usually in ` +
-            `${ARRIVAL_TIME.order}.`}
+          {`A solver pays out ${receiveToken.symbol} to your wallet on ${ethereum.name}, usually ` +
+            `within ${orderMinutes === 1 ? "a minute" : `${orderMinutes} minutes`}.`}
         </span>
       ) : null}
       {solverFeeNotice ? <Notice tone="hint">{solverFeeNotice}</Notice> : null}

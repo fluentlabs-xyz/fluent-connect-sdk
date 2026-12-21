@@ -1201,6 +1201,7 @@ export function FluentWidgetContent({
   // Held here for the same reason: a Fluent swap's own Review unmounts the Bridge page.
   const swap = useFluentSwap({
     widget: widgetApi,
+    wallet: activeWallet,
     network: resolvedConfig.network,
     gasSymbol: gasPaymentToken,
     track,

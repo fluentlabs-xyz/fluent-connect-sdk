@@ -316,12 +316,18 @@ Five consequences reach your integration:
 
 ## A Fluent swap from the Bridge page
 
-For a Fluent ID on mainnet the same switch has a third choice, **Swap**: a trade
-between two of the Default tokens (ETH, USDnr, BLEND) on Fluent, through
-FluxFlow. Nothing crosses a chain and no External wallet is involved.
+On mainnet the same switch has a third choice, **Swap**: a trade between two of
+the Default tokens (ETH, USDnr, BLEND) on Fluent, through FluxFlow. Nothing
+crosses a chain.
 
-- **It is one Batch operation.** The smart account approves exactly the amount
-  being sold, where what is sold is an ERC-20, and calls the FluxFlow router
+- **It is sent by the account that holds the token.** That is the Widget
+  account: a Fluent ID, or an External wallet. A user with a Fluent ID and an
+  External wallet connected beside it picks which of the two swaps, from the
+  menu after "Swap from" on the Sell card; the form opens on the Fluent ID. The account
+  that sells is the one credited, and the "Buy" card names it.
+- **For a Fluent ID it is one Batch operation.** The smart account approves
+  exactly the amount being sold, where what is sold is an ERC-20, and calls the
+  FluxFlow router
   (`0x23a8…3701`), atomically, through the Fluent transaction review. If you set
   `quickSign.whitelistAddresses` ([configuration.md](configuration.md)), the
   router and the token sold have to be on the list for Quick sign to cover it;
@@ -331,14 +337,17 @@ FluxFlow. Nothing crosses a chain and no External wallet is involved.
   a minimum of that quote less 0.5%: if the pools would pay less by the time it
   is mined, the swap is not made and nothing is sold. The slippage is fixed and
   the user cannot change it.
-- **Gas is the Fluent ID's own.** It is sponsored or paid in the Gas token from
+- **A Fluent ID's gas is its own.** It is sponsored or paid in the Gas token from
   User settings, as any Batch operation is. Selling ETH keeps 0.0002 ETH back
   for it, and selling the Gas token itself keeps that reserve's worth of the
   token back where FluxFlow prices it, so "Max" is then a little less than the
   balance.
-- **It needs a Fluent ID.** A user whose Widget account is an External wallet is
-  not offered the Swap form: the approval and the swap would be two transactions
-  of that wallet, each with gas of its own.
+- **An External wallet sends it itself.** Selling an ERC-20 is two transactions
+  of that wallet, the approval of exactly the amount sold and then the swap, each
+  confirmed in the wallet and paid for in its own ETH on Fluent; selling ETH is
+  one. They are not atomic: an approval can be mined and the swap after it
+  declined, which leaves that allowance and sells nothing. There is no Review,
+  no Sponsorship and no Gas token, and Quick sign does not apply.
 - **Mainnet only.** FluxFlow is not deployed on testnet, and the switch has no
   Swap there.
 - **Nothing is stored.** A swap whose Review is dismissed returns to the form as

@@ -10,7 +10,8 @@ import {
   describeFluentTransaction,
   FLUENT_TRANSACTION_OPERATION_LABEL,
   formatFluentTransactionAmount,
-  splitFluentSwap,
+  isFluentGasFeeMovement,
+  summarizeFluentSwap,
   type FluentTransactionHistoryEntry,
   type FluentTransactionMovementEntry,
 } from "../core/transactionHistory";
@@ -57,11 +58,12 @@ export type DetailMovement = Pick<
  * explorer links are where the rest lives.
  *
  * A swap heads with what it received alone, and lists each side as its own row (Paid, then
- * Received, each with what it was worth) and the rate between them where there is one token on
- * each side. Any other operation heads with the movement worth the most, as its Activity row
- * does. Each further outgoing movement is a Fee row, since what a Fluent ID's operation moves
- * besides what it sent is its gas in a Gas token; joined into the heading, it would read as two
- * sends. A further incoming movement is Also received, which a fee cannot be.
+ * Received, each with what it was worth) and the rate between them where it sold one token for
+ * one token. Gas charged in the token the swap sold is part of its Paid row, as
+ * `summarizeFluentSwap` adds it; gas charged in another token is a Fee row. Any other operation
+ * heads with the movement worth the most, as its Activity row does. A further outgoing movement
+ * is a Fee row where `isFluentGasFeeMovement` knows it for one and Also sent otherwise; a
+ * further incoming movement is Also received.
  */
 export function FluentActivityDetail({
   selection,
@@ -79,7 +81,7 @@ export function FluentActivityDetail({
   const status = STATUS[entry.status];
   const summary = describeFluentTransaction(entry);
   const movements = entry.kind === "movement" ? [entry] : entry.movements;
-  const swap = splitFluentSwap(movements);
+  const swap = summarizeFluentSwap(movements);
   const headline = swap ? undefined : pickFluentHeadlineMovement(movements, priceOf);
   const headed = swap ? swap.received : headline ? [headline] : [];
   const alsoMoved = headline ? movements.filter((movement) => movement !== headline) : [];
@@ -91,8 +93,8 @@ export function FluentActivityDetail({
     ) : (
       FLUENT_TRANSACTION_OPERATION_LABEL
     );
-  // A rate needs exactly one movement each way.
-  const onlyPaid = swap?.paid.length === 1 ? swap.paid[0] : undefined;
+  // A rate needs exactly one movement each way, and is the swap's own: gas is no part of it.
+  const onlyPaid = swap?.sold.length === 1 ? swap.sold[0] : undefined;
   const onlyReceived = swap?.received.length === 1 ? swap.received[0] : undefined;
   const rate = onlyPaid && onlyReceived ? formatSwapRate(onlyPaid, onlyReceived) : undefined;
   const openExplorer = explorerOpener(track);
@@ -127,7 +129,13 @@ export function FluentActivityDetail({
         {alsoMoved.map((item) => (
           <MovementRow
             key={item.id}
-            label={item.direction === "sent" ? "Fee" : "Also received"}
+            label={
+              item.direction === "received"
+                ? "Also received"
+                : isFluentGasFeeMovement(item)
+                  ? "Fee"
+                  : "Also sent"
+            }
             movement={item}
             priceOf={priceOf}
           />
@@ -136,6 +144,9 @@ export function FluentActivityDetail({
           <>
             {swap.paid.map((item) => (
               <MovementRow key={item.id} label="Paid" movement={item} priceOf={priceOf} />
+            ))}
+            {swap.fees.map((item) => (
+              <MovementRow key={item.id} label="Fee" movement={item} priceOf={priceOf} />
             ))}
             {swap.received.map((item) => (
               <MovementRow key={item.id} label="Received" movement={item} priceOf={priceOf} />

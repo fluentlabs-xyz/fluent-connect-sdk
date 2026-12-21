@@ -1,16 +1,20 @@
 /**
  * @vitest-environment jsdom
  *
- * A Fluent swap on the Bridge page: the page offers the Swap form to a Fluent ID where FluxFlow
- * is deployed, prices the pair, and has the Fluent ID send the swap as one Batch operation.
+ * A Fluent swap on the Bridge page: the page offers the Swap form where FluxFlow is deployed,
+ * prices the pair, and has the picked account send the swap: the Fluent ID as one Batch
+ * operation, the External wallet as a transaction per call.
  *
  * Fakes:
  * - Fluent's JSON-RPC endpoint as the page's wagmi config reads it, a `viem@2.52.0` `custom()`
  *   transport answering the balances;
  * - the wallet, `mock` of `@wagmi/core@2.22.1`, left unconnected;
  * - `fetch`, carrying Fluent's JSON-RPC for FluxFlow's quoter through Multicall3's
- *   `aggregate3`, as `viem@2.52.0`'s `http` transport sends it, and answering the price reads;
- * - the batch API the widget hands `useFluentSwap`, recording each operation.
+ *   `aggregate3` and for the receipts of an External wallet's transactions, as `viem@2.52.0`'s
+ *   `http` transport sends it, and answering the price reads;
+ * - the batch API the widget hands `useFluentSwap`, recording each operation;
+ * - the External wallet beside a Fluent ID, a `viem@2.52.0` `WalletClient` reduced to
+ *   `sendTransaction`, recording each transaction.
  *
  * `Request` is Node's own, minus the `signal`: viem builds one beside each `fetch`, and Node 24's
  * undici refuses jsdom's `AbortSignal` as another realm's. In a browser both share one realm.
@@ -35,6 +39,7 @@ import { mock } from "wagmi/connectors";
 import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
 import type { FluentWidgetConfig } from "../core/config";
 import { getFluentChainForNetwork, type FluentWidgetNetwork } from "../core/network";
+import type { FluentExternalWalletState } from "../core/types";
 import { fluentSwapQuoterAbi } from "../swap/abi";
 import { FLUENT_SWAP_FORM_OP_ID } from "../swap/calls";
 import { getFluentSwapContracts } from "../swap/contracts";
@@ -139,9 +144,40 @@ function widgetStub(
 const track = vi.fn();
 const refreshBalances = vi.fn();
 
+/**
+ * An External wallet connected beside a Fluent ID, recording what it is asked to send and
+ * answering each with `SENT_HASH`.
+ */
+function walletBeside() {
+  const sent: { to: Address; data: Hex; value: bigint }[] = [];
+  // Safe: a swap reads only these members of the External wallet.
+  const wallet = {
+    configured: true,
+    connected: true,
+    address: WALLET,
+    walletClient: {
+      account: { address: WALLET },
+      sendTransaction: async (transaction: { to: Address; data: Hex; value: bigint }) => {
+        sent.push({ to: transaction.to, data: transaction.data, value: transaction.value });
+        return SENT_HASH;
+      },
+    },
+    switchChain: async () => {},
+  } as unknown as FluentExternalWalletState;
+  return { wallet, sent };
+}
+
 /** The Bridge page as the widget mounts it, with the Fluent swap held above it. */
-function Page({ widget, network }: { widget: FluentBatchApi; network: FluentWidgetNetwork }) {
-  const swap = useFluentSwap({ widget, network, gasSymbol: "ETH", track, refreshBalances });
+function Page({
+  widget,
+  network,
+  wallet,
+}: {
+  widget: FluentBatchApi;
+  network: FluentWidgetNetwork;
+  wallet?: FluentExternalWalletState;
+}) {
+  const swap = useFluentSwap({ widget, wallet, network, gasSymbol: "ETH", track, refreshBalances });
   const config: FluentWidgetConfig = {
     appId: `app_${"0".repeat(32)}`,
     privyClientId: "client-test",
@@ -170,11 +206,14 @@ function renderPage({
   network = "mainnet" as FluentWidgetNetwork,
   ethBalance = parseEther("1"),
   execute = mined as () => Promise<unknown>,
+  wallet,
 }: {
   account?: { address: Address; type: "smart" | "eoa" };
   network?: FluentWidgetNetwork;
   ethBalance?: bigint;
   execute?: () => Promise<unknown>;
+  /** The External wallet connected beside a Fluent ID. */
+  wallet?: FluentExternalWalletState;
 } = {}) {
   const stub = widgetStub(account, execute);
   const config = widgetConfig(network, ethBalance);
@@ -182,7 +221,7 @@ function renderPage({
   const page = (widget: FluentBatchApi) => (
     <WagmiProvider config={config} reconnectOnMount={false}>
       <QueryClientProvider client={queryClient}>
-        <Page widget={widget} network={network} />
+        <Page widget={widget} network={network} wallet={wallet} />
       </QueryClientProvider>
     </WagmiProvider>
   );
@@ -196,6 +235,20 @@ function renderPage({
 function openSwap() {
   fireEvent.click(screen.getByRole("button", { name: "Swap" }));
   return screen.getByLabelText("Amount to swap in USDnr");
+}
+
+/** Opens the Sell card's account menu and picks the account named `label`, as a pointer does. */
+async function pickAccount(label: string) {
+  fireEvent.click(screen.getByRole("combobox", { name: "Account to swap from" }));
+  const option = await screen.findByRole("option", { name: new RegExp(`^${label}`) });
+  fireEvent.pointerDown(option, { pointerType: "mouse", button: 0 });
+  fireEvent.pointerUp(option, { pointerType: "mouse", button: 0 });
+  fireEvent.click(option);
+  await vi.waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Account to swap from" }).textContent).toMatch(
+      new RegExp(`^${label}`),
+    ),
+  );
 }
 
 /** Types `amount` and waits for the press to be offered for it. */
@@ -227,6 +280,31 @@ beforeEach(() => {
               params?: [{ to: Address; data: Hex }];
             })
           : {};
+      const answer = (result: unknown) =>
+        new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      // The receipt of an External wallet's transaction, mined in the block the chain is at.
+      if (request.method === "eth_blockNumber") return answer("0x10");
+      if (request.method === "eth_getTransactionReceipt") {
+        return answer({
+          transactionHash: SENT_HASH,
+          transactionIndex: "0x0",
+          blockHash: SENT_HASH,
+          blockNumber: "0x10",
+          from: WALLET,
+          to: router,
+          cumulativeGasUsed: "0x1",
+          gasUsed: "0x1",
+          effectiveGasPrice: "0x1",
+          contractAddress: null,
+          logs: [],
+          logsBloom: `0x${"0".repeat(512)}`,
+          status: "0x1",
+          type: "0x2",
+        });
+      }
       // Fluent's JSON-RPC, asked for the quote; anything else is a price read, which an empty
       // answer satisfies.
       if (request.method === "eth_call" && request.params) {
@@ -264,11 +342,109 @@ describe("BridgeScreen with a Fluent swap held above it", () => {
     expect(screen.queryByLabelText(/Amount to deposit in/)).toBeNull();
   });
 
-  it("offers no Swap form to an External wallet that is the Widget account", () => {
-    renderPage({ account: { address: WALLET, type: "eoa" } });
+  it("has an External wallet that is the Widget account send the approval and the swap, and says it confirms twice", async () => {
+    const { created } = renderPage({ account: { address: WALLET, type: "eoa" } });
+    const press = await quoted(openSwap(), "10", "Swap USDnr to ETH");
 
-    expect(screen.queryByRole("button", { name: "Swap" })).toBeNull();
-    expect(screen.getByLabelText(/Amount to deposit in/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "You'll confirm twice in your wallet: approve USDnr, then swap. Gas is paid in ETH.",
+      ),
+    ).toBeTruthy();
+    // One account to swap from, so it is named and nothing is picked.
+    expect(screen.queryByRole("combobox", { name: "Account to swap from" })).toBeNull();
+    expect(screen.getByText("Wallet")).toBeTruthy();
+    expect(screen.getByText("To Wallet")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(press);
+    });
+
+    expect(await screen.findByText("Swap complete")).toBeTruthy();
+    expect(created[0]?.calls).toMatchObject([
+      { to: USDNR, method: "approve", args: [router, 10_000_000n] },
+      { to: router, method: "multicall", value: 0n },
+    ]);
+  });
+
+  it("tells an External wallet with no ETH that it cannot pay for gas", async () => {
+    renderPage({ account: { address: WALLET, type: "eoa" }, ethBalance: 0n });
+
+    fireEvent.change(openSwap(), { target: { value: "10" } });
+
+    expect(
+      await screen.findByText("This wallet holds no ETH on Fluent Mainnet to pay for gas."),
+    ).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /Swap USDnr to ETH/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("offers a Fluent ID alone no account to pick, and no wallet note", async () => {
+    renderPage();
+    await quoted(openSwap(), "10", "Swap USDnr to ETH");
+
+    expect(screen.queryByRole("combobox", { name: "Account to swap from" })).toBeNull();
+    expect(screen.getByText("Fluent account")).toBeTruthy();
+    expect(screen.queryByText(/confirm twice/)).toBeNull();
+  });
+
+  it("sends the swap from the External wallet beside a Fluent ID once it is picked", async () => {
+    const beside = walletBeside();
+    const { created } = renderPage({ wallet: beside.wallet });
+    openSwap();
+
+    // The Fluent ID is the Widget account, and the form opens on it.
+    const accounts = screen.getByRole("combobox", { name: "Account to swap from" });
+    expect(accounts.textContent).toMatch(/^Fluent account/);
+    expect(screen.getByText("To Fluent account")).toBeTruthy();
+    await pickAccount("Wallet");
+    expect(screen.getByText("To Wallet")).toBeTruthy();
+
+    const press = await quoted(
+      screen.getByLabelText("Amount to swap in USDnr"),
+      "10",
+      "Swap USDnr to ETH",
+    );
+    expect(screen.getByText(/You'll confirm twice in your wallet/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(press);
+    });
+
+    expect(await screen.findByText("Swap complete", undefined, { timeout: 3_000 })).toBeTruthy();
+    // The wallet sent both transactions itself; the Fluent ID's batch API was not asked.
+    expect(created).toHaveLength(0);
+    expect(beside.sent.map(({ to, value }) => [to, value])).toEqual([
+      [USDNR, 0n],
+      [router, 0n],
+    ]);
+    expect(refreshBalances).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns to the form with nothing said when the External wallet declines", async () => {
+    const beside = walletBeside();
+    // As `viem@2.52.0` reports a wallet's refusal: EIP-1193 code 4001.
+    Object.assign(beside.wallet.walletClient ?? {}, {
+      sendTransaction: async () => {
+        throw Object.assign(new Error("User rejected the request."), { code: 4001 });
+      },
+    });
+    renderPage({ wallet: beside.wallet });
+    openSwap();
+    await pickAccount("Wallet");
+    const press = await quoted(
+      screen.getByLabelText("Amount to swap in USDnr"),
+      "10",
+      "Swap USDnr to ETH",
+    );
+
+    await act(async () => {
+      fireEvent.click(press);
+    });
+
+    expect(await screen.findByRole("button", { name: "Swap USDnr to ETH" })).toBeTruthy();
+    expect(screen.queryByText(/was not sent/)).toBeNull();
+    expect((screen.getByLabelText("Amount to swap in USDnr") as HTMLInputElement).value).toBe("10");
   });
 
   it("offers no Swap form on testnet, where FluxFlow is not deployed", () => {

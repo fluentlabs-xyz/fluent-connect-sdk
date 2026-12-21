@@ -1,5 +1,5 @@
 import { fluentTokenIdentity, type FluentDisplayToken } from "@fluent.xyz/connect-sdk";
-import { formatUnits } from "viem";
+import { formatUnits, parseUnits } from "viem";
 
 import {
   FLUENT_AMOUNT_FRACTION_DIGITS,
@@ -143,6 +143,84 @@ export function splitFluentSwap<T extends { direction: FluentTransactionDirectio
   const received = movements.filter((movement) => movement.direction === "received");
   const paid = movements.filter((movement) => movement.direction === "sent");
   return received.length > 0 && paid.length > 0 ? { received, paid } : undefined;
+}
+
+/**
+ * Where the ERC-20 paymaster has an account pay its gas in a Gas token: the one recipient its
+ * `postOp` transfers the charge to on Fluent mainnet. A charge paid to any other address is not
+ * recognised, and is then listed as the plain movement it also is.
+ */
+const GAS_TOKEN_FEE_RECIPIENTS = new Set(
+  ["0x766362585c175D0f2983D8D193252E4a05Cd8077"].map((address) => address.toLowerCase()),
+);
+
+/**
+ * Reports whether `movement` is what an operation paid for its gas in a Gas token, by who was
+ * paid. Its place among the movements says nothing: a second outgoing movement can as well be
+ * a second transfer.
+ */
+export function isFluentGasFeeMovement(
+  movement: Pick<FluentTransactionMovementEntry, "direction" | "counterparty">,
+): boolean {
+  return (
+    movement.direction === "sent" &&
+    GAS_TOKEN_FEE_RECIPIENTS.has(movement.counterparty.toLowerCase())
+  );
+}
+
+/** Adds two unsigned decimal amounts exactly, at the longer fraction of the two. */
+function addDecimalAmounts(left: string, right: string): string {
+  const fraction = (amount: string) => amount.split(".")[1]?.length ?? 0;
+  const digits = Math.max(fraction(left), fraction(right));
+  return formatUnits(parseUnits(left, digits) + parseUnits(right, digits), digits);
+}
+
+/** A swap as the account's balances saw it, with its gas charge told apart from what it sold. */
+export type FluentSwapSummary = {
+  received: FluentTransactionMovementEntry[];
+  /**
+   * What left the account, one entry per movement the swap sent. A gas charge in the token of
+   * exactly one of them is added to that entry's amount, under that entry's id.
+   */
+  paid: FluentTransactionMovementEntry[];
+  /** A gas charge that `paid` does not include: in another token, or with no one entry to join. */
+  fees: FluentTransactionMovementEntry[];
+  /** What the swap itself sent, before any gas charge: the amounts a rate is read from. */
+  sold: FluentTransactionMovementEntry[];
+};
+
+/**
+ * Returns the swap `movements` make up, or `undefined` unless value went both ways, as
+ * `splitFluentSwap` decides it. An outgoing movement is a gas charge only where
+ * `isFluentGasFeeMovement` says so and something else was sent beside it; every other outgoing
+ * movement stays an entry of `paid` with its own amount.
+ */
+export function summarizeFluentSwap(
+  movements: readonly FluentTransactionMovementEntry[],
+): FluentSwapSummary | undefined {
+  const swap = splitFluentSwap(movements);
+  if (!swap) return undefined;
+
+  const charges = swap.paid.filter(isFluentGasFeeMovement);
+  const sold = swap.paid.filter((movement) => !isFluentGasFeeMovement(movement));
+  // A charge with nothing sold beside it is all the operation sent, and stays what it paid.
+  if (charges.length === 0 || sold.length === 0) {
+    return { received: swap.received, paid: swap.paid, fees: [], sold: swap.paid };
+  }
+
+  const paid = [...sold];
+  const fees: FluentTransactionMovementEntry[] = [];
+  for (const charge of charges) {
+    const sameToken = sold.filter((movement) => movement.tokenIdentity === charge.tokenIdentity);
+    const index = sameToken.length === 1 && sameToken[0] ? paid.indexOf(sameToken[0]) : -1;
+    const joined = paid[index];
+    if (!joined) {
+      fees.push(charge);
+      continue;
+    }
+    paid[index] = { ...joined, amount: addDecimalAmounts(joined.amount, charge.amount) };
+  }
+  return { received: swap.received, paid, fees, sold };
 }
 
 export const FLUENT_TRANSACTION_STATUS_LABELS: Record<FluentTransactionStatus, string | null> = {

@@ -193,6 +193,12 @@ export type UseBridgeDeposit = {
   /** The first signature will be an approval rather than the transfer itself. */
   needsApproval: boolean;
   /**
+   * How many times the wallet asks for the quoted Order deposit: twice while the allowance the
+   * chain holds falls short of the quote's approval. `undefined` with no quote, and while that
+   * allowance is not known: the send asks for an approval it cannot show to be unneeded.
+   */
+  orderConfirmations?: 1 | 2;
+  /**
    * The Portal's first step on its own: approve the bridge to spend the typed
    * amount, then stop. `submit` still checks the allowance itself, so calling
    * it without this is safe — this only lets the form present the two steps
@@ -631,6 +637,17 @@ export function useBridgeDeposit({
     (isOrder
       ? orderApproval !== undefined && allowance < orderApproval.amount
       : allowance < amountWei);
+
+  const orderConfirmations =
+    !isOrder || !orderQuote.quote
+      ? undefined
+      : orderApproval === undefined
+        ? 1
+        : allowance === undefined
+          ? undefined
+          : allowance < orderApproval.amount
+            ? 2
+            : 1;
 
   // Prices the gas of the very calls `submit` sends, so the summary shows a total. The facility
   // route is not estimated, since its later transactions depend on the first, and a dry run
@@ -1362,6 +1379,7 @@ export function useBridgeDeposit({
     gasFeeShort,
     ethBalance: ethBalance?.value,
     needsApproval,
+    orderConfirmations,
     approve,
     approving,
     // Mirrors what was typed even past the balance: blanking the receive side beside the

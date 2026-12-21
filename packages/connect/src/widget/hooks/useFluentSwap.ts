@@ -1,16 +1,24 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { Hash } from "viem";
+import {
+  createPublicClient,
+  WaitForTransactionReceiptTimeoutError,
+  type Address,
+  type Hash,
+} from "viem";
 
 import type { FluentAnalyticsTrack } from "../../core/analytics";
 import { debugError } from "../../core/debugLogger";
 import type { FluentGasTokenSymbol } from "../../core/gasPayment";
-import type { FluentWidgetNetwork } from "../../core/network";
+import { getFluentChainForNetwork, type FluentWidgetNetwork } from "../../core/network";
+import { createFluentRpcTransport } from "../../core/rpc";
+import type { FluentExternalWalletState } from "../../core/types";
 import { buildFluentSwapCalls, FLUENT_SWAP_FORM_OP_ID } from "../../swap/calls";
 import { getFluentSwapContracts } from "../../swap/contracts";
 import type { FluentSwapQuote } from "../../swap/quote";
-import type { FluentBatchApi, FluentWidgetAccount } from "../batchOperation";
+import { encodeBatchCall, type FluentBatchApi } from "../batchOperation";
 import { describeFluentExecutionFailure } from "../gasTokenFee";
 import { FluentReviewRejectedError } from "../reviewRejected";
+import { sendCallsViaExternalWallet } from "../sendCallsViaExternalWallet";
 import { isInclusionTimeout } from "./useFluentDepositSwap";
 
 /** What the Bridge page's Swap form asks to be swapped. */
@@ -49,21 +57,41 @@ export type FluentSwapState =
    */
   | { phase: "unconfirmed"; leg: FluentSwapLeg; message: string };
 
+/** Which of a person's accounts sends a Fluent swap: the Fluent ID, or the External wallet. */
+export type FluentSwapAccountKind = "fluent-id" | "external-wallet";
+
+/** An account the Swap form can sell from and credit, as the form reads it. */
+export type FluentSwapAccount = {
+  kind: FluentSwapAccountKind;
+  address: Address;
+  /** Whether a swap can be sent from it now. */
+  ready: boolean;
+};
+
 export type FluentSwap = {
   state: FluentSwapState;
   /**
-   * Whether the Swap form is offered: FluxFlow is deployed on this Network, and the Widget
-   * account is a connected Fluent ID. An External wallet is not offered it: its approval and
-   * its swap would be two transactions, each with gas of its own.
+   * Whether the Swap form is offered: FluxFlow is deployed on this Network, and `accounts`
+   * names at least one account.
    */
   available: boolean;
   /**
-   * A swap this Widget account sent earlier is still out while `state` no longer shows it: the
-   * person left for another Widget account and came back. No other swap is sent until it ends.
+   * The accounts a swap can be sent from, the Widget account first: a connected Fluent ID, and
+   * the External wallet, whether it is the Widget account or is connected beside the Fluent ID.
+   */
+  accounts: readonly FluentSwapAccount[];
+  /**
+   * The one of `accounts` the swap is sent by and credited to: the one last picked with
+   * `selectAccount` while it is still offered, the Widget account otherwise.
+   */
+  account?: FluentSwapAccount;
+  /** Picks the account of `kind` to swap from, and with it that account's own `state`. */
+  selectAccount: (kind: FluentSwapAccountKind) => void;
+  /**
+   * A swap this account sent earlier is still out while `state` no longer shows it: the
+   * person left for another account and came back. No other swap is sent until it ends.
    */
   busy: boolean;
-  /** The Widget account the swap is sent by and credited to. */
-  account: FluentWidgetAccount;
   /** The Gas token a Fluent ID pays the swap in, from User settings. */
   gasSymbol: FluentGasTokenSymbol;
   /**
@@ -72,9 +100,10 @@ export type FluentSwap = {
    */
   draft?: { sell: string; buy: string; amountText: string };
   /**
-   * Sends one Fluent swap for the Widget account through its own Review. Does nothing while
-   * another of the same Widget account is being sent, or when the Swap form is not offered. The
-   * outcome is `state`.
+   * Sends one Fluent swap for `account`: a Fluent ID's as one Batch operation through its own
+   * Review, an External wallet's as one transaction per call, each confirmed in the wallet.
+   * Does nothing while another of the same account is being sent, or when the Swap form is not
+   * offered. The outcome is `state`.
    */
   send: (request: FluentSwapRequest) => Promise<void>;
   dropDraft: () => void;
@@ -83,21 +112,40 @@ export type FluentSwap = {
 };
 
 /**
- * Sends the Fluent swap the Bridge page's Swap form asks for, as one Batch operation of the
- * Fluent ID.
+ * Reports whether an External wallet's person declined a transaction: the EIP-1193 code `4001`
+ * on the error or on one it wraps, or the prose of a wallet that predates the code.
+ */
+function isWalletRefusal(error: unknown): boolean {
+  for (let current: unknown = error; typeof current === "object" && current !== null; ) {
+    if ((current as { code?: unknown }).code === 4001) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return /user rejected|denied/i.test(error instanceof Error ? error.message : String(error));
+}
+
+/**
+ * Sends the Fluent swap the Bridge page's Swap form asks for, from the account picked on it: the
+ * Fluent ID, or the External wallet.
  *
  * Held above the drawer rather than inside the Bridge page, which the swap's Review and every
- * other tab unmount. The state is kept in memory, per Network and Widget account: a reload drops
- * it, and Activity lists the swap from the account's history.
+ * other tab unmount. The state is kept in memory, per Network and account: a reload drops it,
+ * and Activity lists a Widget account's swap from its history.
  */
 export function useFluentSwap({
   widget,
+  wallet,
   network,
   gasSymbol,
   track,
   refreshBalances,
 }: {
   widget: FluentBatchApi;
+  /**
+   * The External wallet, for a swap sent from the one connected beside a Fluent ID: it is not
+   * the Widget account there, so `widget` does not send for it. Without it only the Widget
+   * account swaps.
+   */
+  wallet?: FluentExternalWalletState | null;
   network: FluentWidgetNetwork;
   /** The Gas token from User settings, as it stands at the press. */
   gasSymbol: FluentGasTokenSymbol;
@@ -106,8 +154,30 @@ export function useFluentSwap({
   refreshBalances: () => void;
 }): FluentSwap {
   const contracts = getFluentSwapContracts(network);
-  const { address, connected, type } = widget.account;
-  // Everything below is kept per Widget account on this Network.
+  const { address: widgetAddress, connected, type, executionReady } = widget.account;
+  const walletAddress = wallet?.connected ? (wallet.address as Address | undefined) : undefined;
+  const walletReady = Boolean(wallet?.walletClient);
+  const accounts = useMemo<FluentSwapAccount[]>(() => {
+    if (!connected || !widgetAddress) return [];
+    if (type === "eoa") {
+      return [{ kind: "external-wallet", address: widgetAddress, ready: executionReady }];
+    }
+    if (type !== "smart") return [];
+    const fluentId: FluentSwapAccount = {
+      kind: "fluent-id",
+      address: widgetAddress,
+      ready: executionReady,
+    };
+    return walletAddress && walletAddress.toLowerCase() !== widgetAddress.toLowerCase()
+      ? [fluentId, { kind: "external-wallet", address: walletAddress, ready: walletReady }]
+      : [fluentId];
+  }, [connected, executionReady, type, walletAddress, walletReady, widgetAddress]);
+  const [pickedKind, setPickedKind] = useState<FluentSwapAccountKind | undefined>(undefined);
+  const account = accounts.find((candidate) => candidate.kind === pickedKind) ?? accounts[0];
+  const address = account?.address;
+  // The External wallet beside a Fluent ID sends for itself: `widget` sends for the Fluent ID.
+  const sendsFromWallet = account?.kind === "external-wallet" && type !== "eoa";
+  // Everything below is kept per account on this Network.
   const subjectKey = address ? `${network}:${address.toLowerCase()}` : undefined;
   const subjectRef = useRef(subjectKey);
   subjectRef.current = subjectKey;
@@ -151,7 +221,17 @@ export function useFluentSwap({
     inFlight.current = next;
     setPending(next);
   }, []);
-  const available = Boolean(contracts) && connected && type === "smart";
+  const available = Boolean(contracts) && accounts.length > 0;
+  // Waits for the receipts of the External wallet's transactions.
+  const walletReceipts = useMemo(() => {
+    const chain = getFluentChainForNetwork(network);
+    return {
+      chain,
+      client: createPublicClient({ chain, transport: createFluentRpcTransport(chain) }),
+    };
+  }, [network]);
+  // An External wallet pays its own gas in ETH, whatever User settings name for the Fluent ID.
+  const paidIn = account?.kind === "external-wallet" ? "ETH" : gasSymbol;
 
   const send = useCallback<FluentSwap["send"]>(
     async ({ quote, amountText }) => {
@@ -168,14 +248,25 @@ export function useFluentSwap({
 
       try {
         const { calls } = buildFluentSwapCalls({ quote, contracts, recipient: address });
-        const operation = widget.createBatchOp({
-          id: FLUENT_SWAP_FORM_OP_ID,
-          reviewTitle: `Swap ${tokenIn.symbol} to ${tokenOut.symbol}`,
-          calls,
-        });
-        // Always explicit: the executor drops its default for native ETH when the App sets no
-        // sponsorship policy, and this operation pays with the choice in User settings, ETH too.
-        const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
+        let hash: Hash;
+        if (sendsFromWallet) {
+          if (!wallet) throw new Error("useFluentSwap: the External wallet is missing");
+          ({ hash } = await sendCallsViaExternalWallet(
+            calls.map(encodeBatchCall),
+            wallet,
+            walletReceipts.chain,
+            walletReceipts.client,
+          ));
+        } else {
+          const operation = widget.createBatchOp({
+            id: FLUENT_SWAP_FORM_OP_ID,
+            reviewTitle: `Swap ${tokenIn.symbol} to ${tokenOut.symbol}`,
+            calls,
+          });
+          // Always explicit: the executor drops its default for native ETH when the App sets no
+          // sponsorship policy, and this operation pays with the choice in User settings, ETH too.
+          ({ hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } }));
+        }
         if (subjectRef.current === subjectKey) setDraft(undefined);
         if (!commit(subjectKey, { phase: "settled", leg, hash })) return;
         observe(() => {
@@ -183,19 +274,24 @@ export function useFluentSwap({
           track("swap_sent", {
             from_symbol: leg.from.symbol,
             to_symbol: leg.to.symbol,
-            gas_symbol: gasSymbol,
+            gas_symbol: paidIn,
           });
         });
       } catch (error) {
-        if (error instanceof FluentReviewRejectedError) {
-          // A refused Review is a decision, not a failure: the form comes back as it was.
+        if (
+          error instanceof FluentReviewRejectedError ||
+          (account?.kind === "external-wallet" && isWalletRefusal(error))
+        ) {
+          // A refused Review, or a transaction declined in the External wallet, is a decision,
+          // not a failure: the form comes back as it was.
           commit(subjectKey, { phase: "idle" });
           observe(() => track("swap_failed", { reason: "rejected" }));
           return;
         }
         debugError("[FluentSwap] swap failed", error);
-        if (isInclusionTimeout(error)) {
-          // The bundler took the operation and no receipt came back in time: it may still land.
+        if (isInclusionTimeout(error) || error instanceof WaitForTransactionReceiptTimeoutError) {
+          // The bundler took the operation, or the External wallet sent a transaction, and no
+          // receipt came back in time: it may still land.
           if (subjectRef.current === subjectKey) setDraft(undefined);
           commit(subjectKey, {
             phase: "unconfirmed",
@@ -209,7 +305,7 @@ export function useFluentSwap({
         }
         commit(subjectKey, {
           phase: "idle",
-          error: describeFluentExecutionFailure(error, gasSymbol, "The swap was not sent."),
+          error: describeFluentExecutionFailure(error, paidIn, "The swap was not sent."),
         });
         observe(() => track("swap_failed", { reason: "execution_failed" }));
       } finally {
@@ -217,16 +313,21 @@ export function useFluentSwap({
       }
     },
     [
+      account?.kind,
       address,
       available,
       commit,
       contracts,
       gasSymbol,
       observe,
+      paidIn,
       refreshBalances,
+      sendsFromWallet,
       setInFlight,
       subjectKey,
       track,
+      wallet,
+      walletReceipts,
       widget,
     ],
   );
@@ -237,10 +338,21 @@ export function useFluentSwap({
     commit(subjectRef.current, { phase: "idle" });
   }, [commit]);
 
-  const { account } = widget;
   const busy = state.phase === "idle" && subjectKey !== undefined && pending.has(subjectKey);
   return useMemo(
-    () => ({ state, available, busy, account, gasSymbol, draft, send, dropDraft, reset }),
-    [state, available, busy, account, gasSymbol, draft, send, dropDraft, reset],
+    () => ({
+      state,
+      available,
+      accounts,
+      account,
+      selectAccount: setPickedKind,
+      busy,
+      gasSymbol,
+      draft,
+      send,
+      dropDraft,
+      reset,
+    }),
+    [state, available, accounts, account, busy, gasSymbol, draft, send, dropDraft, reset],
   );
 }
