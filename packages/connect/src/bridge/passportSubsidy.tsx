@@ -162,15 +162,20 @@ export function usePassportSubsidy(input: Input) {
   };
   const [preview, setPreview] = useState<Preview>();
   const shown = preview?.operation === operation ? preview : undefined;
-  const active = useRef(operation);
-  const feeChanged = useRef(false);
-  const [retry, setRetry] = useState<{ operation: Preview["operation"]; id: string }>();
+  const active = useRef(shown);
   useEffect(() => {
-    active.current = operation;
+    active.current = shown;
+    return () => {
+      active.current = undefined;
+    };
+  }, [shown]);
+  const feeChanged = useRef(false);
+  const [reload, setReload] = useState<{ operation: Preview["operation"]; id?: string }>();
+  useEffect(() => {
     setPreview(undefined);
     if (!operation) return;
     const { api, getToken, body } = operation;
-    const previous = retry?.operation === operation ? retry : undefined;
+    const retryId = reload?.operation === operation ? reload.id : undefined;
     let cancelled = false;
     const load = async () => {
       try {
@@ -187,21 +192,28 @@ export function usePassportSubsidy(input: Input) {
       setPreview({
         operation,
         terms,
-        id: previous?.id ?? crypto.randomUUID(),
-        changed: !!previous || feeChanged.current,
+        id: retryId ?? crypto.randomUUID(),
+        changed: !!retryId || feeChanged.current,
       });
       feeChanged.current = false;
     });
     return () => {
       cancelled = true;
-      active.current = undefined;
     };
-  }, [operation, retry]);
+  }, [operation, reload]);
 
   const terms = shown?.terms;
   const confirm: ConfirmSubsidy = async (finalFee) => {
-    if (!shown || active.current !== shown.operation) return;
-    if (!terms?.eligible) return () => {};
+    if (!shown || active.current !== shown) return;
+    // The form can keep the same amount after broadcast. Only a retry before broadcast
+    // belongs to the same operation, even when the next transfer has identical terms.
+    const nextTransfer = () => {
+      if (active.current !== shown) return;
+      active.current = undefined;
+      setPreview(undefined);
+      setReload({ operation: shown.operation });
+    };
+    if (!terms?.eligible) return nextTransfer;
     const { operation: quoted, id } = shown;
     if (finalFee !== fee) {
       feeChanged.current = true;
@@ -211,14 +223,14 @@ export function usePassportSubsidy(input: Input) {
     if (current(terms.expires_at)) {
       try {
         const token = await quoted.getToken();
-        if (active.current !== quoted) return;
+        if (active.current !== shown) return;
         if (!token) throw new Error("Passport unavailable");
         const result = await post(quoted.api, token, "confirm", {
           ...quoted.body,
           quote_id: terms.quote_id,
           operation_id: id,
         });
-        if (active.current !== quoted) return;
+        if (active.current !== shown) return;
         if (
           !record(result) ||
           typeof result.authorization_id !== "string" ||
@@ -233,16 +245,17 @@ export function usePassportSubsidy(input: Input) {
             operation_id: id,
             tx_hash,
           });
+          nextTransfer();
         };
       } catch (error) {
-        if (active.current !== quoted) return;
+        if (active.current !== shown) return;
         if (!(error instanceof RequoteRequired)) {
           setPreview({ ...shown, terms: undefined, changed: true });
           return;
         }
       }
     }
-    if (active.current === quoted) setRetry({ operation: quoted, id });
+    if (active.current === shown) setReload({ operation: quoted, id });
   };
   return {
     confirm: operation ? confirm : undefined,

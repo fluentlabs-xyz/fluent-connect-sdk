@@ -477,6 +477,9 @@ export type FluentBatchApi = FluentSignApi & {
   requestConsent: () => Promise<void>;
 };
 
+// A widget-only observer carried through the execution options without extending the App API.
+export const onFinalBroadcast = Symbol("onFinalBroadcast");
+
 export function createFluentBatchOp(
   input: FluentBatchOperationInput,
   executor?: FluentBatchOperationExecutor | null,

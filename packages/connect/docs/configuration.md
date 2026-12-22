@@ -298,9 +298,14 @@ including when a token pays for the ETH through a swap. An Order deposit or Orde
 requires matching token units and a provider quote reference. A separate conversion through
 the swap facility uses ordinary pricing.
 
-Changed terms require another press. After broadcast the widget retries a failed report
-three times while the page remains open. A pending report does not guarantee reimbursement.
-The service verifies the transfer and settles it independently.
+Changed terms require another press. Each new transfer gets a fresh quote, even when the
+amount stays the same. For an External wallet Withdrawal, the widget reports the final
+transaction hash as soon as the wallet returns it, before waiting for its receipt. For a
+Fluent ID Withdrawal, the transaction hash is available on inclusion.
+
+The widget retries a failed report three times with the original operation ID while the
+page remains open. A pending report does not guarantee reimbursement. The service verifies
+the transfer and settles it independently.
 
 Standalone Wallet can pin the published `@fluent.xyz/connect` release containing this option,
 keep the existing `ctx.renderBridge(onClose)` in its modal and enable the option behind its

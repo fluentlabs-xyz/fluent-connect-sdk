@@ -516,6 +516,39 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
       tx_hash: SENT_HASH,
     });
   });
+  it("quotes the remaining allowance and confirms a new operation for an identical Withdrawal", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+    const network = vi.mocked(fetch).getMockImplementation();
+    if (!network) throw new Error("Missing HTTP fixture");
+    let quotes = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/subsidies/quote")) {
+        quotes++;
+        return Response.json({ ...eligible, quote_id: `q${quotes}`, remaining: 3 - quotes });
+      }
+      return network(url, init);
+    });
+    await renderPage({ passport: true });
+    fireEvent.change(openWithdrawOf("ETH"), { target: { value: "0.5" } });
+    const submit = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw to Ethereum" }));
+    await screen.findByText(/2 monthly uses left/);
+    submit();
+    fireEvent.click(await screen.findByRole("button", { name: "Make another withdrawal" }));
+    await screen.findByText(/1 monthly use left/);
+    expect(screen.queryByText(/Terms updated/)).toBeNull();
+    submit();
+    await screen.findByText("Funds on the way");
+    const confirmations = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).endsWith("/confirm"))
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(confirmations.map((body) => body.quote_id)).toEqual(["q1", "q2"]);
+    expect(confirmations[1].operation_id).toEqual(expect.any(String));
+    expect(confirmations[1].operation_id).not.toBe(confirmations[0].operation_id);
+  });
+
   it("opens on the Deposit and switches to the Withdrawal form", async () => {
     await renderPage();
 

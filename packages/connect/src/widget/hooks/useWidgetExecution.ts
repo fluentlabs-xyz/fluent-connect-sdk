@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef } from "react";
-import { createPublicClient, type Address, type Chain, type PublicClient } from "viem";
+import { createPublicClient, type Address, type Chain, type Hash, type PublicClient } from "viem";
 
 import type { FluentAnalyticsTrack } from "../../core/analytics";
 import { debugWarn } from "../../core/debugLogger";
@@ -7,6 +7,7 @@ import { createFluentRpcTransport } from "../../core/rpc";
 import type { FluentExternalWalletState } from "../../core/types";
 import {
   createFluentBatchOp,
+  onFinalBroadcast,
   type FluentBatchApi,
   type FluentBatchOperationExecuteOptions,
   type FluentBatchOperationInput,
@@ -134,7 +135,7 @@ export function useWidgetExecution(params: {
   const sendCalls = useCallback(
     async (
       calls: FluentEncodedBatchCall[],
-      options: FluentBatchOperationExecuteOptions,
+      options: FluentBatchOperationExecuteOptions & { [onFinalBroadcast]?: (hash: Hash) => void },
       readyAccount?: unknown,
     ): Promise<FluentExecuteResult> => {
       // `fluentAccountReady` is this render's value: `execute()` awaits `ensureReady` and sends
@@ -160,7 +161,13 @@ export function useWidgetExecution(params: {
         };
       }
       if (wallet?.connected && wallet.walletClient) {
-        const result = await sendCallsViaExternalWallet(calls, wallet, chain, eoaPublicClient);
+        const result = await sendCallsViaExternalWallet(
+          calls,
+          wallet,
+          chain,
+          eoaPublicClient,
+          options[onFinalBroadcast],
+        );
         refreshBalances();
         return result;
       }
