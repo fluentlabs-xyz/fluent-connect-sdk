@@ -10,7 +10,7 @@
  *   wallet's code, its balances and the allowance;
  * - the wallet, `mock` of `@wagmi/core@2.22.1`, connected on the source chain;
  * - `fetch`, carrying the order API's `POST /quote` for USDC leaving Ethereum, and answering the
- *   price reads.
+ *   Passport subsidy quotes and price reads.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -32,6 +32,7 @@ import { mock } from "wagmi/connectors";
 
 import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
 import { getFluentChainForNetwork } from "../core/network";
+import { PassportSession } from "./passportSubsidy";
 import { BridgeForm } from "./BridgeForm";
 import { BridgeWalletPicker } from "./BridgeWalletPicker";
 import { getFluentBridgeRoute } from "./route";
@@ -75,6 +76,7 @@ function orderQuote(request: OrderQuoteRequest): Response {
     data: { type: "evm", chain: "Ethereum", chainId: 1, to, data, value: "0" },
   });
   const quote = {
+    quoteId: "provider-1",
     route: {
       source: { chain: "Ethereum", address: USDC },
       destination: { chain: "Fluent", address: USDNR },
@@ -128,7 +130,7 @@ function widgetConfig(): Config {
 }
 
 /** Renders the form, connects `WALLET` on the source chain and types 40 USDC. */
-async function renderDepositOf40Usdc() {
+async function renderDepositOf40Usdc(passport = false) {
   const route = getRoute();
   const config = widgetConfig();
   render(
@@ -136,9 +138,21 @@ async function renderDepositOf40Usdc() {
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <BridgeWalletPicker route={route}>
-          <BridgeForm route={route} network="mainnet" onOpenPortal={vi.fn()} />
-        </BridgeWalletPicker>
+        <PassportSession.Provider
+          value={
+            passport
+              ? {
+                  subject: WALLET,
+                  api: "https://service.test",
+                  getAuthToken: async () => "session",
+                }
+              : undefined
+          }
+        >
+          <BridgeWalletPicker route={route}>
+            <BridgeForm route={route} network="mainnet" onOpenPortal={vi.fn()} />
+          </BridgeWalletPicker>
+        </PassportSession.Provider>
       </QueryClientProvider>
     </WagmiProvider>,
   );
@@ -162,21 +176,52 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).endsWith("/quote") && typeof init?.body === "string"
-        ? orderQuote(JSON.parse(init.body) as OrderQuoteRequest)
-        : new Response("{}", { status: 200 }),
+      String(input).endsWith("/subsidies/quote")
+        ? Response.json({
+            eligible: true,
+            quote_id: "q1",
+            expires_at: "2027-01-15T12:01:00Z",
+            policy_version: 3,
+            original_fee_usd_cents: 100,
+            covered_usd_cents: 100,
+            user_fee_usd_cents: 0,
+            remaining: 1,
+            resets_at: "2027-02-01T00:00:00Z",
+            mode: "reimbursement",
+            reason: null,
+          })
+        : String(input).endsWith("/quote") && typeof init?.body === "string"
+          ? orderQuote(JSON.parse(init.body) as OrderQuoteRequest)
+          : new Response("{}", { status: 200 }),
     ),
   );
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 afterAll(rainbowKitResizeSettled);
 
 describe("BridgeForm's note on an Order deposit", () => {
+  it("quotes a free Order deposit against the provider reference and the USDC solver fee", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+    await renderDepositOf40Usdc(true);
+    expect(await screen.findByText(/Estimated net fee \$0.00/)).toBeTruthy();
+    const quote = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith("/subsidies/quote"));
+    expect(JSON.parse(String(quote?.[1]?.body))).toMatchObject({
+      route: "m0",
+      provider_quote_id: "provider-1",
+      fee_atomic: "1000000",
+      fee_asset: USDC.toLowerCase(),
+      amount_atomic: "40000000",
+    });
+  });
   it("says the wallet asks twice while the order book's allowance falls short", async () => {
     await renderDepositOf40Usdc();
 

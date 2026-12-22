@@ -314,6 +314,39 @@ describe("resolveFluentWidgetConfig", () => {
     ).toThrow(/Swap the two/);
   });
 
+  it("defaults passportSubsidies to false and accepts an explicit boolean", () => {
+    const base = { appId: APP_ID, privyClientId: PRIVY_CLIENT_ID, network: "testnet" as const };
+    expect(resolveFluentWidgetConfig(base).passportSubsidies).toBe(false);
+    expect(resolveFluentWidgetConfig({ ...base, passportSubsidies: true }).passportSubsidies).toBe(
+      true,
+    );
+    expect(resolveFluentWidgetConfig({ ...base, passportSubsidies: false }).passportSubsidies).toBe(
+      false,
+    );
+  });
+
+  it.each([null, "true", 1, {}, []])(
+    "rejects a passportSubsidies value that is not a boolean (%s)",
+    (passportSubsidies) => {
+      let error: unknown;
+      try {
+        resolveFluentWidgetConfig({
+          appId: APP_ID,
+          privyClientId: PRIVY_CLIENT_ID,
+          network: "testnet",
+          passportSubsidies,
+        } as unknown as FluentWidgetConfig);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(FluentWidgetConfigError);
+      expect((error as FluentWidgetConfigError).code).toBe("invalid_option");
+      expect((error as FluentWidgetConfigError).message).toBe(
+        "FluentWidgetConfig.passportSubsidies must be a boolean",
+      );
+    },
+  );
+
   it("resolves the appId, privyClientId and network it is given", () => {
     const resolved = resolveFluentWidgetConfig({
       appId: APP_ID,

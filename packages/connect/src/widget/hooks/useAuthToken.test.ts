@@ -211,6 +211,12 @@ describe("requestAuthToken: what each account type is asked for", () => {
     };
   }
 
+  it("leaves a wallet without a Service session unprompted on a background preview", async () => {
+    await expect(
+      requestAuthToken(walletRequest(), emptyState(), { silentWallet: true }),
+    ).rejects.toMatchObject({ code: "not_connected" });
+    expect(exchangeWalletAuthToken).not.toHaveBeenCalled();
+  });
   it("gets an External wallet a token through the wallet exchange", async () => {
     vi.mocked(exchangeWalletAuthToken).mockResolvedValue(pair("wallet-token", "wallet-refresh"));
 

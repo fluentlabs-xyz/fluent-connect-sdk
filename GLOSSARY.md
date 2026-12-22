@@ -236,3 +236,6 @@ _Avoid_: bridge and swap, combined deposit, auto swap, one-click swap
 ## Flagged ambiguities
 
 - "integrator", "builder" and "partner" were all used for **App**. Resolved: **App**, matching the AppId the SDK config carries since 0.3.0 (the 0.2.x name was Partner). The Tokens entries above still say "builder" and "integrator"; **Integrator token** keeps its name because it names a Token source, not a person.
+
+**Passport subsidy**:
+A projected reimbursement of a Deposit or Withdrawal fee, subject to a Passport allowance and verification by the service. Network gas is separate.

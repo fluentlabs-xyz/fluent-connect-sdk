@@ -8,6 +8,8 @@ import {
   type OrderDepositQuote,
 } from "../../bridge/orderDepositApi";
 import { getFluentBridgeRoute } from "../../bridge/route";
+import type { ConfirmSubsidy } from "../../bridge/passportSubsidy";
+import { getOrderSolverFee } from "../../bridge/orderDeposit";
 import type { BridgeTokenSymbol, ListedBridgeToken } from "../../bridge/tokens";
 import { findBridgeTxBySentHash, getBridgeTransactions } from "../../bridge/txHistory";
 import {
@@ -85,6 +87,7 @@ export type FluentWithdrawalRequest = {
    * for the fee's ETH. A fee that costs more by the press is not paid, and nothing is sent.
    */
   feeBudget?: bigint;
+  confirmSubsidy?: ConfirmSubsidy;
   /**
    * Present for an Order withdrawal: the quote the form showed for `amount`, and the token the
    * solver pays on Ethereum.
@@ -235,7 +238,7 @@ export function useFluentWithdrawal({
   const inFlight = useRef(false);
 
   const send = useCallback<FluentWithdrawal["send"]>(
-    async ({ token, amount, amountText, recipient, feeBudget, order }) => {
+    async ({ token, amount, amountText, recipient, feeBudget, order, confirmSubsidy }) => {
       if (!route || !clients || !address || !subjectKey || inFlight.current) return;
       inFlight.current = true;
       const named = (bridged: ListedBridgeToken): FluentWithdrawalToken => ({
@@ -303,7 +306,14 @@ export function useFluentWithdrawal({
               recipient,
             }),
           });
+          const report = await confirmSubsidy?.(getOrderSolverFee(order.quote) ?? 0n);
+          if (subjectRef.current !== subjectKey || (confirmSubsidy && !report)) {
+            commit(subjectKey, { phase: "idle" });
+            return;
+          }
+
           const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
+          report?.(hash);
           await finish(hash, token.symbol);
           return;
         }
@@ -343,7 +353,14 @@ export function useFluentWithdrawal({
         });
         // Always explicit: the executor drops its default for native ETH when the App sets no
         // sponsorship policy, and this operation pays with the choice in User settings, ETH too.
+        const report = await confirmSubsidy?.(fee);
+        if (subjectRef.current !== subjectKey || (confirmSubsidy && !report)) {
+          commit(subjectKey, { phase: "idle" });
+          return;
+        }
+
         const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
+        report?.(hash);
         await finish(hash, feeSwap ? token.symbol : "ETH");
       } catch (error) {
         if (error instanceof FluentReviewRejectedError) {

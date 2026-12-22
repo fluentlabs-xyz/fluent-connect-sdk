@@ -29,6 +29,7 @@ import {
 } from "../utils/inlineOAuth";
 import { InlineConnectModal } from "../components/InlineConnectModal";
 import { WalletMenuActionCard } from "../components/WalletMenuActionCard";
+import { PassportSession } from "../bridge/passportSubsidy";
 import { BridgeScreen } from "../bridge/BridgeScreen";
 import type { SentBridgeDeposit } from "../bridge/historyRows";
 import {
@@ -1309,6 +1310,14 @@ export function FluentWidgetContent({
       ? sessionKeyAuth.getAuthToken
       : getWidgetAuthToken;
 
+  const passportToken = useCallback(
+    () =>
+      widgetAccount.type === "eoa"
+        ? requestSponsorshipToken({ silentWallet: true })
+        : getAuthToken(),
+    [widgetAccount.type, requestSponsorshipToken, getAuthToken],
+  );
+
   // ── Linking X ──────────────────────────────────────────────────────────────────────────
   // The adapter half of `linkX()`: the Privy hooks and the return gate. The action itself is
   // `requestLinkX` in `core/linkX`, which calls no hook and is handed everything below.
@@ -2295,7 +2304,26 @@ export function FluentWidgetContent({
     </FluentPortalContainerProvider>
   );
 
-  return widget;
+  return (
+    <PassportSession.Provider
+      value={
+        resolvedConfig.passportSubsidies && hasConnectedAccount && widgetAccount.address
+          ? {
+              subject: JSON.stringify([
+                resolvedConfig.appId,
+                widgetAccount.type,
+                widgetAccount.address,
+                user?.id,
+              ]),
+              api: resolvedConfig.publicApiUrl,
+              getAuthToken: passportToken,
+            }
+          : undefined
+      }
+    >
+      {widget}
+    </PassportSession.Provider>
+  );
 }
 
 /** The two SIWE functions `linkX()` reads, as `useLoginWithSiwe` hands them out. */

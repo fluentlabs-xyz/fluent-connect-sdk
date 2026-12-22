@@ -546,6 +546,8 @@ export type FluentWidgetConfig = {
    * it and has no default.
    */
   network: FluentWidgetNetwork;
+  /** Requests Passport subsidies for this App's authorized sessions. Defaults to false. */
+  passportSubsidies?: boolean;
   /** The App's name, shown in the connect dialog and on the Review. */
   appName?: string;
   /**
@@ -735,6 +737,7 @@ export type ResolvedFluentWidgetConfig = {
   /** The session key opt-in, or `null` with `sessionKeys` off. */
   sessionKeys: ResolvedFluentSessionKeys | null;
   network: FluentWidgetNetwork;
+  passportSubsidies: boolean;
   appName: string;
   customOAuthRedirectUrl: string | undefined;
   /** What the dialog shows beside X, defaults applied. */
@@ -1210,10 +1213,17 @@ export function resolveFluentWidgetConfig(config: FluentWidgetConfig): ResolvedF
         NETWORK_HINT,
     );
   }
+  if (config.passportSubsidies !== undefined && typeof config.passportSubsidies !== "boolean") {
+    throw new FluentWidgetConfigError(
+      "invalid_option",
+      "FluentWidgetConfig.passportSubsidies must be a boolean",
+    );
+  }
   const endpoints = getFluentWidgetNetworkEndpoints(network);
 
   return {
     network,
+    passportSubsidies: config.passportSubsidies ?? false,
     appName: config.appName ?? "Fluent Connect Demo",
     appId,
     privyClientId,
