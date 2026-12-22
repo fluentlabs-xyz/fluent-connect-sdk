@@ -8,6 +8,8 @@ import {
   type OrderDepositQuote,
 } from "../../bridge/orderDepositApi";
 import { getFluentBridgeRoute } from "../../bridge/route";
+import type { ConfirmSubsidy } from "../../bridge/passportSubsidy";
+import { getOrderSolverFee } from "../../bridge/orderDeposit";
 import type { BridgeTokenSymbol, ListedBridgeToken } from "../../bridge/tokens";
 import { findBridgeTxBySentHash, getBridgeTransactions } from "../../bridge/txHistory";
 import {
@@ -24,7 +26,12 @@ import { debugError } from "../../core/debugLogger";
 import type { FluentGasTokenSymbol } from "../../core/gasPayment";
 import type { FluentWidgetNetwork } from "../../core/network";
 import { createFluentRpcTransport } from "../../core/rpc";
-import type { FluentBatchApi, FluentWidgetAccount } from "../batchOperation";
+import {
+  onFinalBroadcast,
+  type FluentBatchApi,
+  type FluentBatchOperation,
+  type FluentWidgetAccount,
+} from "../batchOperation";
 import { describeFluentExecutionFailure } from "../gasTokenFee";
 import { FluentReviewRejectedError } from "../reviewRejected";
 
@@ -85,6 +92,7 @@ export type FluentWithdrawalRequest = {
    * for the fee's ETH. A fee that costs more by the press is not paid, and nothing is sent.
    */
   feeBudget?: bigint;
+  confirmSubsidy?: ConfirmSubsidy;
   /**
    * Present for an Order withdrawal: the quote the form showed for `amount`, and the token the
    * solver pays on Ethereum.
@@ -235,7 +243,7 @@ export function useFluentWithdrawal({
   const inFlight = useRef(false);
 
   const send = useCallback<FluentWithdrawal["send"]>(
-    async ({ token, amount, amountText, recipient, feeBudget, order }) => {
+    async ({ token, amount, amountText, recipient, feeBudget, order, confirmSubsidy }) => {
       if (!route || !clients || !address || !subjectKey || inFlight.current) return;
       inFlight.current = true;
       const named = (bridged: ListedBridgeToken): FluentWithdrawalToken => ({
@@ -287,6 +295,21 @@ export function useFluentWithdrawal({
         refreshBalances();
       };
 
+      const execute = async (operation: FluentBatchOperation, fee: bigint, feeSymbol: string) => {
+        const report = await confirmSubsidy?.(fee);
+        if (subjectRef.current !== subjectKey || (confirmSubsidy && !report)) {
+          commit(subjectKey, { phase: "idle" });
+          return;
+        }
+
+        // An External wallet returns the transaction hash before the receipt wait can time out.
+        // A Fluent ID first learns its transaction hash from the included user operation.
+        const options = { gasPayment: { symbol: gasSymbol }, [onFinalBroadcast]: report };
+        const { hash, atomic } = await operation.execute(options);
+        if (atomic) report?.(hash);
+        await finish(hash, feeSymbol);
+      };
+
       try {
         if (order) {
           // The solver keeps its fee out of the amount, so no fee is read and no ETH is sent.
@@ -303,8 +326,7 @@ export function useFluentWithdrawal({
               recipient,
             }),
           });
-          const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
-          await finish(hash, token.symbol);
+          await execute(operation, getOrderSolverFee(order.quote) ?? 0n, token.symbol);
           return;
         }
         if (!canWithdrawBridgeToken(route, token)) {
@@ -341,10 +363,7 @@ export function useFluentWithdrawal({
             feeSwap,
           }),
         });
-        // Always explicit: the executor drops its default for native ETH when the App sets no
-        // sponsorship policy, and this operation pays with the choice in User settings, ETH too.
-        const { hash } = await operation.execute({ gasPayment: { symbol: gasSymbol } });
-        await finish(hash, feeSwap ? token.symbol : "ETH");
+        await execute(operation, fee, feeSwap ? token.symbol : "ETH");
       } catch (error) {
         if (error instanceof FluentReviewRejectedError) {
           // A refused Review is a decision, not a failure: the form comes back as it was.

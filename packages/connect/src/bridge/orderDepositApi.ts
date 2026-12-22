@@ -37,6 +37,8 @@ export type OrderDepositPayload = {
 };
 
 export type OrderDepositQuote = {
+  /** Only a provider reference lets the service verify the solver fee. */
+  providerQuoteId?: string;
   /** What the order takes on the source chain, in the token's smallest unit. */
   amountIn: bigint;
   /** What the solver pays on Fluent, in the Delivered token's smallest unit. */
@@ -141,7 +143,14 @@ function readQuote(value: unknown): OrderDepositQuote | undefined {
     if (!payload) return undefined;
     payloads.push(payload);
   }
-  return { amountIn, amountOut, fillSeconds: readInteger(value.estFillTime), payloads };
+  return {
+    providerQuoteId:
+      typeof value.quoteId === "string" && value.quoteId.trim() ? value.quoteId : undefined,
+    amountIn,
+    amountOut,
+    fillSeconds: readInteger(value.estFillTime),
+    payloads,
+  };
 }
 
 function readOrder(value: unknown): OrderDeposit | undefined {

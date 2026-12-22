@@ -13,6 +13,7 @@ export async function sendCallsViaExternalWallet(
   wallet: FluentExternalWalletState,
   chain: Chain,
   publicClient: PublicClient,
+  onFinalBroadcast?: (hash: Hash) => void,
 ): Promise<FluentExecuteResult> {
   const walletClient = wallet.walletClient;
   if (!walletClient) throw new Error("External wallet client is not available");
@@ -36,6 +37,8 @@ export async function sendCallsViaExternalWallet(
       account,
       chain,
     });
+    // Approvals and fee swaps can mine without the Withdrawal ever being sent.
+    if (hashes.length === calls.length - 1) onFinalBroadcast?.(hash);
     receipt = await publicClient.waitForTransactionReceipt({
       hash,
       pollingInterval: 200,

@@ -21,6 +21,7 @@ import { useFluentTokenUsdPrices } from "../hooks/useFluentTokenUsdPrices";
 import { formatAddress } from "../utils";
 import type { FluentWithdrawal, FluentWithdrawalVia } from "../widget/hooks/useFluentWithdrawal";
 import { sanitizeBridgeAmountInput, validateBridgeAmount } from "./amount";
+import { usePassportSubsidy } from "./passportSubsidy";
 import { formatFee, formatFeeUsd, Notice, StatusGlyph, TokenChip } from "./BridgeForm";
 import { BridgeTokenPicker, TokenPickerTrigger, type BridgeTokenOption } from "./BridgeTokenPicker";
 import {
@@ -329,8 +330,8 @@ export function BridgeWithdrawForm({
     amountIn: typedWei,
     sender,
     recipient,
-    enabled: viaOrder && orderRoute.available && state.phase === "idle",
-    paused: false,
+    enabled: viaOrder && orderRoute.available,
+    paused: state.phase !== "idle",
     direction: "withdrawal",
   });
   // The solver's own estimate once a quote carries one, the usual minute until then.
@@ -413,70 +414,6 @@ export function BridgeWithdrawForm({
   }, [network, token.symbol]);
   const { prices } = useFluentTokenUsdPrices(priceTokens);
 
-  if (state.phase !== "idle") {
-    return (
-      <WithdrawalStatusView
-        route={route}
-        withdrawal={withdrawal}
-        onOpenPortal={onOpenPortal}
-        onGoHome={onGoHome}
-      />
-    );
-  }
-
-  if (picking === "receive") {
-    return (
-      <BridgeTokenPicker
-        options={receiveTokens.map((option) => ({
-          symbol: option.symbol,
-          name: option.name,
-          caption:
-            option.symbol === token.symbol
-              ? `Arrives in ${ARRIVAL_TIME[isFastPath ? "fast-path" : "bridge"]}`
-              : `Arrives in ${orderArrival}`,
-        }))}
-        value={receiveToken.symbol}
-        chain="source"
-        networkName={ethereum.name}
-        onSelect={(next) => {
-          setReceive(next as BridgeTokenSymbol);
-          setPicking(false);
-        }}
-        onBack={() => setPicking(false)}
-      />
-    );
-  }
-
-  if (picking) {
-    // Tokens the network cannot bridge stay listed but disabled, with the reason, as on a
-    // Deposit.
-    const options: BridgeTokenOption[] = tokens.map((candidateToken) => ({
-      symbol: candidateToken.symbol,
-      name: candidateToken.name,
-      caption: candidateToken.unavailableReason,
-      disabled: !canWithdrawBridgeToken(route, candidateToken),
-    }));
-    return (
-      <BridgeTokenPicker
-        options={options}
-        value={symbol}
-        chain="destination"
-        networkName={fluent.name}
-        onSelect={(next) => {
-          // Another token invalidates the typed amount: the decimals differ, and so does "max".
-          if (next !== symbol) {
-            setSymbol(next as BridgeTokenSymbol);
-            setReceive(undefined);
-            setAmount("");
-            withdrawal.dropDraft();
-          }
-          setPicking(false);
-        }}
-        onBack={() => setPicking(false)}
-      />
-    );
-  }
-
   const ethSymbol = fluent.nativeCurrency.symbol;
   const senderName = senderIsWallet ? "this wallet" : "your Fluent account";
   // What the fee costs in the token, where the token pays it, and the most the press may sell.
@@ -548,7 +485,86 @@ export function BridgeWithdrawForm({
           : undefined;
   const shownError = validationError ?? orderError;
   const amountWei = shownError ? undefined : validated.wei;
+  const subsidy = usePassportSubsidy({
+    direction: "withdrawal",
+    source: fluent.id,
+    destination: ethereum.id,
+    sender,
+    recipient,
+    asset: isErc20 ? token.l2Address : "native",
+    amount: amountWei,
+    fee: viaOrder ? undefined : fee,
+    fast: isFastPath,
+    order,
+    compatible: token.decimals === receiveToken.decimals,
+    refreshFee: feeQuery.refetch,
+  });
+  if (state.phase !== "idle") {
+    return (
+      <WithdrawalStatusView
+        route={route}
+        withdrawal={withdrawal}
+        onOpenPortal={onOpenPortal}
+        onGoHome={onGoHome}
+      />
+    );
+  }
+
+  if (picking === "receive") {
+    return (
+      <BridgeTokenPicker
+        options={receiveTokens.map((option) => ({
+          symbol: option.symbol,
+          name: option.name,
+          caption:
+            option.symbol === token.symbol
+              ? `Arrives in ${ARRIVAL_TIME[isFastPath ? "fast-path" : "bridge"]}`
+              : `Arrives in ${orderArrival}`,
+        }))}
+        value={receiveToken.symbol}
+        chain="source"
+        networkName={ethereum.name}
+        onSelect={(next) => {
+          setReceive(next as BridgeTokenSymbol);
+          setPicking(false);
+        }}
+        onBack={() => setPicking(false)}
+      />
+    );
+  }
+
+  if (picking) {
+    // Tokens the network cannot bridge stay listed but disabled, with the reason, as on a
+    // Deposit.
+    const options: BridgeTokenOption[] = tokens.map((candidateToken) => ({
+      symbol: candidateToken.symbol,
+      name: candidateToken.name,
+      caption: candidateToken.unavailableReason,
+      disabled: !canWithdrawBridgeToken(route, candidateToken),
+    }));
+    return (
+      <BridgeTokenPicker
+        options={options}
+        value={symbol}
+        chain="destination"
+        networkName={fluent.name}
+        onSelect={(next) => {
+          // Another token invalidates the typed amount: the decimals differ, and so does "max".
+          if (next !== symbol) {
+            setSymbol(next as BridgeTokenSymbol);
+            setReceive(undefined);
+            setAmount("");
+            withdrawal.dropDraft();
+          }
+          setPicking(false);
+        }}
+        onBack={() => setPicking(false)}
+      />
+    );
+  }
+
   const canSubmit =
+    !subsidy.loading &&
     Boolean(sender && recipient) &&
     account.executionReady &&
     amountWei !== undefined &&
@@ -608,6 +624,7 @@ export function BridgeWithdrawForm({
       amountText: amount,
       recipient,
       feeBudget,
+      confirmSubsidy: subsidy.confirm,
       order: order ? { quote: order, delivered: receiveToken } : undefined,
     });
   };
@@ -790,6 +807,7 @@ export function BridgeWithdrawForm({
             `within ${orderMinutes === 1 ? "a minute" : `${orderMinutes} minutes`}.`}
         </span>
       ) : null}
+      {subsidy.details}
       {solverFeeNotice ? <Notice tone="hint">{solverFeeNotice}</Notice> : null}
 
       {state.error ? <span className="text-xs text-destructive">{state.error}</span> : null}

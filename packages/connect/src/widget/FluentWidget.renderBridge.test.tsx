@@ -80,7 +80,7 @@ describe("renderBridge in the render context", () => {
   it("renders the Bridge page inside the App's own element", async () => {
     render(
       <FluentWidget
-        config={CONFIG}
+        config={{ ...CONFIG, passportSubsidies: true }}
         mode="page"
         connectButton={false}
         renderPage={({ renderBridge }) => (
@@ -101,5 +101,9 @@ describe("renderBridge in the render context", () => {
     expect(modal.contains(scope)).toBe(true);
     // The account drawer stays closed: the App, not the drawer, holds the page.
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(modal).queryByText("Passport subsidy")).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/passport/"))).toBe(
+      false,
+    );
   });
 });

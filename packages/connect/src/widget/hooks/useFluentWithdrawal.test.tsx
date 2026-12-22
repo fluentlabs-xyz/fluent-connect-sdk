@@ -9,6 +9,7 @@
  * - `fetch`, carrying the JSON-RPC reads of Ethereum and Fluent as `viem@2.52.0`'s `http`
  *   transport sends them (FluxFlow's quoter through Multicall3's `aggregate3` among them), the
  *   bridge indexer's GET, and the order API's two reads, which match a sender by its exact text;
+ * - an External wallet client as viem@2.52.0 returns it, with one hash per transaction;
  * - the batch API the widget hands this hook, whose `execute` decides the send's fate.
  *
  * `Request` is Node's own, minus the `signal`: viem builds one beside each `fetch`, and Node 24's
@@ -25,6 +26,7 @@ import {
   padHex,
   type Hash,
   type Hex,
+  type WalletClient,
 } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -42,6 +44,8 @@ import type {
   FluentBatchOperationInput,
   FluentExecuteResult,
 } from "../batchOperation";
+import { getFluentChainForNetwork } from "../../core/network";
+import { useWidgetExecution } from "./useWidgetExecution";
 import { FluentReviewRejectedError } from "../reviewRejected";
 import {
   FLUENT_WITHDRAWAL_POLL_MS,
@@ -309,6 +313,119 @@ afterEach(() => {
 });
 
 describe("useFluentWithdrawal: the send", () => {
+  it.each([
+    { via: "bridge", receipt: "timeout" },
+    { via: "order", receipt: "timeout" },
+    { via: "order", receipt: "success" },
+  ])(
+    "reports the $via Withdrawal once before waiting for the External wallet receipt ($receipt)",
+    async ({ via, receipt }) => {
+      const approval = `0x${"dd".repeat(32)}`;
+      const events: string[] = [];
+      const network = fetchStub.getMockImplementation();
+      if (!network) throw new Error("Missing HTTP fixture");
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!init?.body) return network(input, init);
+        const { method, params, id } = JSON.parse(String(init.body));
+        if (method === "eth_getTransactionReceipt") {
+          const [hash] = params;
+          events.push(`receipt ${hash}`);
+          const result =
+            hash === approval || receipt === "success"
+              ? { status: "0x1", transactionHash: hash, logs: [] }
+              : null;
+          return Response.json({ jsonrpc: "2.0", id, result });
+        }
+        if (method === "eth_blockNumber")
+          return Response.json({ jsonrpc: "2.0", id, result: "0x1" });
+        if (method === "eth_getTransactionByHash")
+          return Response.json({ jsonrpc: "2.0", id, result: null });
+        return network(input, init);
+      });
+      // Only sendTransaction is used for this connected External wallet.
+      const walletClient = {
+        sendTransaction: async ({ to }: { to: Address }) =>
+          to === usdnr.l2Address ? approval : SENT_HASH,
+      } as unknown as WalletClient;
+      const view = renderHook(() => {
+        const widget = useWidgetExecution({
+          chain: getFluentChainForNetwork("mainnet"),
+          fluentAccountReady: false,
+          wallet: {
+            configured: true,
+            connected: true,
+            address: FLUENT_ID,
+            walletClient,
+            switchChain: async () => {},
+            open: vi.fn(),
+            disconnect: vi.fn(),
+          },
+          smartAccount: {
+            smartAccountReady: false,
+            kernel: null,
+            ensureExecutionReady: vi.fn(),
+            sendCalls: vi.fn(),
+          },
+          widgetAccount: {
+            type: "eoa",
+            connected: true,
+            address: FLUENT_ID,
+            executionReady: true,
+            executionStatus: "ready",
+            capabilities: { atomicBatch: false, erc20Gas: false },
+          },
+          defaultSigningMode: "prompt",
+          selectedGasPaymentToken: { symbol: "ETH", decimals: 18 },
+          confirmBatchOperation: vi.fn(),
+          confirmSignature: vi.fn(),
+          refreshBalances: vi.fn(),
+          track: vi.fn(),
+        });
+        return useFluentWithdrawal({
+          widget,
+          network: "mainnet",
+          gasSymbol: "ETH",
+          track: vi.fn(),
+          refreshBalances: vi.fn(),
+        });
+      });
+      await act(async () => {
+        const sent = view.result.current.send({
+          ...(via === "order"
+            ? {
+                token: usdnr,
+                amount: ORDER_QUOTE.amountIn,
+                amountText: "40",
+                order: { quote: ORDER_QUOTE, delivered: usdc },
+              }
+            : { token: eth, amount: parseEther("0.5"), amountText: "0.5" }),
+          recipient: WALLET,
+          confirmSubsidy: async () => (hash) => {
+            events.push(`report ${hash}`);
+          },
+        });
+        if (receipt === "timeout") await vi.advanceTimersByTimeAsync(120_001);
+        await sent;
+      });
+      if (receipt === "timeout") {
+        expect(view.result.current.state).toMatchObject({
+          phase: "idle",
+          error: expect.stringMatching(/timed out/i),
+        });
+      } else {
+        expect(view.result.current.state).toMatchObject({
+          phase: "relaying",
+          withdrawal: { hash: SENT_HASH },
+        });
+      }
+      expect(events).toEqual([
+        ...(via === "order" ? [`receipt ${approval}`] : []),
+        `report ${SENT_HASH}`,
+        `receipt ${SENT_HASH}`,
+      ]);
+    },
+  );
+
   it("sends one Batch operation carrying the fee read from Fluent at the press", async () => {
     const { view, created } = mount();
 

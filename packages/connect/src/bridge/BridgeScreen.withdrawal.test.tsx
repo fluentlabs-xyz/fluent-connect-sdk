@@ -11,7 +11,7 @@
  * - the wallet, `mock` of `@wagmi/core@2.22.1`, connected on Ethereum;
  * - `fetch`, carrying Fluent's JSON-RPC for the fee and the quoter read at the press, as
  *   `viem@2.52.0`'s `http` transport sends it, the order API's `POST /quote` for USDnr leaving
- *   Fluent, and answering the price reads and the Order deposit probe;
+ *   Fluent, Passport subsidy requests, and answering the price reads and the Order deposit probe;
  * - the batch API the widget hands `useFluentWithdrawal`, recording each operation.
  *
  * `Request` is Node's own, minus the `signal`: viem builds one beside each `fetch`, and Node 24's
@@ -50,6 +50,7 @@ import type {
   FluentBatchOperationInput,
 } from "../widget/batchOperation";
 import { useFluentWithdrawal } from "../widget/hooks/useFluentWithdrawal";
+import { PassportSession } from "./passportSubsidy";
 import { BridgeScreen } from "./BridgeScreen";
 import { getFluentBridgeRoute, type FluentBridgeRoute } from "./route";
 
@@ -265,6 +266,7 @@ function Page({
  * `WagmiProvider` drops the connections a config holds when it mounts without reconnecting.
  */
 async function renderPage({
+  passport = false,
   account = { address: FLUENT_ID, type: "smart" as const },
   code = "0x" as Hex,
   ethBalance = parseEther("1"),
@@ -272,6 +274,7 @@ async function renderPage({
   offerWithdrawal = true,
   gasSymbol = "ETH",
 }: {
+  passport?: boolean;
   account?: { address: Address; type: "smart" | "eoa" };
   code?: Hex;
   ethBalance?: bigint;
@@ -287,7 +290,19 @@ async function renderPage({
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <Page widget={stub.widget} offerWithdrawal={offerWithdrawal} gasSymbol={gasSymbol} />
+        <PassportSession.Provider
+          value={
+            passport
+              ? {
+                  subject: account.address,
+                  api: "https://service.test",
+                  getAuthToken: async () => "session",
+                }
+              : undefined
+          }
+        >
+          <Page widget={stub.widget} offerWithdrawal={offerWithdrawal} gasSymbol={gasSymbol} />
+        </PassportSession.Provider>
       </QueryClientProvider>
     </WagmiProvider>,
   );
@@ -321,7 +336,24 @@ class SignalFreeRequest extends Request {
   }
 }
 
+const eligible = {
+  eligible: true,
+  quote_id: "q1",
+  expires_at: "2027-01-15T12:01:00Z",
+  policy_version: 3,
+  original_fee_usd_cents: 500,
+  covered_usd_cents: 400,
+  user_fee_usd_cents: 100,
+  remaining: 1,
+  resets_at: "2027-02-01T00:00:00Z",
+  mode: "reimbursement",
+  reason: null,
+};
+let reason: string | undefined;
+let conflict = false;
 beforeEach(() => {
+  conflict = false;
+  reason = undefined;
   tokenBalance = TOKEN_BALANCE;
   solverFeeOf = () => SOLVER_FEE;
   fillSeconds = 60;
@@ -329,6 +361,22 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/subsidies/quote"))
+        return Response.json(
+          reason
+            ? { eligible: false, reason, remaining: 0, resets_at: eligible.resets_at }
+            : eligible,
+        );
+      if (String(input).endsWith("/subsidies/confirm"))
+        return conflict
+          ? Response.json({ reason: "requote_required" }, { status: 409 })
+          : Response.json({
+              authorization_id: "a1",
+              remaining: 0,
+              expires_at: "2027-01-15T12:02:00Z",
+            });
+      if (String(input).endsWith("/subsidies/submissions"))
+        return Response.json({ status: "pending" }, { status: 202 });
       if (String(input).endsWith("/api/m0/quote") && typeof init?.body === "string") {
         return orderQuote(JSON.parse(init.body) as OrderQuoteRequest);
       }
@@ -355,6 +403,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -363,6 +412,143 @@ afterEach(() => {
 afterAll(rainbowKitResizeSettled);
 
 describe("BridgeScreen with a Withdrawal held above it", () => {
+  it.each(["quota_exhausted", "unsupported_route", "disabled"])(
+    "offers ordinary pricing when Passport replies %s",
+    async (value) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+      reason = value;
+      await renderPage({ passport: true });
+      fireEvent.change(openWithdrawOf("ETH"), { target: { value: "0.5" } });
+      expect(await screen.findByText(/Standard fee applies/)).toBeTruthy();
+      expect(screen.getByText(/0 monthly uses left/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw to Ethereum" }));
+      expect(await screen.findByText("Funds on the way")).toBeTruthy();
+      expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/confirm"))).toBe(
+        false,
+      );
+    },
+  );
+  it("ignores an eligible quote that arrives after the amount changes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+    const network = vi.mocked(fetch).getMockImplementation();
+    if (!network) throw new Error("Missing HTTP fixture");
+    let deliver: ((value: Response) => void) | undefined;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url).endsWith("/subsidies/quote") && !deliver)
+        return new Promise<Response>((resolve) => {
+          deliver = resolve;
+        });
+      return network(url, init);
+    });
+    await renderPage({ passport: true });
+    const input = openWithdrawOf("ETH");
+    fireEvent.change(input, { target: { value: "0.5" } });
+    await vi.waitFor(() => expect(deliver).toBeDefined());
+    reason = "quota_exhausted";
+    fireEvent.change(input, { target: { value: "0.4" } });
+    await screen.findByText(/Monthly allowance used/);
+    await act(async () => deliver?.(Response.json(eligible)));
+    expect(screen.queryByText(/Projected reimbursement/)).toBeNull();
+    expect(screen.getByText(/Monthly allowance used/)).toBeTruthy();
+  });
+  it("requires a second press at the standard fee when confirmation is unavailable", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+    await renderPage({ passport: true });
+    fireEvent.change(openWithdrawOf("ETH"), { target: { value: "0.5" } });
+    await screen.findByText(/Estimated net fee/);
+    const network = vi.mocked(fetch).getMockImplementation();
+    if (!network) throw new Error("Missing HTTP fixture");
+    vi.mocked(fetch).mockImplementation((url, init) =>
+      String(url).endsWith("/confirm")
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : network(url, init),
+    );
+    const submit = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw to Ethereum" }));
+    submit();
+    expect(await screen.findByText(/Standard fee applies/)).toBeTruthy();
+    expect(screen.queryByText("Funds on the way")).toBeNull();
+    submit();
+    expect(await screen.findByText("Funds on the way")).toBeTruthy();
+  });
+  it("pauses a stale Passport withdrawal until the user accepts the refreshed fee", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+    const { created } = await renderPage({ passport: true });
+    fireEvent.change(openWithdrawOf("ETH"), { target: { value: "0.5" } });
+    expect(await screen.findByText(/Estimated net fee \$1.00/)).toBeTruthy();
+    expect(screen.getByText("Upfront fee $5.00")).toBeTruthy();
+    expect(screen.getByText("Projected reimbursement $4.00")).toBeTruthy();
+    const submit = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw to Ethereum" }));
+    conflict = true;
+    submit();
+    expect(await screen.findByText(/Terms updated/)).toBeTruthy();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/submissions"))).toBe(
+      false,
+    );
+    conflict = false;
+    submit();
+    expect(await screen.findByText("Funds on the way")).toBeTruthy();
+    expect(created.at(-1)?.calls).toMatchObject([{ value: parseEther("0.5") + FEE }]);
+    const reports = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).endsWith("/submissions"));
+    const confirmations = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).endsWith("/confirm"))
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(confirmations).toHaveLength(2);
+    expect(confirmations[0]).toMatchObject({
+      operation_id: expect.any(String),
+      direction: "withdrawal",
+      fee_atomic: FEE.toString(),
+      sender: FLUENT_ID,
+      recipient: WALLET,
+    });
+    expect(confirmations[1]).toEqual(confirmations[0]);
+    expect(reports).toHaveLength(1);
+    expect(JSON.parse(String(reports[0]?.[1]?.body))).toMatchObject({
+      authorization_id: "a1",
+      tx_hash: SENT_HASH,
+    });
+  });
+  it("quotes the remaining allowance and confirms a new operation for an identical Withdrawal", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+    const network = vi.mocked(fetch).getMockImplementation();
+    if (!network) throw new Error("Missing HTTP fixture");
+    let quotes = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/subsidies/quote")) {
+        quotes++;
+        return Response.json({ ...eligible, quote_id: `q${quotes}`, remaining: 3 - quotes });
+      }
+      return network(url, init);
+    });
+    await renderPage({ passport: true });
+    fireEvent.change(openWithdrawOf("ETH"), { target: { value: "0.5" } });
+    const submit = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Withdraw to Ethereum" }));
+    await screen.findByText(/2 monthly uses left/);
+    submit();
+    fireEvent.click(await screen.findByRole("button", { name: "Make another withdrawal" }));
+    await screen.findByText(/1 monthly use left/);
+    expect(screen.queryByText(/Terms updated/)).toBeNull();
+    submit();
+    await screen.findByText("Funds on the way");
+    const confirmations = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).endsWith("/confirm"))
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(confirmations.map((body) => body.quote_id)).toEqual(["q1", "q2"]);
+    expect(confirmations[1].operation_id).toEqual(expect.any(String));
+    expect(confirmations[1].operation_id).not.toBe(confirmations[0].operation_id);
+  });
+
   it("opens on the Deposit and switches to the Withdrawal form", async () => {
     await renderPage();
 
@@ -429,7 +615,9 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
   }
 
   it("pays the bridge fee out of the BLEND a Fluent ID withdraws when its ETH falls short", async () => {
-    const { created } = await renderPage({ ethBalance: parseEther("0.0001") });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+    const { created } = await renderPage({ passport: true, ethBalance: parseEther("0.0001") });
     const input = await openBlend();
 
     // At 0.00002 ETH a BLEND the fee costs 6.246227 BLEND.
@@ -459,6 +647,9 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
       contracts.erc20Gateway,
     ]);
     expect(created[0]?.calls[2]?.value).toBe(FEE);
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/confirm"))).toBe(
+      true,
+    );
   });
 
   it("refuses more BLEND than the account holds once the fee's budget is kept", async () => {
@@ -537,7 +728,7 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
 
   it("pays a USDnr Withdrawal out as USDC through the order the service quoted", async () => {
     // No ETH at all: the solver keeps its fee out of the amount, and the bridge is paid nothing.
-    const { created } = await renderPage({ ethBalance: 0n });
+    const { created } = await renderPage({ passport: true, ethBalance: 0n });
     const input = await openUsdnr();
     expect(screen.getByRole("button", { name: "Token to receive" }).textContent).toContain("USDC");
 
@@ -545,6 +736,7 @@ describe("BridgeScreen with a Withdrawal held above it", () => {
 
     expect(await screen.findByText("5 USDnr", undefined, { timeout: 3_000 })).toBeTruthy();
     expect(screen.getByText("Solver fee")).toBeTruthy();
+    expect(screen.queryByText("Passport subsidy")).toBeNull();
     expect(screen.getByText("about a minute")).toBeTruthy();
     expect(
       screen.getByText(

@@ -40,6 +40,7 @@ import {
 } from "./abi";
 import { sanitizeBridgeAmountInput, validateBridgeAmount } from "./amount";
 import { describeDepositError } from "./depositError";
+import { usePassportSubsidy } from "./passportSubsidy";
 import { readFastPathFeeWei } from "./fastPathFee";
 import {
   estimateOrderDepositGas,
@@ -109,6 +110,7 @@ export type BridgeDepositForm = {
 };
 
 export type UseBridgeDeposit = {
+  subsidy: ReturnType<typeof usePassportSubsidy>;
   /** What the user is paying with. */
   token: BridgeToken;
   /** The Delivered token: differs from `token` on a `swap` route. */
@@ -471,7 +473,11 @@ export function useBridgeDeposit({
   });
 
   // The message fee prices the canonical bridge — ETH and pegged ERC-20s alike.
-  const { data: messageFee, isPending: messageFeeLoading } = useReadContract({
+  const {
+    data: messageFee,
+    isPending: messageFeeLoading,
+    refetch: refreshMessageFee,
+  } = useReadContract({
     address: route.bridge,
     abi: fluentBridgeFeeAbi,
     functionName: "getSentMessageFee",
@@ -608,6 +614,20 @@ export function useBridgeDeposit({
           : undefined)));
   const amountWei = validationError ? undefined : validated.wei;
 
+  const subsidy = usePassportSubsidy({
+    direction: "inbound",
+    source: route.source.id,
+    destination: route.destination.id,
+    sender: address,
+    recipient,
+    asset: token.route === "native" ? "native" : token.l1Address,
+    amount: viaFacility || routeChecking ? undefined : amountWei,
+    fee: isOrder ? undefined : fee,
+    fast: deliveredToken.route === "fast-path",
+    order: isOrder ? orderQuote.quote : undefined,
+    compatible: token.decimals === deliveredToken.decimals,
+    refreshFee: deliveredToken.route === "fast-path" ? fastPathFee.refetch : refreshMessageFee,
+  });
   // The approval an Order deposit's quote starts with, when it has one.
   const orderApproval = useMemo(() => {
     const payloads = orderQuote.quote?.payloads ?? [];
@@ -904,6 +924,7 @@ export function useBridgeDeposit({
           // would read the balance, so the reading arrival is measured against is taken here.
           relayBaseline.current = await readDestinationBalance(recipient).catch(() => undefined);
 
+          let report: ((hash: Hash) => void) | undefined;
           const hash = await sendOrderDeposit({
             quote,
             account: address,
@@ -916,14 +937,19 @@ export function useBridgeDeposit({
                   args: [owner, spender],
                 }),
               // Naming the account makes the wallet refuse if another one is connected by now.
-              sendTransaction: (payload) =>
-                sendTransactionAsync({
+              sendTransaction: async (payload) => {
+                if (subsidy.confirm && payload === quote.payloads.at(-1)) {
+                  report = await subsidy.confirm(subsidy.fee ?? 0n);
+                  if (!report) throw new Error("Review the updated Passport fee and try again.");
+                }
+                return sendTransactionAsync({
                   account: address,
                   chainId: route.source.id,
                   to: payload.to,
                   data: payload.data,
                   value: payload.value,
-                }),
+                });
+              },
               waitForReceipt: async (pending) =>
                 (await publicClient.waitForTransactionReceipt({ hash: pending })).status,
             },
@@ -938,6 +964,7 @@ export function useBridgeDeposit({
               })),
           });
 
+          report?.(hash);
           if (
             onSubmittedRef.current?.({
               hash,
@@ -1043,13 +1070,32 @@ export function useBridgeDeposit({
             stepLabel: "Confirm the deposit in your wallet",
           }));
 
+        let report: ((hash: Hash) => void) | undefined;
+        const authorize = async () => {
+          if (!subsidy.confirm) return;
+          let finalFee = fee;
+          if (subsidy.discounted) {
+            finalFee =
+              bridgeToken.route === "fast-path" && route.fastPathPortal
+                ? await readFastPathFeeWei(publicClient, route.fastPathPortal, route.destination.id)
+                : await publicClient.readContract({
+                    address: route.bridge,
+                    abi: fluentBridgeFeeAbi,
+                    functionName: "getSentMessageFee",
+                  });
+          }
+          report = await subsidy.confirm(finalFee);
+          if (!report) throw new Error("Review the updated Passport fee and try again.");
+        };
         let hash: Hash;
         if (bridgeToken.route === "native") {
+          await authorize();
           confirming();
           hash = await writeContractAsync({
             address: route.nativeGateway,
             abi: nativeGatewayAbi,
             functionName: "sendNativeTokens",
+            account: address,
             args: [recipient],
             value: bridgeAmount + fee,
             chainId: route.source.id,
@@ -1065,6 +1111,7 @@ export function useBridgeDeposit({
             throw new Error(`${bridgeToken.symbol} has no Fluent token address on this network`);
           }
           await ensureAllowance(l1Address, bridgeSpender, bridgeAmount, bridgeToken.symbol);
+          await authorize();
           confirming();
           // Without an `l2Address` the token is on the canonical route, as checked above.
           hash = !l2Address
@@ -1072,6 +1119,7 @@ export function useBridgeDeposit({
                 address: bridgeSpender,
                 abi: erc20GatewayAbi,
                 functionName: "sendTokens",
+                account: address,
                 args: [l1Address, recipient, bridgeAmount],
                 value: fee,
                 chainId: route.source.id,
@@ -1082,6 +1130,7 @@ export function useBridgeDeposit({
                 address: bridgeSpender,
                 abi: fastPathPortalAbi,
                 functionName: "sendToken",
+                account: address,
                 args: [
                   bridgeAmount,
                   l1Address,
@@ -1096,6 +1145,7 @@ export function useBridgeDeposit({
               });
         }
 
+        report?.(hash);
         if (
           onSubmittedRef.current?.({
             hash,
@@ -1125,6 +1175,7 @@ export function useBridgeDeposit({
     fee,
     isOrder,
     isSwap,
+    subsidy,
     orderQuote.quote,
     publicClient,
     readDestinationBalance,
@@ -1326,6 +1377,7 @@ export function useBridgeDeposit({
   }, [state.phase]);
 
   return {
+    subsidy,
     token,
     deliveredToken,
     connected: isConnected,

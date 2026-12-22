@@ -145,6 +145,8 @@ export type AuthTokenRequestOptions = {
    * External wallet a second signature prompt.
    */
   fresh?: boolean;
+  /** Background previews can renew a Service session but cannot ask a wallet to sign in. */
+  silentWallet?: boolean;
 };
 
 /**
@@ -354,6 +356,8 @@ export async function requestAuthToken(
           : identityToken,
       });
     } else {
+      if (options.silentWallet)
+        throw new FluentAuthError("not_connected", "No active External wallet session.");
       if (!walletClient) {
         throw new FluentAuthError("not_connected", "External wallet has no signer.");
       }

@@ -18,7 +18,7 @@
  * - the source chain's public client, a `viem@2.52.0` `PublicClient` answering the fast-path fee
  *   quote, the allowance read and the wallet's code;
  * - `@rainbow-me/rainbowkit@2.2.8`'s `useConnectModal`, with no modal to open;
- * - `fetch`, standing for every RPC endpoint and the bridge indexer: it answers nothing, except
+ * - `fetch`, standing for every RPC endpoint and the bridge indexer, plus the Passport subsidy API. RPC answers only
  *   in the test that follows a Deposit, where Fluent's endpoint answers the balance reads.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -35,6 +35,7 @@ import {
 } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PassportSession } from "./passportSubsidy";
 import { getFluentBridgeRoute } from "./route";
 import { getBridgeToken } from "./tokens";
 import { useBridgeDeposit } from "./useBridgeDeposit";
@@ -77,10 +78,15 @@ const recipient: Address = "0x1ccF23916C572379630b067e9a0CbBddb56C5e72";
 const hash: Hash = `0x${"4".repeat(64)}`;
 
 // `null` for no Fluent ID: `undefined` would take the default.
-function mount(token = usdnr, fluentId: Address | null = recipient) {
+function mount(token = usdnr, fluentId: Address | null = recipient, passport = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const session = passport
+    ? { subject: recipient, api: "https://service.test", getAuthToken: async () => "session" }
+    : undefined;
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      <PassportSession.Provider value={session}>{children}</PassportSession.Provider>
+    </QueryClientProvider>
   );
   const view = renderHook(
     (props: { fluentId: Address | null }) =>
@@ -349,4 +355,91 @@ describe("useBridgeDeposit with no Fluent ID to credit", () => {
     expect(result.current.walletRecipientProblem).toBeUndefined();
     expect(client.getCode).not.toHaveBeenCalled();
   });
+});
+
+describe("Passport on a Fast Path Deposit", () => {
+  it.each(["sent", "rejected", "changed"])(
+    "keeps the portal fee and reports only a broadcast when the transfer is %s",
+    async (outcome) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+      fakes.address = sender;
+      const client = publicClientWithCode(async () => undefined);
+      fakes.publicClient = client;
+      const calls: { path: string; body: Record<string, unknown> }[] = [];
+      let attempts = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+          const path = String(url).split("/subsidies/")[1];
+          if (!path) return Response.json({});
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          if (path === "quote")
+            return Response.json({
+              eligible: true,
+              quote_id: "q1",
+              expires_at: "2027-01-15T12:01:00Z",
+              policy_version: 3,
+              original_fee_usd_cents: 500,
+              covered_usd_cents: 500,
+              user_fee_usd_cents: 0,
+              remaining: 1,
+              resets_at: "2027-02-01T00:00:00Z",
+              mode: "reimbursement",
+              reason: null,
+            });
+          if (path === "confirm")
+            return Response.json({
+              authorization_id: "a1",
+              remaining: 0,
+              expires_at: "2027-01-15T12:02:00Z",
+            });
+          return Response.json({ status: "pending" }, { status: ++attempts === 1 ? 503 : 202 });
+        }),
+      );
+      const { result } = mount(usdnr, recipient, true);
+      act(() => result.current.form.setAmount("1"));
+      await waitFor(() => expect(result.current.subsidy.discounted).toBe(true));
+      const fee = result.current.fee;
+      expect(calls[0]?.body).toMatchObject({
+        route: "fast_path",
+        direction: "inbound",
+        sender,
+        recipient,
+        fee_atomic: String(fee),
+      });
+      if (outcome === "changed") vi.mocked(client.readContract).mockResolvedValue(10n ** 18n);
+      if (outcome === "rejected")
+        vi.mocked(fakes.writeContractAsync).mockRejectedValueOnce(
+          Object.assign(new Error("User rejected the request."), { code: 4001 }),
+        );
+      vi.useRealTimers();
+      vi.useFakeTimers({ now: new Date("2027-01-15T12:00:00Z") });
+      await act(async () => {
+        result.current.submit();
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      if (outcome === "changed") {
+        expect(fakes.writeContractAsync).not.toHaveBeenCalled();
+        expect(calls.some((c) => c.path === "confirm")).toBe(false);
+        return;
+      }
+      expect(fakes.writeContractAsync).toHaveBeenCalledTimes(1);
+      expect(fakes.writeContractAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ functionName: "sendToken", value: fee }),
+      );
+      expect(calls[1]?.body).toMatchObject({ ...calls[0]?.body, quote_id: "q1" });
+      const reports = calls.filter((c) => c.path === "submissions");
+      expect(reports).toHaveLength(outcome === "sent" ? 2 : 0);
+      if (outcome === "sent") {
+        expect(reports[0]?.body).toEqual({
+          operation_id: calls[1]?.body.operation_id,
+          authorization_id: "a1",
+          tx_hash: hash,
+        });
+        expect(reports[1]).toEqual(reports[0]);
+      }
+    },
+  );
 });

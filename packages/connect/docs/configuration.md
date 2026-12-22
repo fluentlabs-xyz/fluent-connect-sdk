@@ -284,3 +284,31 @@ export function App() {
   );
 }
 ```
+
+## Passport subsidies
+
+`passportSubsidies` defaults to `false`. Set it to `true` only for an App authorized by
+the Passport service on the selected Network. The widget uses the connected Widget account's
+Auth token. The service determines eligibility. Without a session or a usable quote, the
+ordinary fee applies.
+
+The Bridge page shows the upfront fee, projected reimbursement, estimated net fee and
+monthly allowance. Gas is separate. A Deposit or Withdrawal still funds the full route fee,
+including when a token pays for the ETH through a swap. An Order deposit or Order withdrawal
+requires matching token units and a provider quote reference. A separate conversion through
+the swap facility uses ordinary pricing.
+
+Changed terms require another press. Each new transfer gets a fresh quote, even when the
+amount stays the same. For an External wallet Withdrawal, the widget reports the final
+transaction hash as soon as the wallet returns it, before waiting for its receipt. For a
+Fluent ID Withdrawal, the transaction hash is available on inclusion.
+
+The widget retries a failed report three times with the original operation ID while the
+page remains open. A pending report does not guarantee reimbursement. The service verifies
+the transfer and settles it independently.
+
+Standalone Wallet can pin the published `@fluent.xyz/connect` release containing this option,
+keep the existing `ctx.renderBridge(onClose)` in its modal and enable the option behind its
+Passport rollout flag after service verification. For local checks intercept HTTP in tests.
+Before enabling funded routes, compare the user's actual cost, reimbursement and remaining
+uses with the quote and service settlement.

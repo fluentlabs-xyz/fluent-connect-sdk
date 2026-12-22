@@ -1236,6 +1236,7 @@ export function BridgeForm({
         </div>
       </TooltipProvider>
 
+      {bridge.subsidy.details}
       {feeNotice ? <Notice tone={feeNotice.tone}>{feeNotice.text}</Notice> : null}
       {/* Warned, not stopped: a wallet may pay gas with a token where its ETH falls short. */}
       {bridge.gasFeeShort && bridge.ethBalance !== undefined ? (
@@ -1335,7 +1336,9 @@ export function BridgeForm({
               // A Two-step deposit waits for its swap to be priced: the person
               // asked for the other token, and a deposit that cannot deliver it
               // is not the deposit they asked for.
-              disabled={!form.canSubmit || swapUnpriced || !unverifiedChecked}
+              disabled={
+                bridge.subsidy.loading || !form.canSubmit || swapUnpriced || !unverifiedChecked
+              }
               onClick={bridge.submit}
             >
               {bridge.connecting ? (
