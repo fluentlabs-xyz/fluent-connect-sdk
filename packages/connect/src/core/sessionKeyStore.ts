@@ -6,8 +6,8 @@ import { FluentAuthError } from "./authToken";
  * handing the private key to a script.
  *
  * Each key sits in a slot named by its App and chain (`sessionKeySlot`): the current key of the
- * App's session, bound to its `account`, or the pending key of one login attempt, so a login that
- * starts never replaces the key of the session still in use. A write counts only once its
+ * App's session, bound to its `account`, or the pending key of one login attempt or one consent
+ * request, so a login or a consent that starts never replaces the key of the session still in use. A write counts only once its
  * transaction has completed: a request that succeeded inside a transaction that then aborted
  * persisted nothing.
  */
@@ -16,13 +16,13 @@ export type FluentSessionKey = {
   publicKey: CryptoKey;
   /** The public key as the uncompressed point, `0x04…`, 65 bytes. */
   pubkey: `0x${string}`;
-  /** The App account the key is bound to; absent on the pending key of a login attempt. */
+  /** The App account the key is bound to; absent on a pending key. */
   account?: string;
 };
 
 /**
  * Returns the slot of the App's current session key on `chainId`, or with `attemptId` the slot
- * of that login attempt's pending key. Every slot of one App and chain shares one prefix.
+ * of that login attempt's or consent request's pending key. Every slot of one App and chain shares one prefix.
  */
 export function sessionKeySlot(appId: string, chainId: number, attemptId?: string): string {
   return `${appId}/${chainId}/${attemptId === undefined ? "current" : `pending/${attemptId}`}`;

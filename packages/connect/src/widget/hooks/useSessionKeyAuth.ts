@@ -28,6 +28,7 @@ import { fetchSessionGrant, readSessionGrant, storeSessionGrant } from "../../co
 import {
   fetchAppSessionMetadata,
   isSessionGrantReadyForChain,
+  readActiveRevision,
   readActiveSessionRules,
 } from "../../core/sessionGrantManifest";
 import {
@@ -37,6 +38,7 @@ import {
   verifySessionGrant,
 } from "../../core/sessionGrantPolicy";
 import {
+  adoptSessionKey,
   completeWalletLogin,
   endAppSession,
   ensureSessionKey,
@@ -188,13 +190,6 @@ function notConnected(): FluentAuthError {
   return new FluentAuthError("not_connected", "The App account is not connected.");
 }
 
-function grantNotKept(): FluentAuthError {
-  return new FluentAuthError(
-    "unsupported_host",
-    "This browser cannot keep the Session grant: localStorage refuses the write.",
-  );
-}
-
 /** The error a consent request that settled without a kept grant ends its callers with. */
 function consentError(outcome: SessionConsentOutcome): FluentAuthError {
   if (outcome.kind === "refused") {
@@ -221,8 +216,12 @@ function consentError(outcome: SessionConsentOutcome): FluentAuthError {
   return consentRequired();
 }
 
-/** One rendering of a consent scope: leaving a scope and coming back to it starts another one. */
-type ScopeGeneration = { scope: string };
+/**
+ * One rendering of a consent scope and the session key it acts with: leaving a scope and coming
+ * back to it starts another one, and so does a key this hook did not put in place. A consent that
+ * keeps a grant for a new key moves `pubkey` to it, so the generation outlives its own rotation.
+ */
+type ScopeGeneration = { scope: string; pubkey: string };
 
 /** The consent request of one scope generation and session epoch, which its callers share. */
 type PendingConsent = {
@@ -282,9 +281,11 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   const [pubkey, setPubkey] = useState<string | undefined>(undefined);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [durable, setDurable] = useState<boolean | null>(null);
-  const [rules, setRules] = useState<{ key: string; rules: SessionGrantRule[] | null } | null>(
-    null,
-  );
+  const [rules, setRules] = useState<{
+    key: string;
+    rules: SessionGrantRule[] | null;
+    revision: number | null;
+  } | null>(null);
   const consent = useRef<PendingConsent | null>(null);
   /** The "Click to continue" notice of a blocked window, while it is offered. */
   const blockedNotice = useRef<string | null>(null);
@@ -354,13 +355,18 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     let live = true;
     void fetchAppSessionMetadata({ publicApiUrl, appId, chainId }).then((metadata) => {
       if (live)
-        setRules({ key: rulesKey, rules: readActiveSessionRules(metadata, appId, chainId) });
+        setRules({
+          key: rulesKey,
+          rules: readActiveSessionRules(metadata, appId, chainId),
+          revision: readActiveRevision(metadata, appId, chainId),
+        });
     });
     return () => {
       live = false;
     };
   }, [appId, chainId, publicApiUrl, rulesKey, connected]);
   const activeRules = rules?.key === rulesKey ? rules.rules : null;
+  const activeRevision = rules?.key === rulesKey ? rules.revision : null;
 
   const walletOrigin = useMemo(() => {
     try {
@@ -374,19 +380,29 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   // account and key) nor this widget.
   const consentScope =
     appId && connected && pubkey
-      ? `${appId}:${chainId}:${publicApiUrl}:${walletOrigin}:${connected}:${pubkey}`
+      ? `${appId}:${chainId}:${publicApiUrl}:${walletOrigin}:${connected}`
       : null;
+  const endScope = useCallback(() => {
+    activeScope.current = null;
+    consent.current?.request.invalidate();
+    consent.current = null;
+    if (blockedNotice.current) toast.close(blockedNotice.current);
+    blockedNotice.current = null;
+  }, []);
   useEffect(() => {
-    if (!consentScope) return;
-    activeScope.current = { scope: consentScope };
-    return () => {
-      activeScope.current = null;
-      consent.current?.request.invalidate();
-      consent.current = null;
-      if (blockedNotice.current) toast.close(blockedNotice.current);
-      blockedNotice.current = null;
-    };
-  }, [consentScope]);
+    const generation = activeScope.current;
+    // A key this hook's own consent put in place has already moved the generation to it.
+    if (
+      consentScope &&
+      pubkey &&
+      generation?.scope === consentScope &&
+      generation.pubkey === pubkey
+    )
+      return;
+    endScope();
+    if (consentScope && pubkey) activeScope.current = { scope: consentScope, pubkey };
+  }, [consentScope, pubkey, endScope]);
+  useEffect(() => endScope, [endScope]);
 
   // A Session grant whose window return was lost is read back from the service, verified, and
   // kept only while the session still names the same account and key and the browser holds the key.
@@ -500,21 +516,42 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
 
   /**
    * Whether the session `generation` and `epoch` were captured in is still the one rendered and
-   * stored: the same App, chain, service, wallet, account and key, never left meanwhile.
+   * stored: the same App, chain, service, wallet, account and the generation's key, never left
+   * meanwhile.
    */
   const stillCurrent = useCallback(
     (generation: ScopeGeneration | null, epoch: string) =>
       Boolean(
         appId &&
           connected &&
-          pubkey &&
           generation &&
           generation.scope === consentScope &&
           activeScope.current === generation &&
           sessionEpoch(appId, chainId) === epoch &&
-          sessionStillNames(appId, chainId, connected, pubkey),
+          sessionStillNames(appId, chainId, connected, generation.pubkey),
       ),
-    [appId, chainId, connected, pubkey, consentScope],
+    [appId, chainId, connected, consentScope],
+  );
+
+  /**
+   * The Session grant kept for the session key `key`, while it is valid and of the App's active
+   * revision once that is known; a grant of another revision asks for consent again, as an expired
+   * one does.
+   */
+  const readyGrant = useCallback(
+    (key: string | undefined) => {
+      if (!appId || !connected || !key) return null;
+      const grant = readSessionGrant({
+        appId,
+        account: connected,
+        chainId,
+        pubkey: key,
+        now: nowSeconds(),
+      });
+      // Before the App's metadata is read, execution checks the revision itself.
+      return grant && (activeRevision === null || grant.revision === activeRevision) ? grant : null;
+    },
+    [appId, chainId, connected, activeRevision],
   );
 
   /**
@@ -543,31 +580,41 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       if (calls && !sessionRulesCover(activeRules, connected, calls)) {
         return Promise.reject(outOfPolicy());
       }
-      if (readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() })) {
-        return Promise.resolve();
-      }
+      if (readyGrant(generation.pubkey)) return Promise.resolve();
       const open = consent.current;
       if (open && open.generation === generation && open.epoch === epoch) return open.kept;
 
-      const request: SessionConsentRequest = {
-        app_id: appId,
-        chain_id: chainId,
-        account: connected,
-        session_pubkey: { x: `0x${pubkey.slice(4, 68)}`, y: `0x${pubkey.slice(68)}` },
-      };
       const ask = (): Promise<void> => {
         consent.current?.request.invalidate();
+        // Each consent asks for a key no grant was ever given to: the service grants a key once.
+        // It waits in a pending slot until its grant is kept, so the session keeps its current key.
+        const pending = sessionKeySlot(appId, chainId, crypto.randomUUID());
+        const created = createSessionKey(pending);
         let verified: SessionGrant | null = null;
+        let failure: unknown = null;
+        let adopted = false;
+        // Sent once the key exists; the window itself opens now, inside the click.
+        const request = created.then(
+          ({ pubkey: key }): SessionConsentRequest => ({
+            app_id: appId,
+            chain_id: chainId,
+            account: connected,
+            session_pubkey: { x: `0x${key.slice(4, 68)}`, y: `0x${key.slice(68)}` },
+          }),
+        );
+        // Its failure is the key's, handled below; a blocked window never reads it.
+        request.catch(() => {});
         const opened = openSessionConsent({
           walletOrigin,
           request,
           accept: async (raw) => {
+            const { pubkey: key } = await created;
             const grant = await verifySessionGrant(raw, {
               appId,
               appOrigin: window.location.origin,
               chainId,
               account: connected,
-              pubkey,
+              pubkey: key,
               now: nowSeconds(),
             });
             if (!grant) {
@@ -579,18 +626,53 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
             return true;
           },
         });
+        // A key the browser cannot keep leaves the window nothing to ask for.
+        created.catch((error: unknown) => {
+          failure = error;
+          opened.invalidate();
+        });
         const kept = opened.outcome
-          .then((outcome) => {
-            if (outcome.kind === "granted" && verified && isCurrent()) {
-              if (!storeSessionGrant(verified)) throw grantNotKept();
+          .then(async (outcome) => {
+            const grant = verified;
+            if (outcome.kind === "granted" && grant && isCurrent()) {
+              const { pubkey: key } = await created;
+              const replaces = generation.pubkey;
+              // Moved before the stored session names the new key, so this generation stays the
+              // current one through its own rotation.
+              generation.pubkey = key.toLowerCase();
+              try {
+                adopted = await adoptSessionKey({
+                  appId,
+                  chainId,
+                  epoch,
+                  replaces,
+                  pending,
+                  grant,
+                });
+              } finally {
+                if (!adopted) generation.pubkey = replaces;
+              }
+              if (!adopted) throw consentRequired();
               return;
             }
             if (outcome.kind === "failed" && outcome.reason === "window_blocked") offerFallback();
-            throw consentError(outcome);
+            throw failure ?? consentError(outcome);
           })
           .finally(() => {
             // A newer request is not this one's to clear.
             if (consent.current?.request === opened) consent.current = null;
+            // A key no grant was kept for is discarded; the current key and grant stay as they were.
+            if (!adopted) {
+              void created
+                .then(() => deleteSessionKeys(pending))
+                .then(
+                  (removed) => {
+                    if (!removed)
+                      debugWarn("[fluent widget] an unused pending session key was not removed");
+                  },
+                  () => {},
+                );
+            }
           });
         consent.current = { generation, epoch, request: opened, kept };
         return kept;
@@ -613,21 +695,43 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       };
       return ask();
     },
-    [appId, chainId, connected, pubkey, durable, walletOrigin, activeRules, refusal, stillCurrent],
+    [
+      appId,
+      chainId,
+      connected,
+      pubkey,
+      durable,
+      walletOrigin,
+      activeRules,
+      refusal,
+      stillCurrent,
+      readyGrant,
+    ],
   );
 
   /**
    * Builds the `current` of `executeSessionCalls`: all an operation of the session may act with,
    * read at one moment, while the session `generation` and `epoch` name is current and `wanted`
-   * holds; otherwise it rejects with `consent_required`.
+   * holds; otherwise it rejects with `consent_required`. The App's active revision it reads is kept
+   * for the next consent, which a grant of another revision then asks for.
    */
   const sessionContext = useCallback(
     (generation: ScopeGeneration | null, epoch: string, wanted: () => boolean) =>
       async (): Promise<SessionExecutionContext> => {
+        // Read when the context is built: a consent kept for a new key has moved it there.
+        const pubkey = generation?.pubkey;
         if (!appId || !connected || !pubkey) throw consentRequired();
         const heldGrant = () =>
           readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() });
         const metadata = await fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
+        const revision = readActiveRevision(metadata, appId, chainId);
+        if (metadata !== null && stillCurrent(generation, epoch)) {
+          setRules((known) =>
+            known?.key === rulesKey && known.revision !== revision
+              ? { key: rulesKey, rules: readActiveSessionRules(metadata, appId, chainId), revision }
+              : known,
+          );
+        }
         const key = await loadSessionKey(sessionKeySlot(appId, chainId));
         const grant = await verifySessionGrant(heldGrant(), {
           appId,
@@ -658,7 +762,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         if (!isCurrent()) throw consentRequired();
         return { grant, key, authToken };
       },
-    [appId, chainId, connected, pubkey, publicApiUrl, renewalOffsetSeconds, stillCurrent],
+    [appId, chainId, connected, publicApiUrl, renewalOffsetSeconds, rulesKey, stillCurrent],
   );
 
   const requestConsent = useCallback((): Promise<void> => {
@@ -681,12 +785,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           current: sessionContext(generation, epoch, isCurrent),
           environment,
         });
-      const held =
-        appId &&
-        connected &&
-        pubkey &&
-        readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() });
-      if (held) return run();
+      if (readyGrant(pubkey)) return run();
       // Asked before any await: the consent window opens only inside the person's click. Once the
       // grant is kept, this same operation runs, and `executeSessionCalls` checks it all again.
       return awaitConsent(encodedCalls).then(() => {
@@ -694,7 +793,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         return run();
       });
     },
-    [appId, chainId, connected, pubkey, awaitConsent, sessionContext],
+    [appId, chainId, pubkey, readyGrant, awaitConsent, sessionContext],
   );
 
   return useMemo(

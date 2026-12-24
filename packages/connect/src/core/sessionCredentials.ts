@@ -13,7 +13,9 @@ import {
   writeStoredValue,
 } from "./browserStorage";
 import { debugWarn } from "./debugLogger";
+import { storeSessionGrant } from "./sessionGrant";
 import { forgetKnownSessionGrant, readKnownSessionGrant } from "./sessionGrantCleanup";
+import type { SessionGrant } from "./sessionGrantPolicy";
 import {
   createSessionKey,
   deleteSessionKeys,
@@ -571,11 +573,78 @@ export async function ensureSessionKey(appId: string, chainId: number): Promise<
 }
 
 /**
+ * Makes the session key in the pending slot `pending` the session's current key, as the key the
+ * Session grant `grant` was given to: keeps the grant, moves the key into the current slot in
+ * place of the old key, which is deleted in the same IndexedDB transaction, and binds the stored
+ * session to it. Adopts nothing and resolves `false` unless the session is still the one of
+ * `epoch`, of the grant's account and of the session key `replaces`, and the pending key is held;
+ * the caller removes the pending key then. A logout that runs meanwhile still removes every key.
+ *
+ * @throws `FluentAuthError` with `code` `unsupported_host` when storage does not keep the grant,
+ * the key or the session; the grant is not kept then, and the stored session still names the old
+ * key, which may be gone.
+ */
+export async function adoptSessionKey(params: {
+  appId: string;
+  chainId: number;
+  epoch: string;
+  replaces: string;
+  pending: string;
+  grant: SessionGrant;
+}): Promise<boolean> {
+  const { appId, chainId, epoch, replaces, pending, grant } = params;
+  const current = sessionKeySlot(appId, chainId);
+  return await withLock(`fluent:session-key:${appId}:${chainId}`, async () => {
+    const credentials = readAppCredentials(appId, chainId);
+    if (
+      !credentials ||
+      sessionEpoch(appId, chainId) !== epoch ||
+      credentials.account.toLowerCase() !== grant.account.toLowerCase() ||
+      credentials.pubkey.toLowerCase() !== replaces.toLowerCase()
+    ) {
+      return false;
+    }
+    const key = await loadSessionKey(pending);
+    if (!key) return false;
+    // Kept first: storage that refuses the grant leaves the old key and session as they were.
+    if (!storeSessionGrant(grant)) {
+      throw new FluentAuthError(
+        "unsupported_host",
+        "This browser cannot keep the Session grant: localStorage refuses the write.",
+      );
+    }
+    try {
+      await moveSessionKey(key, pending, current, credentials.account);
+    } catch (error) {
+      forgetKnownSessionGrant(appId, credentials.account, chainId);
+      throw error;
+    }
+    const now = readAppCredentials(appId, chainId);
+    if (sessionEpoch(appId, chainId) !== epoch || !now) {
+      // The session ended meanwhile, and the logout's removal may have run before the move.
+      forgetKnownSessionGrant(appId, credentials.account, chainId);
+      if (!now) await deleteSessionKeys(current);
+      return false;
+    }
+    if (!writeAppCredentials(appId, chainId, { ...now, pubkey: key.pubkey })) {
+      forgetKnownSessionGrant(appId, credentials.account, chainId);
+      throw new FluentAuthError(
+        "unsupported_host",
+        "This browser's storage did not keep the App's session with its new session key.",
+      );
+    }
+    return true;
+  });
+}
+
+/**
  * Returns an Auth token of the App's session: the stored one while it is usable, else one
  * renewal at `POST /auth/refresh`, shared by every caller on the page and in the origin's other
- * tabs through one Web Lock, which presents each refresh credential at most once. A renewal whose
- * answer arrives for a session that has since ended or changed is neither returned nor stored; when
- * that session's logout asked for its remote cleanup, the renewal does it with the answer.
+ * tabs through one Web Lock, which presents each refresh credential at most once. Its answer is
+ * stored under the lock that every write of the session's key takes, keeping the key a login, a
+ * repair or a consent stored meanwhile in any tab. A renewal whose answer arrives for a session
+ * that has since ended or changed is neither returned nor stored; when that session's logout asked
+ * for its remote cleanup, the renewal does it with the answer.
  *
  * A `401` ends the session in this browser, and so does an answer lost in transport, after which
  * the refresh credential may already be spent and is never presented again; a `403`, `429` or
@@ -620,28 +689,37 @@ export async function getAppAuthToken(params: {
       if (mayHaveSpent(error) && stillCurrent()) await endLocalSession(appId, chainId);
       throw error;
     }
-    if (!stillCurrent()) {
+    // Committed under the lock every tab's write of the session's key takes (a login, a key
+    // repair, a consent's rotation), so neither write reverts the other: the session is checked
+    // again and its latest credentials are merged inside it.
+    const { refresh } = pair;
+    const commit = await withLock(`fluent:session-key:${appId}:${chainId}`, async () => {
+      if (!stillCurrent()) return "ended";
+      if (!refresh) {
+        // A renewal with no refresh credential leaves nothing to renew the next token with.
+        clearAppCredentials(appId, chainId);
+        return "cleared";
+      }
+      const latest = readAppCredentials(appId, chainId) ?? current;
+      const kept = writeAppCredentials(appId, chainId, {
+        ...latest,
+        token: pair.token,
+        refreshToken: refresh.refreshToken,
+        refreshExpiresAt: refresh.refreshExpiresAt,
+      });
+      return kept ? "kept" : "refused";
+    });
+    if (commit === "ended") {
       await cleanUpAfterRenewal({ appId, chainId, publicApiUrl, session: current, epoch, pair });
       throw new FluentAuthError(
         "not_connected",
         "The App's session ended while its Auth token was renewed.",
       );
     }
-    if (!pair.refresh) {
-      // A renewal with no refresh credential leaves nothing to renew the next token with.
-      clearAppCredentials(appId, chainId);
-      return pair.token;
-    }
-    const kept = writeAppCredentials(appId, chainId, {
-      ...current,
-      token: pair.token,
-      refreshToken: pair.refresh.refreshToken,
-      refreshExpiresAt: pair.refresh.refreshExpiresAt,
-    });
-    if (!kept) {
+    if (commit === "refused" && refresh) {
       // Storage still holds the spent credential: the session ends rather than present it again.
       await endLocalSession(appId, chainId);
-      await revokeAbandoned(publicApiUrl, pair.refresh.refreshToken);
+      await revokeAbandoned(publicApiUrl, refresh.refreshToken);
       throw new FluentAuthError(
         "unsupported_host",
         "This browser's storage did not keep the renewed credentials, so the App's session ended.",

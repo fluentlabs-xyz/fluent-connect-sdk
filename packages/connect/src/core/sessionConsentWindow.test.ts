@@ -151,6 +151,51 @@ describe("openSessionConsent binding the request to the opened window", () => {
     ]);
   });
 
+  it("opens before a pending request resolves and sends it once, after the ready, taking no result before it", async () => {
+    let resolve: (value: typeof REQUEST) => void = () => {};
+    const pending = new Promise<typeof REQUEST>((done) => {
+      resolve = done;
+    });
+    const request = consent.openSessionConsent({ walletOrigin: WALLET, request: pending });
+    let settled: Outcome | undefined;
+    void request.outcome.then((outcome) => {
+      settled = outcome;
+    });
+    expect(window.open).toHaveBeenCalledTimes(1);
+    const popup = opened.at(-1);
+    deliver(popup, WALLET, READY);
+    deliver(popup, WALLET, GRANTED);
+    await elapse(0);
+    expect(popup?.posted).toEqual([]);
+    expect(settled, "a result before the consent_request is stale").toBeUndefined();
+    resolve(REQUEST);
+    await elapse(0);
+    // A second ready asks for nothing more.
+    deliver(popup, WALLET, READY);
+    expect(popup?.posted).toEqual([
+      { message: { v: 1, type: "consent_request", ...REQUEST }, targetOrigin: WALLET },
+    ]);
+    deliver(popup, WALLET, GRANTED);
+    await elapse(0);
+    expect(settled).toEqual({ kind: "granted", grant: GRANT });
+  });
+
+  it("sends nothing for a pending request that rejects, and settles once invalidated", async () => {
+    let reject: (reason: unknown) => void = () => {};
+    const pending = new Promise<typeof REQUEST>((_, fail) => {
+      reject = fail;
+    });
+    const request = consent.openSessionConsent({ walletOrigin: WALLET, request: pending });
+    const popup = opened.at(-1);
+    deliver(popup, WALLET, READY);
+    reject(new Error("no key"));
+    await elapse(0);
+    expect(popup?.posted).toEqual([]);
+    request.invalidate();
+    expect(await request.outcome).toEqual({ kind: "failed", reason: "invalidated" });
+    expect(popup?.closed).toBe(true);
+  });
+
   it("answers nothing to a ready from another origin, another window or another version", () => {
     const { window: popup } = start();
     const other = new FakeWindow();
