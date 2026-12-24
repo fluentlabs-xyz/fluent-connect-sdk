@@ -573,6 +573,25 @@ export async function ensureSessionKey(appId: string, chainId: number): Promise<
 }
 
 /**
+ * Keeps the Session grant `grant`, recovered for the session's current key, only while `holds`
+ * resolves `true`. Both run under the lock `adoptSessionKey` takes, so a recovery for the key a
+ * consent is replacing cannot overwrite the grant that consent keeps for the new key. Resolves
+ * with whether the grant was kept.
+ */
+export async function keepRecoveredSessionGrant(params: {
+  appId: string;
+  chainId: number;
+  grant: SessionGrant;
+  holds: () => Promise<boolean>;
+}): Promise<boolean> {
+  const { appId, chainId, grant, holds } = params;
+  return await withLock(
+    `fluent:session-key:${appId}:${chainId}`,
+    async () => (await holds()) && storeSessionGrant(grant),
+  );
+}
+
+/**
  * Makes the session key in the pending slot `pending` the session's current key, as the key the
  * Session grant `grant` was given to: keeps the grant, moves the key into the current slot in
  * place of the old key, which is deleted in the same IndexedDB transaction, and binds the stored

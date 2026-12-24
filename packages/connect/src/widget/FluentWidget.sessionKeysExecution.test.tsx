@@ -2768,4 +2768,69 @@ describe("a new session key for each Session grant", () => {
       expect(window.localStorage.getItem(CREDENTIALS)).toBe(credentialsBefore);
     },
   );
+
+  it("lets a caller that comes while the new key is adopted join the same consent", async () => {
+    await openApp("installed", endedGrant());
+    walletWindow("allow");
+    const lock = `fluent:session-key:${APP_ID}:${CHAIN_ID}`;
+    const locks = vi.spyOn(navigator.locks, "request");
+    const settled: string[] = [];
+    let first: Promise<void> = Promise.resolve();
+    let second: Promise<void> = Promise.resolve();
+    // Held as another tab's key write holds it: the adoption of the granted key waits behind it.
+    await navigator.locks.request(lock, async () => {
+      first = requestConsentInClick();
+      await waitFor(() =>
+        expect(locks.mock.calls.filter(([name]) => name === lock).length).toBe(2),
+      );
+      second = widget().requestConsent();
+      second.then(
+        () => settled.push("resolved"),
+        (error: unknown) => settled.push(String((error as { code?: string }).code)),
+      );
+      await settle();
+      expect(settled, "the second caller waits for the consent being adopted").toEqual([]);
+    });
+    await expect(first).resolves.toBeUndefined();
+    await expect(second).resolves.toBeUndefined();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(keptGrantRecord()?.pubkey).toBe(pubkeyOfRequest(at(consentRequests, 0)));
+  });
+
+  it("keeps the new key's grant when a recovery for the old key ends during the rotation", async () => {
+    world.recoverable = grantOf();
+    let answer = () => {};
+    const answered = new Promise<void>((done) => {
+      answer = done;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/me/grant")) await answered;
+      return fakeFetch(input, init);
+    });
+    await openApp("installed", null);
+    const lock = `fluent:session-key:${APP_ID}:${CHAIN_ID}`;
+    const locks = vi.spyOn(navigator.locks, "request");
+    const rotated = `0x04${"34".repeat(64)}`;
+    // A consent rotates the key under the lock while the recovery for the old key is answered.
+    await navigator.locks.request(lock, async () => {
+      answer();
+      await waitFor(() =>
+        expect(locks.mock.calls.filter(([name]) => name === lock).length).toBe(2),
+      );
+      window.localStorage.setItem(
+        GRANT_RECORD,
+        JSON.stringify({ chainId: CHAIN_ID, pubkey: rotated, grant: grantOf() }),
+      );
+      window.localStorage.setItem(
+        CREDENTIALS,
+        JSON.stringify({
+          ...JSON.parse(window.localStorage.getItem(CREDENTIALS) ?? "{}"),
+          pubkey: rotated,
+        }),
+      );
+    });
+    await settle();
+    expect(keptGrantRecord()?.pubkey).toBe(rotated);
+  });
 });

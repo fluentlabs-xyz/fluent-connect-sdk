@@ -24,7 +24,7 @@ import {
   type SessionExecutionContext,
   type SessionExecutionEnvironment,
 } from "../../core/sessionExecution";
-import { fetchSessionGrant, readSessionGrant, storeSessionGrant } from "../../core/sessionGrant";
+import { fetchSessionGrant, readSessionGrant } from "../../core/sessionGrant";
 import {
   fetchAppSessionMetadata,
   isSessionGrantReadyForChain,
@@ -43,6 +43,7 @@ import {
   endAppSession,
   ensureSessionKey,
   getAppAuthToken,
+  keepRecoveredSessionGrant,
   readAppCredentials,
   readSessionEnd,
   requireWebLocks,
@@ -218,10 +219,12 @@ function consentError(outcome: SessionConsentOutcome): FluentAuthError {
 
 /**
  * One rendering of a consent scope and the session key it acts with: leaving a scope and coming
- * back to it starts another one, and so does a key this hook did not put in place. A consent that
- * keeps a grant for a new key moves `pubkey` to it, so the generation outlives its own rotation.
+ * back to it starts another one, and so does a key this hook did not put in place. `keys` are the
+ * session keys the generation counts as its own: the one it started with and each key its own
+ * consent adopts, added while the adoption runs. A consent that keeps a grant for a new key moves
+ * `pubkey` to it, so the generation outlives its own rotation.
  */
-type ScopeGeneration = { scope: string; pubkey: string };
+type ScopeGeneration = { scope: string; pubkey: string; keys: Set<string> };
 
 /** The consent request of one scope generation and session epoch, which its callers share. */
 type PendingConsent = {
@@ -392,15 +395,12 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   useEffect(() => {
     const generation = activeScope.current;
     // A key this hook's own consent put in place has already moved the generation to it.
-    if (
-      consentScope &&
-      pubkey &&
-      generation?.scope === consentScope &&
-      generation.pubkey === pubkey
-    )
+    if (consentScope && pubkey && generation?.scope === consentScope && generation.keys.has(pubkey))
       return;
     endScope();
-    if (consentScope && pubkey) activeScope.current = { scope: consentScope, pubkey };
+    if (consentScope && pubkey) {
+      activeScope.current = { scope: consentScope, pubkey, keys: new Set([pubkey]) };
+    }
   }, [consentScope, pubkey, endScope]);
   useEffect(() => endScope, [endScope]);
 
@@ -436,7 +436,12 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         appOrigin: window.location.origin,
         now: nowSeconds(),
       });
-      return grant !== null && (await keyHeld()) && storeSessionGrant(grant);
+      // Checked and kept under the lock a consent's key adoption takes, so neither overwrites the
+      // other's grant.
+      return (
+        grant !== null &&
+        (await keepRecoveredSessionGrant({ appId, chainId, grant, holds: keyHeld }))
+      );
     };
     recover().then(
       (kept) => debugLog("[fluent widget] the Session grant recovery finished", { kept }),
@@ -516,21 +521,29 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
 
   /**
    * Whether the session `generation` and `epoch` were captured in is still the one rendered and
-   * stored: the same App, chain, service, wallet, account and the generation's key, never left
-   * meanwhile.
+   * stored: the same App, chain, service, wallet and account, never left meanwhile, with the key
+   * this rendering and the stored session name both one of the generation's own. A call made with
+   * a key another tab replaced is not current, while one made before this hook's own consent
+   * rotated the key still is.
    */
   const stillCurrent = useCallback(
-    (generation: ScopeGeneration | null, epoch: string) =>
-      Boolean(
+    (generation: ScopeGeneration | null, epoch: string) => {
+      const stored = appId ? readAppCredentials(appId, chainId) : null;
+      return Boolean(
         appId &&
           connected &&
+          pubkey &&
           generation &&
           generation.scope === consentScope &&
           activeScope.current === generation &&
+          generation.keys.has(pubkey) &&
           sessionEpoch(appId, chainId) === epoch &&
-          sessionStillNames(appId, chainId, connected, generation.pubkey),
-      ),
-    [appId, chainId, connected, consentScope],
+          stored &&
+          sameHex(stored.account, connected) &&
+          generation.keys.has(stored.pubkey.toLowerCase()),
+      );
+    },
+    [appId, chainId, connected, pubkey, consentScope],
   );
 
   /**
@@ -637,9 +650,11 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
             if (outcome.kind === "granted" && grant && isCurrent()) {
               const { pubkey: key } = await created;
               const replaces = generation.pubkey;
-              // Moved before the stored session names the new key, so this generation stays the
-              // current one through its own rotation.
-              generation.pubkey = key.toLowerCase();
+              const next = key.toLowerCase();
+              // Counted as the generation's own before the stored session names it, so this
+              // generation stays the current one through its own rotation, and a caller that comes
+              // meanwhile still joins this consent.
+              generation.keys.add(next);
               try {
                 adopted = await adoptSessionKey({
                   appId,
@@ -650,7 +665,8 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
                   grant,
                 });
               } finally {
-                if (!adopted) generation.pubkey = replaces;
+                if (adopted) generation.pubkey = next;
+                else generation.keys.delete(next);
               }
               if (!adopted) throw consentRequired();
               return;
