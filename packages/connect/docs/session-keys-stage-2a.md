@@ -206,6 +206,14 @@ then executes on its own, in turn. An operation created before a logout, or befo
 changed, keeps refusing after it. Nothing is routed to Direct login's signing, to a redirect or to
 the account paying its own gas instead.
 
+A call is covered when the first rule of the App's policy with the call's contract and function
+allows it. The call carries exactly the rule's `native_value_per_call`, no more and no less. Its
+calldata is the canonical ABI encoding of the rule's function: no trailing bytes, no unusual
+offsets, no dirty padding and no integer outside its width. Each argument meets the rule's one
+condition on it: `equals` one value (`"account"` is the App account itself), `lte` a bound (an
+unsigned integer only), or `any` value. The service checks a call the same way, and the grant's
+Call policy enforces the `equals` and `lte` conditions on chain.
+
 **Changed in this release:** before it, the `execute()` that opened the window rejected with
 `consent_required` after the person allowed, and the App had to call `execute()` again. That call
 now executes. An App that caught `consent_required` and called `execute()` again drops that retry:

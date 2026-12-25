@@ -1,0 +1,1542 @@
+{
+  "conditionRuleSets": {
+    "fixtureOnly": true,
+    "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+    "draftB": {
+      "abi": [
+        {
+          "name": "requestOp",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "tuple",
+              "name": "r",
+              "components": [
+                {
+                  "type": "uint256",
+                  "name": "family"
+                },
+                {
+                  "type": "uint64",
+                  "name": "nonce"
+                },
+                {
+                  "type": "uint8",
+                  "name": "kind"
+                },
+                {
+                  "type": "bytes",
+                  "name": "payload"
+                },
+                {
+                  "type": "bytes32",
+                  "name": "commit"
+                },
+                {
+                  "type": "bytes32",
+                  "name": "salt"
+                },
+                {
+                  "type": "tuple",
+                  "name": "intents",
+                  "components": [
+                    {
+                      "type": "address[]",
+                      "name": "targets"
+                    },
+                    {
+                      "type": "bytes",
+                      "name": "data"
+                    },
+                    {
+                      "type": "bytes[]",
+                      "name": "proofs"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "battleWithBuildHash",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint256",
+              "name": "opponentId"
+            },
+            {
+              "type": "uint64",
+              "name": "playerRevision"
+            },
+            {
+              "type": "bytes32",
+              "name": "buildHash"
+            },
+            {
+              "type": "uint64",
+              "name": "nonce"
+            },
+            {
+              "type": "bytes32",
+              "name": "pinsDigest"
+            },
+            {
+              "type": "bytes",
+              "name": "pinsSignature"
+            },
+            {
+              "type": "tuple",
+              "name": "save",
+              "components": [
+                {
+                  "type": "uint64",
+                  "name": "revision"
+                },
+                {
+                  "type": "tuple",
+                  "name": "intents",
+                  "components": [
+                    {
+                      "type": "address[]",
+                      "name": "targets"
+                    },
+                    {
+                      "type": "bytes",
+                      "name": "data"
+                    },
+                    {
+                      "type": "bytes[]",
+                      "name": "proofs"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "practice",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint64",
+              "name": "playerRevision"
+            },
+            {
+              "type": "uint64",
+              "name": "nonce"
+            },
+            {
+              "type": "bytes32",
+              "name": "buildHash"
+            },
+            {
+              "type": "bytes",
+              "name": "signature"
+            },
+            {
+              "type": "tuple",
+              "name": "save",
+              "components": [
+                {
+                  "type": "uint64",
+                  "name": "revision"
+                },
+                {
+                  "type": "tuple",
+                  "name": "intents",
+                  "components": [
+                    {
+                      "type": "address[]",
+                      "name": "targets"
+                    },
+                    {
+                      "type": "bytes",
+                      "name": "data"
+                    },
+                    {
+                      "type": "bytes[]",
+                      "name": "proofs"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "beginnerBattle",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint8",
+              "name": "level"
+            },
+            {
+              "type": "uint64",
+              "name": "playerRevision"
+            },
+            {
+              "type": "uint64",
+              "name": "nonce"
+            },
+            {
+              "type": "bytes32",
+              "name": "buildHash"
+            },
+            {
+              "type": "bytes",
+              "name": "signature"
+            },
+            {
+              "type": "tuple",
+              "name": "save",
+              "components": [
+                {
+                  "type": "uint64",
+                  "name": "revision"
+                },
+                {
+                  "type": "tuple",
+                  "name": "intents",
+                  "components": [
+                    {
+                      "type": "address[]",
+                      "name": "targets"
+                    },
+                    {
+                      "type": "bytes",
+                      "name": "data"
+                    },
+                    {
+                      "type": "bytes[]",
+                      "name": "proofs"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "wardenBattle",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint8",
+              "name": "warden"
+            },
+            {
+              "type": "uint64",
+              "name": "playerRevision"
+            },
+            {
+              "type": "uint64",
+              "name": "nonce"
+            },
+            {
+              "type": "bytes32",
+              "name": "buildHash"
+            },
+            {
+              "type": "bytes",
+              "name": "signature"
+            },
+            {
+              "type": "tuple",
+              "name": "save",
+              "components": [
+                {
+                  "type": "uint64",
+                  "name": "revision"
+                },
+                {
+                  "type": "tuple",
+                  "name": "intents",
+                  "components": [
+                    {
+                      "type": "address[]",
+                      "name": "targets"
+                    },
+                    {
+                      "type": "bytes",
+                      "name": "data"
+                    },
+                    {
+                      "type": "bytes[]",
+                      "name": "proofs"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "raidBattle",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint64",
+              "name": "raidId"
+            },
+            {
+              "type": "uint64",
+              "name": "playerRevision"
+            },
+            {
+              "type": "uint64",
+              "name": "nonce"
+            },
+            {
+              "type": "bytes32",
+              "name": "buildHash"
+            },
+            {
+              "type": "bytes",
+              "name": "signature"
+            },
+            {
+              "type": "tuple",
+              "name": "save",
+              "components": [
+                {
+                  "type": "uint64",
+                  "name": "revision"
+                },
+                {
+                  "type": "tuple",
+                  "name": "intents",
+                  "components": [
+                    {
+                      "type": "address[]",
+                      "name": "targets"
+                    },
+                    {
+                      "type": "bytes",
+                      "name": "data"
+                    },
+                    {
+                      "type": "bytes[]",
+                      "name": "proofs"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "openChest",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint64",
+              "name": "nonce"
+            },
+            {
+              "type": "tuple",
+              "name": "intents",
+              "components": [
+                {
+                  "type": "address[]",
+                  "name": "targets"
+                },
+                {
+                  "type": "bytes",
+                  "name": "data"
+                },
+                {
+                  "type": "bytes[]",
+                  "name": "proofs"
+                }
+              ]
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "openLevelChest",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint64",
+              "name": "level"
+            },
+            {
+              "type": "tuple",
+              "name": "intents",
+              "components": [
+                {
+                  "type": "address[]",
+                  "name": "targets"
+                },
+                {
+                  "type": "bytes",
+                  "name": "data"
+                },
+                {
+                  "type": "bytes[]",
+                  "name": "proofs"
+                }
+              ]
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "claimOwlReward",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "claimRaidReward",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint64",
+              "name": "id"
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "enterRaid",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint64",
+              "name": "raidId"
+            },
+            {
+              "type": "bool",
+              "name": "buyTicket"
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "buyMarketChest",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "bool",
+              "name": "payUsdNr"
+            },
+            {
+              "type": "uint256",
+              "name": "maxFee"
+            },
+            {
+              "type": "uint8",
+              "name": "focusKind"
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "buyRaidTicketsWithPayment",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint8",
+              "name": "count"
+            },
+            {
+              "type": "bool",
+              "name": "payUsdNr"
+            },
+            {
+              "type": "uint256",
+              "name": "maxFee"
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "enterRaidWithPayment",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint256",
+              "name": "tokenId"
+            },
+            {
+              "type": "uint64",
+              "name": "raidId"
+            },
+            {
+              "type": "bool",
+              "name": "payUsdNr"
+            },
+            {
+              "type": "uint256",
+              "name": "maxFee"
+            }
+          ],
+          "outputs": []
+        }
+      ],
+      "rules": [
+        {
+          "label": "Change your inventory or bag",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "requestOp((uint256,uint64,uint8,bytes,bytes32,bytes32,(address[],bytes,bytes[])))",
+          "selector": "0x283428f2",
+          "arguments": [
+            {
+              "name": "r",
+              "type": "tuple",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Fight an Arena opponent",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "battleWithBuildHash(uint256,uint256,uint64,bytes32,uint64,bytes32,bytes,(uint64,(address[],bytes,bytes[])))",
+          "selector": "0x7b916f29",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "opponentId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "playerRevision",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "buildHash",
+              "type": "bytes32",
+              "any": true
+            },
+            {
+              "name": "nonce",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "pinsDigest",
+              "type": "bytes32",
+              "any": true
+            },
+            {
+              "name": "pinsSignature",
+              "type": "bytes",
+              "any": true
+            },
+            {
+              "name": "save",
+              "type": "tuple",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Practice fight",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "practice(uint256,uint64,uint64,bytes32,bytes,(uint64,(address[],bytes,bytes[])))",
+          "selector": "0x34b20e41",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "playerRevision",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "nonce",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "buildHash",
+              "type": "bytes32",
+              "any": true
+            },
+            {
+              "name": "signature",
+              "type": "bytes",
+              "any": true
+            },
+            {
+              "name": "save",
+              "type": "tuple",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Beginner fight",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "beginnerBattle(uint256,uint8,uint64,uint64,bytes32,bytes,(uint64,(address[],bytes,bytes[])))",
+          "selector": "0xe28e778e",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "level",
+              "type": "uint8",
+              "any": true
+            },
+            {
+              "name": "playerRevision",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "nonce",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "buildHash",
+              "type": "bytes32",
+              "any": true
+            },
+            {
+              "name": "signature",
+              "type": "bytes",
+              "any": true
+            },
+            {
+              "name": "save",
+              "type": "tuple",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Warden fight",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "wardenBattle(uint256,uint8,uint64,uint64,bytes32,bytes,(uint64,(address[],bytes,bytes[])))",
+          "selector": "0x0a26229e",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "warden",
+              "type": "uint8",
+              "any": true
+            },
+            {
+              "name": "playerRevision",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "nonce",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "buildHash",
+              "type": "bytes32",
+              "any": true
+            },
+            {
+              "name": "signature",
+              "type": "bytes",
+              "any": true
+            },
+            {
+              "name": "save",
+              "type": "tuple",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Raid fight",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "raidBattle(uint256,uint64,uint64,uint64,bytes32,bytes,(uint64,(address[],bytes,bytes[])))",
+          "selector": "0xc1b9165c",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "raidId",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "playerRevision",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "nonce",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "buildHash",
+              "type": "bytes32",
+              "any": true
+            },
+            {
+              "name": "signature",
+              "type": "bytes",
+              "any": true
+            },
+            {
+              "name": "save",
+              "type": "tuple",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Open your daily chest",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "openChest(uint256,uint64,(address[],bytes,bytes[]))",
+          "selector": "0x4a65c1fb",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "nonce",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "intents",
+              "type": "tuple",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Open a level chest",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "openLevelChest(uint256,uint64,(address[],bytes,bytes[]))",
+          "selector": "0x205cb8f0",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "level",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "intents",
+              "type": "tuple",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Claim the owl's gift",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "claimOwlReward(uint256)",
+          "selector": "0xcbb6217e",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Claim a raid reward",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "claimRaidReward(uint256,uint64)",
+          "selector": "0x58cd2a5b",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "id",
+              "type": "uint64",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Enter a raid with a ticket",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "enterRaid(uint256,uint64,bool)",
+          "selector": "0x3d4f2aae",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "raidId",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "buyTicket",
+              "type": "bool",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Buy a Market Chest with Gold",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "buyMarketChest(uint256,bool,uint256,uint8)",
+          "selector": "0x3358ab15",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "payUsdNr",
+              "type": "bool",
+              "equals": "false"
+            },
+            {
+              "name": "maxFee",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "focusKind",
+              "type": "uint8",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Buy raid tickets with Gold",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "buyRaidTicketsWithPayment(uint256,uint8,bool,uint256)",
+          "selector": "0x9aac78d3",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "count",
+              "type": "uint8",
+              "any": true
+            },
+            {
+              "name": "payUsdNr",
+              "type": "bool",
+              "equals": "false"
+            },
+            {
+              "name": "maxFee",
+              "type": "uint256",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Pay a raid entry with Gold",
+          "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+          "signature": "enterRaidWithPayment(uint256,uint64,bool,uint256)",
+          "selector": "0xdd010291",
+          "arguments": [
+            {
+              "name": "tokenId",
+              "type": "uint256",
+              "any": true
+            },
+            {
+              "name": "raidId",
+              "type": "uint64",
+              "any": true
+            },
+            {
+              "name": "payUsdNr",
+              "type": "bool",
+              "equals": "false"
+            },
+            {
+              "name": "maxFee",
+              "type": "uint256",
+              "any": true
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        }
+      ]
+    },
+    "everyCondition": {
+      "abi": [
+        {
+          "name": "setAll",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "uint8",
+              "name": "level"
+            },
+            {
+              "type": "int16",
+              "name": "delta"
+            },
+            {
+              "type": "bool",
+              "name": "flag"
+            },
+            {
+              "type": "bytes4",
+              "name": "tag"
+            },
+            {
+              "type": "address",
+              "name": "partner"
+            },
+            {
+              "type": "address",
+              "name": "owner"
+            },
+            {
+              "type": "uint64",
+              "name": "nonce"
+            },
+            {
+              "type": "bytes32",
+              "name": "commit"
+            },
+            {
+              "type": "bytes",
+              "name": "proof"
+            },
+            {
+              "type": "uint256",
+              "name": "amount"
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "afterTuple",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "tuple",
+              "name": "pair",
+              "components": [
+                {
+                  "type": "uint64",
+                  "name": "id"
+                },
+                {
+                  "type": "address",
+                  "name": "who"
+                }
+              ]
+            },
+            {
+              "type": "uint256",
+              "name": "amount"
+            },
+            {
+              "type": "bytes",
+              "name": "data"
+            },
+            {
+              "type": "uint32[2]",
+              "name": "window"
+            },
+            {
+              "type": "address",
+              "name": "owner"
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "pick",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "int256",
+              "name": "score"
+            },
+            {
+              "type": "uint8",
+              "name": "slot"
+            },
+            {
+              "type": "bytes8",
+              "name": "code"
+            }
+          ],
+          "outputs": []
+        },
+        {
+          "name": "listAll",
+          "type": "function",
+          "stateMutability": "nonpayable",
+          "inputs": [
+            {
+              "type": "string",
+              "name": "name"
+            },
+            {
+              "type": "uint256[]",
+              "name": "ids"
+            },
+            {
+              "type": "tuple[]",
+              "name": "items",
+              "components": [
+                {
+                  "type": "uint64",
+                  "name": "a"
+                },
+                {
+                  "type": "bytes",
+                  "name": "b"
+                }
+              ]
+            },
+            {
+              "type": "bool",
+              "name": "ok"
+            }
+          ],
+          "outputs": []
+        }
+      ],
+      "rules": [
+        {
+          "label": "Set every kind of static argument",
+          "target": "0x00000000000000000000000000000000000c0dE5",
+          "signature": "setAll(uint8,int16,bool,bytes4,address,address,uint64,bytes32,bytes,uint256)",
+          "selector": "0x45b6d20b",
+          "arguments": [
+            {
+              "name": "level",
+              "type": "uint8",
+              "equals": "7"
+            },
+            {
+              "name": "delta",
+              "type": "int16",
+              "equals": "-2"
+            },
+            {
+              "name": "flag",
+              "type": "bool",
+              "equals": "true"
+            },
+            {
+              "name": "tag",
+              "type": "bytes4",
+              "equals": "0xdeadbeef"
+            },
+            {
+              "name": "partner",
+              "type": "address",
+              "equals": "0x000000000000000000000000000000000000dEaD"
+            },
+            {
+              "name": "owner",
+              "type": "address",
+              "equals": "account"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64",
+              "lte": "64"
+            },
+            {
+              "name": "commit",
+              "type": "bytes32",
+              "any": true
+            },
+            {
+              "name": "proof",
+              "type": "bytes",
+              "any": true
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "lte": "1000000"
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Arguments after a static tuple",
+          "target": "0x00000000000000000000000000000000000c0dE5",
+          "signature": "afterTuple((uint64,address),uint256,bytes,uint32[2],address)",
+          "selector": "0xa38a8a14",
+          "arguments": [
+            {
+              "name": "pair",
+              "type": "tuple",
+              "any": true
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "lte": "1000"
+            },
+            {
+              "name": "data",
+              "type": "bytes",
+              "any": true
+            },
+            {
+              "name": "window",
+              "type": "uint32[2]",
+              "any": true
+            },
+            {
+              "name": "owner",
+              "type": "address",
+              "equals": "account"
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Signed and short fixed values",
+          "target": "0x00000000000000000000000000000000000c0dE5",
+          "signature": "pick(int256,uint8,bytes8)",
+          "selector": "0xf5376151",
+          "arguments": [
+            {
+              "name": "score",
+              "type": "int256",
+              "equals": "-1"
+            },
+            {
+              "name": "slot",
+              "type": "uint8",
+              "lte": "3"
+            },
+            {
+              "name": "code",
+              "type": "bytes8",
+              "equals": "0x0102030405060708"
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        },
+        {
+          "label": "Dynamic arguments before a pinned flag",
+          "target": "0x00000000000000000000000000000000000c0dE5",
+          "signature": "listAll(string,uint256[],(uint64,bytes)[],bool)",
+          "selector": "0xece8fa87",
+          "arguments": [
+            {
+              "name": "name",
+              "type": "string",
+              "any": true
+            },
+            {
+              "name": "ids",
+              "type": "uint256[]",
+              "any": true
+            },
+            {
+              "name": "items",
+              "type": "tuple[]",
+              "any": true
+            },
+            {
+              "name": "ok",
+              "type": "bool",
+              "equals": "false"
+            }
+          ],
+          "native_value_per_call": "0",
+          "registry_entry_id": "00000000-0000-0000-0000-000000000000"
+        }
+      ]
+    }
+  },
+  "conditionCallPolicy": {
+    "info": "0x00009a52283276A0ec8740DF50bF01B28A80D880eaf2",
+    "draftB": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000001c000000000000000000000000000000000000000000000000000000000000002800000000000000000000000000000000000000000000000000000000000000340000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000004c000000000000000000000000000000000000000000000000000000000000005800000000000000000000000000000000000000000000000000000000000000640000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000007c0000000000000000000000000000000000000000000000000000000000000088000000000000000000000000000000000000000000000000000000000000009400000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000b800000000000000000000000000000000000000000000000000000000000000d0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b283428f200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b7b916f2900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b34b20e4100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7be28e778e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b0a26229e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7bc1b9165c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b4a65c1fb00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b205cb8f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7bcbb6217e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b58cd2a5b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b3d4f2aae00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b3358ab1500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7b9aac78d300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004c7680c35064e5c80bba6482f62fde6e85995b7bdd01029100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+    "everyCondition": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000074000000000000000000000000000000000000000000000000000000000000009800000000000000000000000000000000000000000000000000000000000000c80000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0de545b6d20b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001a0000000000000000000000000000000000000000000000000000000000000024000000000000000000000000000000000000000000000000000000000000002e00000000000000000000000000000000000000000000000000000000000000380000000000000000000000000000000000000000000000000000000000000042000000000000000000000000000000000000000000000000000000000000004c00000000000000000000000000000000000000000000000000000000000000560000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001deadbeef000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e75838000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000001200000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000f4240000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0de5a38a8a1400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000003e8000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e75838000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0de5f537615100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000010102030405060708000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0de5ece8fa8700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "conditionMatch": [
+    {
+      "name": "every static condition holds",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "allowed"
+    },
+    {
+      "name": "an lte value at its bound",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0xf5376151ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff00000000000000000000000000000000000000000000000000000000000000030102030405060708000000000000000000000000000000000000000000000000",
+      "outcome": "allowed"
+    },
+    {
+      "name": "an lte value over its bound",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0xf5376151ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff00000000000000000000000000000000000000000000000000000000000000040102030405060708000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "a uint64 over its lte bound",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000041a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "a uint256 over its lte bound",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424100000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "a signed value other than the equals one",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "a bool other than the equals one",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000000deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "a bytes4 other than the equals one",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeee00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "a fixed address other than the equals one",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000b0b01000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "an account argument other than the grant account",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead00000000000000000000000000000000000000000000000000000000000b0b010000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "any accepts another bytes32 and bytes",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e7583800000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f42400000000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "allowed"
+    },
+    {
+      "name": "trailing zero word",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f4240000000000000000000000000000000000000000000000000000000000000000212340000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "trailing byte",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f42400000000000000000000000000000000000000000000000000000000000000002123400000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "truncated calldata",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f42400000000000000000000000000000000000000000000000000000000000000002",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "non-canonical dynamic offset",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000016000000000000000000000000000000000000000000000000000000000000f4240000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "non-canonical signed word",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007000000000000000000000000000000000000000000000000000000000000fffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "after a static tuple within bounds, though 32 × index reads words outside them",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0xa38a8a140000000000000000000000000000000000000000000000000000000000000005000000000000000000000000ffffffffffffffffffffffffffffffffffffff0100000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000000e000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000002cafe000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "allowed"
+    },
+    {
+      "name": "after a static tuple over the bound, though 32 × index reads a word within it",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0xa38a8a140000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000003e900000000000000000000000000000000000000000000000000000000000000e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000002cafe000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "after a static tuple and a static array, another account",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0xa38a8a140000000000000000000000000000000000000000000000000000000000000005000000000000000000000000ffffffffffffffffffffffffffffffffffffff0100000000000000000000000000000000000000000000000000000000000003e800000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000002e75838000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000b0b010000000000000000000000000000000000000000000000000000000000000002cafe000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "dynamic arguments before a pinned flag",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0xece8fa87000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006706f74696f6e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000010100000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "allowed"
+    },
+    {
+      "name": "dynamic arguments before a flag other than the pinned one",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0xece8fa87000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000c0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000006706f74696f6e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000010100000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "no grant account",
+      "ruleSet": "everyCondition",
+      "account": "0x0000000000000000000000000000000000000000",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "0",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "account_required"
+    },
+    {
+      "name": "a positive native value",
+      "ruleSet": "everyCondition",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x00000000000000000000000000000000000c0dE5",
+      "value": "1",
+      "data": "0x45b6d20b0000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe0000000000000000000000000000000000000000000000000000000000000001deadbeef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000dead000000000000000000000000cfc4c807ed404ae1a65fbe0edaa09ef002e758380000000000000000000000000000000000000000000000000000000000000040a97dd2cbe677d6dda22dd4a01edec54ba307cd2b1f7d130707ba5a29cc019c1d000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000f424000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "out_of_policy"
+    },
+    {
+      "name": "draft B fight",
+      "ruleSet": "draftB",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+      "value": "0",
+      "data": "0x7b916f29000000000000000000000000000000000000000000000000000000000000000700000000000000000000000000000000000000000000000000000000000000090000000000000000000000000000000000000000000000000000000000000003d707334124567721f3fa2c31dc32701cc9a832f8e064a54a3a18fcdd00e381ef000000000000000000000000000000000000000000000000000000000000000b366bfc40dbf97d6208be67d8bcd02dc2a9d5ecf71a5a064a9e7f0cfd12a2bfd0000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001400000000000000000000000000000000000000000000000000000000000000003abcdef000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000dead0000000000000000000000000000000000000000000000000000000000000002cafe0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020203000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "allowed"
+    },
+    {
+      "name": "draft B inventory request",
+      "ruleSet": "draftB",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+      "value": "0",
+      "data": "0x283428f2000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000000e00b42b6393c1f53060fe3ddbfcd7aadcca894465a5a438f69c87d790b2299b9b260a73bfb121a98fb6b52dfb29eb0defd76b60065b8cf07902baf28c167d24daf000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000020102000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000dead0000000000000000000000000000000000000000000000000000000000000002cafe0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000001010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020203000000000000000000000000000000000000000000000000000000000000",
+      "outcome": "allowed"
+    },
+    {
+      "name": "draft B Market Chest with Gold",
+      "ruleSet": "draftB",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+      "value": "0",
+      "data": "0x3358ab1500000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000002",
+      "outcome": "allowed"
+    },
+    {
+      "name": "draft B Market Chest with USDnr",
+      "ruleSet": "draftB",
+      "account": "0xCfC4C807Ed404ae1a65fbe0EdaA09EF002E75838",
+      "target": "0x4c7680C35064e5C80bBA6482F62FDe6E85995B7b",
+      "value": "0",
+      "data": "0x3358ab1500000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000002",
+      "outcome": "out_of_policy"
+    }
+  ]
+}
