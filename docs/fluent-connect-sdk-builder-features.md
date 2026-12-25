@@ -538,9 +538,31 @@ const signature = await widget.signMessage({ message: "Sign in to Marketplace" }
   transactions only, never for signatures.
 - Direct auth only; hosted mode rejects with `hosted_not_supported`.
 
-Verifiers must speak ERC-1271/6492 (viem `verifyTypedData`, OpenZeppelin `SignatureChecker`),
-not `ecrecover`, and EIP-2612 `permit(v, r, s)` cannot be used with a smart account — batch
-the `approve` with the call instead (§6). `packages/connect/INTEGRATION.md` §7b is the
+Verifiers must speak [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271), and
+[ERC-6492](https://eips.ethereum.org/EIPS/eip-6492) for a signature made before the account was
+deployed, not `ecrecover`:
+
+- viem's [`verifyTypedData`](https://viem.sh/docs/actions/public/verifyTypedData) and
+  [`verifyMessage`](https://viem.sh/docs/actions/public/verifyMessage) on a public client accept
+  both, and an ECDSA signature too: in viem 2.52.0, the version this repository pins, they verify
+  through the ERC-6492 validator
+  ([`verifyHash.ts`](https://github.com/wevm/viem/blob/viem%402.52.0/src/actions/public/verifyHash.ts)),
+  which unwraps an ERC-6492 signature whether or not the account is deployed.
+- OpenZeppelin `SignatureChecker`, as of OpenZeppelin Contracts v5.7.0
+  ([source](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.7.0/contracts/utils/cryptography/SignatureChecker.sol)),
+  does not handle ERC-6492: `isValidSignatureNow(address, bytes32, bytes)` checks an ECDSA
+  signature when the signer has no code and calls ERC-1271 `isValidSignature` otherwise. It
+  accepts a Fluent ID's signature made after the account is deployed. A signature made before
+  deployment stays ERC-6492-wrapped: `SignatureChecker` fails it with `ecrecover` while the account
+  has no code, and after deployment passes it to `isValidSignature` unchanged, where it fails too.
+- A contract verifier that may receive a signature made before deployment unwraps it per ERC-6492
+  (deploying the account through the factory call the wrapper carries when the account has no
+  code yet) and checks the inner signature with ERC-1271, or verifies through an ERC-6492
+  validator such as the `UniversalSigValidator` the EIP specifies. A contract that only ever sees signatures made after
+  deployment can use `SignatureChecker` as is.
+
+EIP-2612 `permit(v, r, s)` cannot be used with a smart account — batch the `approve` with the call
+instead (§6). `packages/connect/INTEGRATION.md` §7b is the
 integrator-facing version of this section; `apps/auth-demo` shows both branches verifying.
 
 ## 7. Permission Sessions
