@@ -538,9 +538,28 @@ const signature = await widget.signMessage({ message: "Sign in to Marketplace" }
   transactions only, never for signatures.
 - Direct auth only; hosted mode rejects with `hosted_not_supported`.
 
-Verifiers must speak ERC-1271/6492 (viem `verifyTypedData`, OpenZeppelin `SignatureChecker`),
-not `ecrecover`, and EIP-2612 `permit(v, r, s)` cannot be used with a smart account — batch
-the `approve` with the call instead (§6). `packages/connect/INTEGRATION.md` §7b is the
+Verifiers must speak [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271), and
+[ERC-6492](https://eips.ethereum.org/EIPS/eip-6492) for an account that is not deployed yet, not
+`ecrecover`:
+
+- viem's [`verifyTypedData`](https://viem.sh/docs/actions/public/verifyTypedData) and
+  `verifyMessage` on a public client accept all three: an ERC-6492-wrapped signature, an
+  ERC-1271 signature and an ECDSA one
+  ([`verifyHash`](https://github.com/wevm/viem/blob/viem%402.52.0/src/actions/public/verifyHash.ts), which
+  both call, runs the ERC-6492 validator in an `eth_call`).
+- OpenZeppelin [`SignatureChecker`](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/v5.7.0/contracts/utils/cryptography/SignatureChecker.sol)
+  (v5.7.0, the latest release) checks ERC-1271 when the signer has code and `ECDSA.recover`
+  otherwise. It does not unwrap ERC-6492, so it accepts a Fluent ID's signature only once the
+  account is deployed; before that it returns `false`.
+- A contract verifier that must accept an undeployed account's signature follows ERC-6492: when
+  the signature ends with the ERC-6492 magic bytes, it calls the factory with the wrapped
+  calldata to deploy the account, then calls `isValidSignature` with the unwrapped signature.
+  The deployment changes state, so this cannot run in a `view` function; the EIP's reference
+  `UniversalSigValidator` does it in `isValidSigWithSideEffects`. A contract that only takes
+  signatures from deployed accounts can use `SignatureChecker` as is.
+
+EIP-2612 `permit(v, r, s)` cannot be used with a smart account — batch the `approve` with the
+call instead (§6). `packages/connect/INTEGRATION.md` §7b is the
 integrator-facing version of this section; `apps/auth-demo` shows both branches verifying.
 
 ## 7. Permission Sessions
