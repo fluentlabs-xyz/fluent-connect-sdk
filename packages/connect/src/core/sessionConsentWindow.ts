@@ -47,15 +47,17 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * still carries the person's activation, and follows the window: a version-1 `ready` from that
  * window and `walletOrigin` is answered with one `consent_request` sent to `walletOrigin` only,
  * and after it a `granted` or `refused` from the same window and origin settles the request.
- * Messages from any other window, origin or version are ignored. A `granted` grant settles the
- * request only when `accept` resolves `true` for it; a refused one leaves the window open for the
- * next. A window closed after its `ready`, or closed by hand before it, settles as the refusal
+ * Messages from any other window, origin or version are ignored. A `request` still being prepared,
+ * a promise, is sent once it resolves, so the window can open in the click before it exists; one
+ * that rejects sends nothing, and the caller ends the request with `invalidate`. A `granted` grant
+ * settles the request only when `accept` resolves `true` for it; a refused one leaves the window
+ * open for the next. A window closed after its `ready`, or closed by hand before it, settles as the refusal
  * `4001`; a blocked window as `window_blocked`; a window whose opener was cut as `opener_lost`.
  * Settling removes the listener and every timer.
  */
 export function openSessionConsent(params: {
   walletOrigin: string;
-  request: SessionConsentRequest;
+  request: SessionConsentRequest | Promise<SessionConsentRequest>;
   timeoutMs?: number;
   accept?: (grant: Record<string, unknown>) => boolean | Promise<boolean>;
 }): SessionConsent {
@@ -70,6 +72,7 @@ export function openSessionConsent(params: {
   }
   const openedAt = Date.now();
   let settled = false;
+  let ready = false;
   let requested = false;
   let verifying = 0;
   let closedSeenAt: number | null = null;
@@ -108,9 +111,15 @@ export function openSessionConsent(params: {
     const data: unknown = event.data;
     if (!isRecord(data) || data.v !== 1) return;
     if (data.type === "ready") {
-      if (requested) return;
-      requested = true;
-      popup?.postMessage({ v: 1, type: "consent_request", ...request }, walletOrigin);
+      if (ready) return;
+      ready = true;
+      const send = (value: SessionConsentRequest) => {
+        if (settled) return;
+        requested = true;
+        popup?.postMessage({ v: 1, type: "consent_request", ...value }, walletOrigin);
+      };
+      if (request instanceof Promise) request.then(send, () => {});
+      else send(request);
       return;
     }
     // A result before the request it answers is not this request's.
@@ -129,7 +138,7 @@ export function openSessionConsent(params: {
       return;
     }
     finish(
-      !requested && closedSeenAt - openedAt <= OPENER_LOST_WITHIN_MS + CLOSE_POLL_MS
+      !ready && closedSeenAt - openedAt <= OPENER_LOST_WITHIN_MS + CLOSE_POLL_MS
         ? { kind: "failed", reason: "opener_lost" }
         : { kind: "refused", code: 4001 },
     );

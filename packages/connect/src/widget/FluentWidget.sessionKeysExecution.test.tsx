@@ -64,7 +64,7 @@ import type { FluentExternalWalletState } from "../core/types";
 import { appCredentialsStorageKey } from "../core/sessionCredentials";
 import { storeSessionGrant } from "../core/sessionGrant";
 import { sessionGrantStorageKey } from "../core/sessionGrantCleanup";
-import type { SessionGrant } from "../core/sessionGrantPolicy";
+import { buildSessionPermission, type SessionGrant } from "../core/sessionGrantPolicy";
 import { sessionKeySlot } from "../core/sessionKeyStore";
 import { prepareWalletLogin } from "../core/sessionLogin";
 
@@ -744,6 +744,25 @@ function writeCredentials(change: Record<string, unknown> = {}) {
   );
 }
 
+/** The public key of the App's current session key in IndexedDB, lowercase, or `undefined`. */
+const currentKeyPubkey = () =>
+  (
+    keys.get(sessionKeySlot(APP_ID, CHAIN_ID)) as { pubkey?: string } | undefined
+  )?.pubkey?.toLowerCase();
+
+/** The session key the stored App session names, lowercase. */
+const credentialsPubkey = () =>
+  (
+    JSON.parse(window.localStorage.getItem(CREDENTIALS) ?? "{}") as { pubkey?: string }
+  ).pubkey?.toLowerCase();
+
+/** The kept Session grant record: the key it was granted to and the grant, or `null`. */
+const keptGrantRecord = () =>
+  JSON.parse(window.localStorage.getItem(GRANT_RECORD) ?? "null") as {
+    pubkey: string;
+    grant: SessionGrant;
+  } | null;
+
 // --- The App -------------------------------------------------------------------------------------
 
 /** The App's config; the opt-in options are not part of the type the default widget declares. */
@@ -943,25 +962,54 @@ function sentCalls(op: WireOperation) {
 const asSent = (calls: readonly Call[]) =>
   calls.map(({ to, data, value = 0n }) => ({ to, value, data }));
 
+/** The `consent_request` messages the wallet's consent windows received, in order. */
+let consentRequests: ConsentRequestMessage[];
+type ConsentRequestMessage = { type: string; session_pubkey: { x: Hex; y: Hex } };
+
+/** The session key a consent request names, as `0x04…` in lowercase. */
+const pubkeyOfRequest = ({ session_pubkey: { x, y } }: ConsentRequestMessage) =>
+  `0x04${x.slice(2)}${y.slice(2)}`.toLowerCase();
+
+/**
+ * The wallet's grant of `base` to the session key `request` names, as the wallet signs one: its
+ * `session_pubkey` is the requested key and its `permission_id` the one ZeroDev derives from that
+ * key and the policy. For the canonical key this is the canonical grant.
+ */
+async function grantTo(request: ConsentRequestMessage, base: SessionGrant): Promise<SessionGrant> {
+  const grant = { ...base, session_pubkey: request.session_pubkey } as SessionGrant;
+  const permission = await buildSessionPermission(grant);
+  if (!permission) throw new Error("the fixture's policy builds no permission");
+  return { ...grant, permission_id: permission.getIdentifier() } as SessionGrant;
+}
+
 /**
  * The wallet's consent window as `window.open` returns it: it posts `ready`, and answers the
- * `consent_request` it gets with `answer`. `"hold"` answers only once `allow()` is called,
- * `"close"` is closed by the person, and `"cut"` reads closed at once, as a cut opener does.
+ * `consent_request` it gets with `answer`, granting `base` to the session key the request names.
+ * `"hold"` answers only once `allow()` is called, `"close"` is closed by the person, and `"cut"`
+ * reads closed at once, as a cut opener does.
  */
 function walletWindow(
   answer: "allow" | "refuse" | "close" | "hold" | "cut" = "allow",
-  grant: SessionGrant = grantOf(),
+  base: SessionGrant = grantOf(),
 ) {
   let allow = () => {};
   vi.mocked(window.open).mockImplementation(() => {
+    let allowed = answer === "allow";
+    let granted: Promise<SessionGrant> | null = null;
+    const grant = () => {
+      if (allowed && granted)
+        void granted.then((value) => post({ v: 1, type: "granted", grant: value }));
+    };
     const popup = {
       closed: answer === "cut",
       close: () => {
         popup.closed = true;
       },
-      postMessage: (message: { type: string }) => {
+      postMessage: (message: ConsentRequestMessage) => {
         if (message.type !== "consent_request") return;
-        if (answer === "allow") post({ v: 1, type: "granted", grant });
+        consentRequests.push(message);
+        granted = grantTo(message, base);
+        grant();
         if (answer === "refuse") post({ v: 1, type: "refused", code: 4001 });
         if (answer === "close") popup.closed = true;
       },
@@ -973,7 +1021,10 @@ function walletWindow(
         window.dispatchEvent(event);
       }, 0);
     if (answer !== "cut") post({ v: 1, type: "ready" });
-    allow = () => post({ v: 1, type: "granted", grant });
+    allow = () => {
+      allowed = true;
+      grant();
+    };
     return popup as unknown as Window;
   });
   return { allow: () => allow() };
@@ -1018,6 +1069,7 @@ beforeEach(() => {
   sessionSignatures = 0;
   highS = false;
   keys = new Map();
+  consentRequests = [];
   context = null;
   trust.table = fictionalTrust();
   privyCalls.length = 0;
@@ -2125,14 +2177,14 @@ describe("consent in the person's click", () => {
     expectNoOperation();
   });
 
-  it("rejects consent when the browser lost the session key", async () => {
+  it("grants a new session key when the browser lost the old one", async () => {
     await openApp("installed", null);
     keys.clear();
     walletWindow("allow");
-    expect(await refusalOf(widget().requestConsent())).toMatchObject({
-      name: "FluentAuthError",
-      code: "consent_required",
-    });
+    await expect(widget().requestConsent()).resolves.toBeUndefined();
+    const requested = pubkeyOfRequest(at(consentRequests, 0));
+    expect(requested).not.toBe(PUBKEY.toLowerCase());
+    expect(currentKeyPubkey()).toBe(requested);
     expectNoOperation();
   });
 
@@ -2546,5 +2598,239 @@ describe("consent in the person's click", () => {
     expect(submitted()).toHaveLength(1);
     expect(requestsAt("bundler", "eth_sendUserOperation")).toHaveLength(1);
     expect(window.open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a new session key for each Session grant", () => {
+  const widget = () => (context as FluentWidgetRenderContext).widget;
+  const currentSlot = sessionKeySlot(APP_ID, CHAIN_ID);
+  const canonical = PUBKEY.toLowerCase();
+  const refused = (reason: string): SponsorAnswer => ({
+    body: { error: { code: -32000, message: reason } },
+  });
+
+  /** Asks for consent in the click: the window opens before anything is awaited. */
+  function requestConsentInClick() {
+    const consent = widget().requestConsent();
+    // Observed here too, so a window that did not open fails the case on its assertion alone.
+    consent.catch(() => {});
+    expect(window.open).toHaveBeenCalledTimes(1);
+    return consent;
+  }
+
+  it("asks consent for a new key once the kept grant has expired, and executes under it", async () => {
+    await openApp("installed", endedGrant());
+    walletWindow("allow");
+    await expect(requestConsentInClick()).resolves.toBeUndefined();
+    const requested = pubkeyOfRequest(at(consentRequests, 0));
+    expect(requested).not.toBe(canonical);
+    const kept = keptGrantRecord();
+    expect(kept?.pubkey).toBe(requested);
+    expect(credentialsPubkey()).toBe(requested);
+    await settle();
+    // The next execution runs under the new grant, with no other window.
+    await executed();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(submitted()).toHaveLength(1);
+    expect(slice(fullNonce(at(submitted(), 0)), 1, 6)).toBe(
+      `0x02${(kept?.grant.permission_id ?? "").slice(2)}`,
+    );
+  });
+
+  it("asks consent for a new key when the active revision differs from the kept grant's", async () => {
+    world.metadata.policy_revision.revision = 2;
+    await openApp("installed");
+    walletWindow("allow", { ...grantOf(), revision: 2 } as SessionGrant);
+    await expect(requestConsentInClick()).resolves.toBeUndefined();
+    const requested = pubkeyOfRequest(at(consentRequests, 0));
+    expect(requested).not.toBe(canonical);
+    expect(keptGrantRecord()?.grant.revision).toBe(2);
+    expect(keptGrantRecord()?.pubkey).toBe(requested);
+  });
+
+  it.each(["grant_ended", "grant_absent", "revision_invalid"])(
+    "asks consent for a new key after an execution refused with %s",
+    async (reason) => {
+      await openApp("installed");
+      world.sponsorship = [refused(reason)];
+      expect(await refusalOf(execute())).toMatchObject({ code: "consent_required" });
+      // The refusal forgot the kept grant.
+      expect(keptGrantRecord()).toBeNull();
+      walletWindow("allow");
+      await expect(requestConsentInClick()).resolves.toBeUndefined();
+      const requested = pubkeyOfRequest(at(consentRequests, 0));
+      expect(requested).not.toBe(canonical);
+      expect(keptGrantRecord()?.pubkey).toBe(requested);
+    },
+  );
+
+  it("keeps the new key in the stored session when an Auth token renewal answers after the rotation", async () => {
+    await openApp("installed", endedGrant());
+    writeCredentials({ token: EXPIRED_TOKEN });
+    // The renewal is answered only once the consent has moved the session to its new key.
+    let answer = () => {};
+    const answered = new Promise<void>((done) => {
+      answer = done;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/auth/refresh")) await answered;
+      return fakeFetch(input, init);
+    });
+    const renewal = (context as FluentWidgetRenderContext).getAuthToken();
+    walletWindow("allow");
+    const consent = requestConsentInClick();
+    await waitFor(() => expect(credentialsPubkey()).not.toBe(canonical));
+    const requested = pubkeyOfRequest(at(consentRequests, 0));
+    answer();
+    await expect(renewal).resolves.toBe(RENEWED_TOKEN);
+    await expect(consent).resolves.toBeUndefined();
+    expect(credentialsPubkey()).toBe(requested);
+    expect(currentKeyPubkey()).toBe(requested);
+    expect(keptGrantRecord()?.pubkey).toBe(requested);
+  });
+
+  it("commits an Auth token renewal only under the session key lock another tab's rotation holds", async () => {
+    await openApp("installed");
+    writeCredentials({ token: EXPIRED_TOKEN });
+    let answer = () => {};
+    const answered = new Promise<void>((done) => {
+      answer = done;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/auth/refresh")) await answered;
+      return fakeFetch(input, init);
+    });
+    const stored = () =>
+      JSON.parse(window.localStorage.getItem(CREDENTIALS) ?? "{}") as Record<string, unknown>;
+    const lock = `fluent:session-key:${APP_ID}:${CHAIN_ID}`;
+    const locks = vi.spyOn(navigator.locks, "request");
+    const rotated = `0x04${"34".repeat(64)}`;
+    const renewal = (context as FluentWidgetRenderContext).getAuthToken();
+    // Another tab rotates the session key while the renewal is out, holding the lock every tab
+    // shares; its write reads the stored session and changes only the key.
+    await navigator.locks.request(lock, async () => {
+      answer();
+      await waitFor(() =>
+        expect(
+          locks.mock.calls.filter(([name]) => name === lock).length > 1 ||
+            stored().token !== EXPIRED_TOKEN,
+        ).toBe(true),
+      );
+      expect(stored().token, "the renewal committed beside the rotation").toBe(EXPIRED_TOKEN);
+      window.localStorage.setItem(CREDENTIALS, JSON.stringify({ ...stored(), pubkey: rotated }));
+    });
+    await expect(renewal).resolves.toBe(RENEWED_TOKEN);
+    expect(stored()).toMatchObject({
+      token: RENEWED_TOKEN,
+      refreshToken: "refresh-2",
+      pubkey: rotated,
+    });
+  });
+
+  it("deletes the old key once the new grant is stored", async () => {
+    await openApp("installed", endedGrant());
+    walletWindow("allow");
+    await expect(requestConsentInClick()).resolves.toBeUndefined();
+    const requested = pubkeyOfRequest(at(consentRequests, 0));
+    expect(requested).not.toBe(canonical);
+    expect(keptGrantRecord()?.pubkey).toBe(requested);
+    // Only the new key is left: the old one is gone and no pending key stays behind.
+    expect([...keys.keys()]).toEqual([currentSlot]);
+    expect(currentKeyPubkey()).toBe(requested);
+    for (const record of keys.values()) {
+      expect((record as { pubkey: string }).pubkey.toLowerCase()).not.toBe(canonical);
+    }
+  });
+
+  it.each([
+    ["refuses", "refuse"],
+    ["closes the window", "close"],
+  ] as const)(
+    "discards the new key and keeps the stored key and grant when the person %s",
+    async (_name, answer) => {
+      await openApp("installed", endedGrant());
+      const grantBefore = window.localStorage.getItem(GRANT_RECORD);
+      const credentialsBefore = window.localStorage.getItem(CREDENTIALS);
+      walletWindow(answer);
+      expect(await refusalOf(throughRetries(() => requestConsentInClick(), true))).toMatchObject({
+        name: "FluentAuthError",
+        code: "user_rejected",
+        cause: 4001,
+      });
+      const requested = pubkeyOfRequest(at(consentRequests, 0));
+      expect(requested).not.toBe(canonical);
+      // The new key is removed once the window settles; the old key and grant stay as they were.
+      await waitFor(() => expect([...keys.keys()]).toEqual([currentSlot]));
+      expect(currentKeyPubkey()).toBe(canonical);
+      expect(window.localStorage.getItem(GRANT_RECORD)).toBe(grantBefore);
+      expect(window.localStorage.getItem(CREDENTIALS)).toBe(credentialsBefore);
+    },
+  );
+
+  it("lets a caller that comes while the new key is adopted join the same consent", async () => {
+    await openApp("installed", endedGrant());
+    walletWindow("allow");
+    const lock = `fluent:session-key:${APP_ID}:${CHAIN_ID}`;
+    const locks = vi.spyOn(navigator.locks, "request");
+    const settled: string[] = [];
+    let first: Promise<void> = Promise.resolve();
+    let second: Promise<void> = Promise.resolve();
+    // Held as another tab's key write holds it: the adoption of the granted key waits behind it.
+    await navigator.locks.request(lock, async () => {
+      first = requestConsentInClick();
+      await waitFor(() =>
+        expect(locks.mock.calls.filter(([name]) => name === lock).length).toBe(2),
+      );
+      second = widget().requestConsent();
+      second.then(
+        () => settled.push("resolved"),
+        (error: unknown) => settled.push(String((error as { code?: string }).code)),
+      );
+      await settle();
+      expect(settled, "the second caller waits for the consent being adopted").toEqual([]);
+    });
+    await expect(first).resolves.toBeUndefined();
+    await expect(second).resolves.toBeUndefined();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(keptGrantRecord()?.pubkey).toBe(pubkeyOfRequest(at(consentRequests, 0)));
+  });
+
+  it("keeps the new key's grant when a recovery for the old key ends during the rotation", async () => {
+    world.recoverable = grantOf();
+    let answer = () => {};
+    const answered = new Promise<void>((done) => {
+      answer = done;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/me/grant")) await answered;
+      return fakeFetch(input, init);
+    });
+    await openApp("installed", null);
+    const lock = `fluent:session-key:${APP_ID}:${CHAIN_ID}`;
+    const locks = vi.spyOn(navigator.locks, "request");
+    const rotated = `0x04${"34".repeat(64)}`;
+    // A consent rotates the key under the lock while the recovery for the old key is answered.
+    await navigator.locks.request(lock, async () => {
+      answer();
+      await waitFor(() =>
+        expect(locks.mock.calls.filter(([name]) => name === lock).length).toBe(2),
+      );
+      window.localStorage.setItem(
+        GRANT_RECORD,
+        JSON.stringify({ chainId: CHAIN_ID, pubkey: rotated, grant: grantOf() }),
+      );
+      window.localStorage.setItem(
+        CREDENTIALS,
+        JSON.stringify({
+          ...JSON.parse(window.localStorage.getItem(CREDENTIALS) ?? "{}"),
+          pubkey: rotated,
+        }),
+      );
+    });
+    await settle();
+    expect(keptGrantRecord()?.pubkey).toBe(rotated);
   });
 });

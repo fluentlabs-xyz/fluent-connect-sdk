@@ -92,7 +92,9 @@ with `not_connected` until the person logs in again.
 The Session key is a non-extractable ECDSA P-256 key pair in the App origin's IndexedDB: its
 private key cannot be read or exported by any script. The browser holds one current key per App and
 chain, bound to the App account it was made for, and a separate pending key for each Wallet login
-in progress, which becomes the current key only when that login's own callback completes. A pending
+in progress, which becomes the current key only when that login's own callback completes, and for
+each consent window open, which becomes the current key only once its Session grant is kept (see
+[the consent window](#the-consent-window)). A pending
 key whose login never completes is deleted only when the App's session on that chain ends, by a
 logout or by a renewal that ends it. When the browser evicts the current
 key, or the stored key no longer signs, the App account stays connected and the widget creates a
@@ -350,6 +352,17 @@ person's click, before any `await`, or the browser blocks the window. One window
 call made while it is open, in this page; another tab opens its own. No URL of the window names
 the session key or the account. A login, a call the policy does not cover, and `signMessage()` or
 `signTypedData()` open no window.
+
+A new session key is generated for each Session grant: the service grants a key once, live or
+ended, so every consent window asks for a key no grant was ever given to. The widget creates it in a
+pending slot while the window opens, and sends it in the `consent_request` once it exists. When the
+wallet grants it and the grant verifies, the grant is kept, the new key becomes the current one and
+the old key is deleted. When the person refuses or closes the window, or the session changes before
+the grant arrives, the new key is deleted, and the current key and the kept grant stay as they were.
+A kept grant that has expired, that names another policy revision than the App's active one, or that
+an execution forgot because the service reported it ended (`grant_absent`, `grant_ended`,
+`revision_invalid`) is not used: the next covered call or `requestConsent()` opens the window for a
+new key. A grant ended from the Dashboard is found out at the next execution, which forgets it.
 
 The window and the App page exchange version-1 messages with `postMessage` (the A.4 contract):
 

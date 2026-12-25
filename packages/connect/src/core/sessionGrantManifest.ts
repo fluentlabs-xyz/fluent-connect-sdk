@@ -190,6 +190,19 @@ export function readActiveSessionRules(
 }
 
 /**
+ * Returns the number of the App's active policy revision, from its metadata, or `null` when the
+ * metadata is for another App or chain, has session keys off or has no active revision.
+ */
+export function readActiveRevision(
+  metadata: unknown,
+  appId: string,
+  chainId: number,
+): number | null {
+  const revision = activeRevision(metadata, appId, chainId)?.revision;
+  return typeof revision === "number" ? revision : null;
+}
+
+/**
  * Reports whether a verified Session grant is ready for use on the chain under the App's
  * metadata: a complete Module manifest whose rebuilt modules and EntryPoint are the ones the
  * installed ZeroDev packages use, whose paymaster is the grant's, and whose every address, code
