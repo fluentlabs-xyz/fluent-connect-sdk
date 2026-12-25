@@ -13,11 +13,12 @@ import {
 import { KERNEL_V3_3 } from "@zerodev/sdk/constants";
 import {
   type AbiFunction,
+  type AbiParameter,
   type EncodeFunctionDataParameters,
   type Address,
   createPublicClient,
   custom,
-  decodeFunctionData,
+  decodeAbiParameters,
   encodeAbiParameters,
   encodeFunctionData,
   getAddress,
@@ -32,12 +33,24 @@ import {
 } from "viem";
 import { entryPoint07Address } from "viem/account-abstraction";
 
-/** One call a Session grant allows: a contract, a function and the exact arguments it takes. */
+/**
+ * One argument of a rule's function, with exactly one condition: the one value it `equals`, `any`
+ * value, or a value that is `lte` a bound. `type` is the argument's JSON-ABI type.
+ */
+export type SessionGrantArgument = { name: string; type: string } & (
+  | { equals: string }
+  | { any: true }
+  | { lte: string }
+);
+
+/** One call a Session grant allows: a contract, a function and a condition on each argument. */
 export type SessionGrantRule = {
+  /** What the call does, in plain language; absent on a revision written without one. */
+  label?: string;
   target: Address;
   signature: string;
   selector: Hex;
-  arguments: Array<{ name: string; type: string; equals: string }>;
+  arguments: SessionGrantArgument[];
   native_value_per_call: string;
   registry_entry_id?: string;
 };
@@ -140,41 +153,119 @@ function ruleFunction(rule: SessionGrantRule): AbiFunction | null {
 }
 
 /**
- * Returns the value a rule's argument must equal for `account`, or `null` for a type or value
- * this SDK does not rebuild: an `address` is `"account"` or an address, an integer a decimal.
+ * One check a rule makes on its call: the 32-byte head word `offset` bytes after the selector
+ * equals `word`, or, when `lte` is set, is at most `word` read as an unsigned integer. These are
+ * the EQUAL and LESS_THAN_OR_EQUAL conditions the Call policy enforces on chain.
  */
-function argumentValue(
-  argument: SessionGrantRule["arguments"][number],
-  account: Address,
-): Address | bigint | null {
-  if (argument.type === "address") {
-    if (argument.equals === "account") return account;
-    return isAddress(argument.equals, { strict: false }) ? getAddress(argument.equals) : null;
+type Condition = { lte: boolean; offset: number; word: Hex };
+
+const FIXED_ARRAY = /^(.+)\[(\d+)\]$/;
+
+/** Reports whether ABI encodes `param` out of line, behind an offset word in the head. */
+function isDynamic(param: AbiParameter): boolean {
+  if (param.type === "string" || param.type === "bytes" || param.type.endsWith("[]")) return true;
+  const [, element] = FIXED_ARRAY.exec(param.type) ?? [];
+  if (element) return isDynamic({ ...param, type: element });
+  return param.type === "tuple" && "components" in param && param.components.some(isDynamic);
+}
+
+/**
+ * Returns the bytes `param` takes in the head: one offset word when it is dynamic, its whole
+ * encoding when it is a static tuple or fixed array, which ABI inlines, and one word otherwise.
+ */
+function headSize(param: AbiParameter): number {
+  if (isDynamic(param)) return 32;
+  const [, element, length] = FIXED_ARRAY.exec(param.type) ?? [];
+  if (element) return Number(length) * headSize({ ...param, type: element });
+  if (param.type === "tuple" && "components" in param) {
+    return param.components.reduce((size, component) => size + headSize(component), 0);
   }
-  if (/^uint(8|16|32|64|128|256)?$/.test(argument.type) && isDecimal(argument.equals)) {
-    return BigInt(argument.equals);
+  return 32;
+}
+
+/**
+ * Returns the value an `equals` condition names for a static argument of `type`, or `null` for a
+ * type that takes `any` only or a value that is not canonical: `"account"` or a non-zero address,
+ * a decimal integer, `true` or `false`, or 0x hex of exactly N bytes for a bytesN.
+ */
+function equalsValue(type: string, value: string, account: Address): unknown {
+  if (type === "address") {
+    if (value === "account") return account;
+    return isAddress(value, { strict: false }) && !sameHex(value, zeroAddress)
+      ? getAddress(value)
+      : null;
   }
+  if (type === "bool") return value === "true" ? true : value === "false" ? false : null;
+  if (/^u?int\d+$/.test(type)) {
+    return /^-?(0|[1-9][0-9]*)$/.test(value) && value !== "-0" ? BigInt(value) : null;
+  }
+  if (/^bytes\d+$/.test(type)) return isHexOf(value, Number(type.slice(5))) ? value : null;
   return null;
 }
+
+/**
+ * Returns the conditions of `rule` for `account` at each argument's true head offset, each value
+ * as the word ABI encodes it, or `null` when the signature does not parse, an argument's type is
+ * not the signature's, or a condition does not fit its argument's type.
+ */
+function ruleConditions(rule: SessionGrantRule, account: Address): Condition[] | null {
+  const fn = ruleFunction(rule);
+  if (!fn || fn.inputs.length !== rule.arguments.length) return null;
+  const conditions: Condition[] = [];
+  let offset = 0;
+  for (const [index, input] of fn.inputs.entries()) {
+    const argument = rule.arguments[index];
+    if (argument?.type !== input.type) return null;
+    if (!("any" in argument)) {
+      const value =
+        "equals" in argument
+          ? equalsValue(input.type, argument.equals, account)
+          : /^uint\d+$/.test(input.type) && isDecimal(argument.lte)
+            ? BigInt(argument.lte)
+            : null;
+      if (value === null) return null;
+      try {
+        // viem refuses an integer outside its width and a bytesN of another length.
+        const word = encodeAbiParameters([{ type: input.type }], [value]);
+        conditions.push({ lte: "lte" in argument, offset, word });
+      } catch {
+        return null;
+      }
+    }
+    offset += headSize(input);
+  }
+  return conditions;
+}
+
+/** Reports whether `value` is one argument of a rule: a name, a type and exactly one condition. */
+const isArgument = (value: unknown) =>
+  isRecord(value) &&
+  Object.keys(value).length === 3 &&
+  typeof value.name === "string" &&
+  typeof value.type === "string" &&
+  (typeof value.equals === "string" || value.any === true || typeof value.lte === "string");
+
+/** Reports whether `value` is a rule's optional label: plain text of 1 to 80 characters. */
+const isLabel = (value: unknown) =>
+  value === undefined ||
+  (typeof value === "string" &&
+    value.trim() !== "" &&
+    [...value].length <= 80 &&
+    !/\p{Cc}/u.test(value));
 
 /** Narrows one rule, or answers `null` for one the SDK cannot rebuild exactly. */
 function readRule(value: unknown): SessionGrantRule | null {
   if (!isRecord(value)) return null;
-  const { target, signature, selector, arguments: args, native_value_per_call } = value;
+  const { label, target, signature, selector, arguments: args, native_value_per_call } = value;
   if (
+    !isLabel(label) ||
     typeof target !== "string" ||
     !isAddress(target, { strict: false }) ||
     typeof signature !== "string" ||
     !isHexOf(selector, 4) ||
     !Array.isArray(args) ||
     !isDecimal(native_value_per_call) ||
-    !args.every(
-      (arg) =>
-        isRecord(arg) &&
-        typeof arg.name === "string" &&
-        typeof arg.type === "string" &&
-        typeof arg.equals === "string",
-    )
+    ![...args].every(isArgument)
   ) {
     return null;
   }
@@ -182,9 +273,8 @@ function readRule(value: unknown): SessionGrantRule | null {
   const rule = value as SessionGrantRule;
   const fn = ruleFunction(rule);
   if (!fn || !sameHex(toFunctionSelector(fn), selector)) return null;
-  if (fn.inputs.length !== args.length) return null;
-  if (!fn.inputs.every((input, index) => input.type === rule.arguments[index]?.type)) return null;
-  return rule;
+  // Any account will do: only the word of an `equals: "account"` depends on it.
+  return ruleConditions(rule, zeroAddress) ? rule : null;
 }
 
 /** Reports whether `value` is one entry of a policy's `token_caps`. */
@@ -291,17 +381,21 @@ function readGrant(value: unknown): SessionGrant | null {
  */
 export async function buildSessionPermission(grant: SessionGrant) {
   const account = getAddress(grant.account);
-  const permissions = [];
+  const permissions: NonNullable<Parameters<typeof toCallPolicy>[0]["permissions"]>[number][] = [];
   for (const rule of grant.policy.rules) {
-    const fn = ruleFunction(rule);
-    const args = rule.arguments.map((argument) => argumentValue(argument, account));
-    if (!fn || args.some((arg) => arg === null)) return null;
+    const conditions = ruleConditions(rule, account);
+    if (!conditions) return null;
+    // Explicit rules: the package's ABI-argument path puts argument i at 32 × i and left-pads every
+    // value, which misplaces an argument after a static tuple and misencodes a bytesN or an intN.
     permissions.push({
       target: getAddress(rule.target),
       valueLimit: BigInt(rule.native_value_per_call),
-      abi: [fn],
-      functionName: fn.name,
-      args: args.map((value) => ({ condition: ParamCondition.EQUAL, value })),
+      selector: rule.selector,
+      rules: conditions.map(({ lte, offset, word }) => ({
+        condition: lte ? ParamCondition.LESS_THAN_OR_EQUAL : ParamCondition.EQUAL,
+        offset,
+        params: [word],
+      })),
     });
   }
   const x = BigInt(grant.session_pubkey.x);
@@ -337,8 +431,7 @@ export async function buildSessionPermission(grant: SessionGrant) {
       policies: [
         toCallPolicy({
           policyVersion: CallPolicyVersion.V0_0_4,
-          // Each permission pairs a one-function ABI with that function's own arguments.
-          permissions: permissions as never,
+          permissions,
         }),
         toTimestampPolicy({
           validAfter: grant.policy.valid_after,
@@ -392,9 +485,34 @@ export async function verifySessionGrant(
 }
 
 /**
- * Reports whether every call is one of `rules` for `account`: the rule's target, its function
- * with exactly the arguments it fixes, and no more native value than it allows. A call given as
- * `abi`, `method` and `args` is encoded first; one that does not encode is not covered.
+ * Reports whether `rule` covers a call to its target with its selector, as the service's `Match`
+ * does: exactly the rule's native value, calldata that is the canonical encoding of arguments of
+ * the rule's signature (no trailing bytes, dirty padding, unusual offsets or integer outside its
+ * width), and head words that meet every condition at its offset.
+ */
+function ruleCovers(rule: SessionGrantRule, account: Address, value: bigint, data: Hex): boolean {
+  const fn = ruleFunction(rule);
+  const conditions = ruleConditions(rule, account);
+  if (!fn || !conditions || value !== BigInt(rule.native_value_per_call)) return false;
+  const encoded: Hex = `0x${data.slice(10)}`;
+  try {
+    const canonical = encodeAbiParameters(fn.inputs, decodeAbiParameters(fn.inputs, encoded));
+    if (!sameHex(canonical, encoded)) return false;
+  } catch {
+    return false;
+  }
+  return conditions.every(({ lte, offset, word }) => {
+    const actual = BigInt(`0x${encoded.slice(2 + 2 * offset, 66 + 2 * offset)}`);
+    return lte ? actual <= BigInt(word) : actual === BigInt(word);
+  });
+}
+
+/**
+ * Reports whether every call is one of `rules` for `account`: the first rule with the call's
+ * target and selector decides, as in the service's `Match`, and covers the call only with exactly
+ * its native value and arguments that meet its conditions. A call given as `abi`, `method` and
+ * `args` is encoded first; one that does not encode is not covered, nor is any call for the zero
+ * account.
  */
 export function sessionRulesCover(
   rules: readonly SessionGrantRule[],
@@ -408,7 +526,13 @@ export function sessionRulesCover(
     args?: readonly unknown[];
   }>,
 ): boolean {
-  if (calls.length === 0 || !isAddress(account, { strict: false })) return false;
+  if (
+    calls.length === 0 ||
+    !isAddress(account, { strict: false }) ||
+    sameHex(account, zeroAddress)
+  ) {
+    return false;
+  }
   const owner = getAddress(account);
   return calls.every((call) => {
     let data = call.data;
@@ -424,29 +548,10 @@ export function sessionRulesCover(
         return false;
       }
     }
-    if (!data) return false;
-    return rules.some((rule) => {
-      const fn = ruleFunction(rule);
-      if (
-        !fn ||
-        !sameHex(rule.target, call.to) ||
-        (call.value ?? 0n) > BigInt(rule.native_value_per_call)
-      )
-        return false;
-      try {
-        const decoded = decodeFunctionData({ abi: [fn], data });
-        const args = decoded.args ?? [];
-        return rule.arguments.every((argument, index) => {
-          const expected = argumentValue(argument, owner);
-          const actual = args[index];
-          return typeof expected === "bigint"
-            ? actual === expected
-            : typeof actual === "string" && expected !== null && sameHex(actual, expected);
-        });
-      } catch {
-        return false;
-      }
-    });
+    if (!data || data.length < 10) return false;
+    const selector = data.slice(0, 10);
+    const rule = rules.find((r) => sameHex(r.target, call.to) && sameHex(r.selector, selector));
+    return rule !== undefined && ruleCovers(rule, owner, call.value ?? 0n, data);
   });
 }
 
