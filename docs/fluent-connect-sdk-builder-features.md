@@ -554,7 +554,13 @@ deployed, not `ecrecover`:
   signature when the signer has no code and calls ERC-1271 `isValidSignature` otherwise. It
   accepts a Fluent ID's signature made after the account is deployed. A signature made before
   deployment stays ERC-6492-wrapped: `SignatureChecker` fails it with `ecrecover` while the account
-  has no code, and after deployment passes it to `isValidSignature` unchanged, where it fails too.
+  has no code, and after deployment passes it to `isValidSignature` unchanged. Kernel v3.3, the
+  version the SDK deploys, has no ERC-6492 handling there:
+  [`_verifySignature`](https://github.com/zerodevapp/kernel/blob/v3.3/src/core/ValidationManager.sol#L424)
+  reads the wrapper's first byte as its own validation mode and hands the rest to the validator.
+  On an anvil fork of Fluent testnet, a deployed Kernel v3.3 account with the ECDSA root validator
+  reverts in `isValidSignature` on such a wrapped signature, so `SignatureChecker` returns false,
+  and returns the ERC-1271 magic value for the signature inside the wrapper.
 - A contract verifier that may receive a signature made before deployment unwraps it per ERC-6492
   (deploying the account through the factory call the wrapper carries when the account has no
   code yet) and checks the inner signature with ERC-1271, or verifies through an ERC-6492
