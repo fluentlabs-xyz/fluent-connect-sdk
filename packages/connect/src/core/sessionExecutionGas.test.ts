@@ -7,6 +7,7 @@ import {
   readSessionGasLimits,
   SESSION_GAS_FIELDS,
   type SessionGasLimits,
+  sessionGasCeiling,
 } from "./sessionExecutionGas";
 
 const ANSWER = {
@@ -57,24 +58,36 @@ describe("readSessionGasLimits", () => {
   });
 });
 
-describe("exceedsSessionGasCeiling", () => {
+describe("sessionGasCeiling", () => {
   it.each([
     [{ deploys: true, enables: true }, 2_500_000n],
     [{ deploys: false, enables: true }, 2_000_000n],
-    [{ deploys: false, enables: false }, 600_000n],
-  ])("lets an operation that %j reach its ceiling and not pass it", (operation, ceiling) => {
-    const limits: SessionGasLimits = {
-      callGasLimit: ceiling - 4n,
-      verificationGasLimit: 1n,
-      preVerificationGas: 1n,
-      paymasterVerificationGasLimit: 1n,
-      paymasterPostOpGasLimit: 1n,
-    };
-    expect(exceedsSessionGasCeiling(limits, operation)).toBe(false);
-    expect(exceedsSessionGasCeiling({ ...limits, callGasLimit: ceiling - 3n }, operation)).toBe(
-      true,
-    );
-  });
+    [{ deploys: false, enables: false }, 900_000n],
+  ])(
+    "gives an operation that %j the ceiling %s under a revision of 900,000",
+    (operation, ceiling) => {
+      expect(sessionGasCeiling(operation, 900_000n)).toBe(ceiling);
+    },
+  );
+});
+
+describe("exceedsSessionGasCeiling", () => {
+  it.each([2_500_000n, 2_000_000n, 600_000n])(
+    "lets the limits reach the ceiling %s and not pass it",
+    (ceiling) => {
+      const limits: SessionGasLimits = {
+        callGasLimit: ceiling - 4n,
+        verificationGasLimit: 1n,
+        preVerificationGas: 1n,
+        paymasterVerificationGasLimit: 1n,
+        paymasterPostOpGasLimit: 1n,
+      };
+      expect(exceedsSessionGasCeiling(limits, ceiling)).toBe(false);
+      expect(exceedsSessionGasCeiling({ ...limits, callGasLimit: ceiling - 3n }, ceiling)).toBe(
+        true,
+      );
+    },
+  );
 
   // A bundler estimate (eth_estimateUserOperationGas) of an operation of a deployed account that
   // enables its permission; an estimate, not a measured execution.
@@ -87,6 +100,11 @@ describe("exceedsSessionGasCeiling", () => {
       paymasterPostOpGasLimit: 1n,
     };
     expect(SESSION_GAS_FIELDS.reduce((sum, field) => sum + estimate[field], 0n)).toBe(1_730_648n);
-    expect(exceedsSessionGasCeiling(estimate, { deploys: false, enables: true })).toBe(false);
+    expect(
+      exceedsSessionGasCeiling(
+        estimate,
+        sessionGasCeiling({ deploys: false, enables: true }, 600_000n),
+      ),
+    ).toBe(false);
   });
 });

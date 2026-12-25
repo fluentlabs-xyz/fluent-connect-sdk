@@ -19,7 +19,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { isSessionGrantReadyForChain } from "./sessionGrantManifest";
+import { isSessionGrantReadyForChain, readActiveOperationGasCeiling } from "./sessionGrantManifest";
 
 type Grant = Parameters<typeof isSessionGrantReadyForChain>[0];
 
@@ -674,5 +674,31 @@ describe("isSessionGrantReadyForChain", () => {
     ],
   ])("is not ready for a grant with %s", (_name, change) => {
     expect(ready(grantWith(change), METADATA)).toBe(false);
+  });
+});
+
+describe("readActiveOperationGasCeiling", () => {
+  const withCeiling = (max_operation_gas: unknown) => ({
+    ...METADATA,
+    policy_revision: { ...METADATA.policy_revision, max_operation_gas },
+  });
+
+  it("takes the active revision's max_operation_gas", () => {
+    expect(readActiveOperationGasCeiling(withCeiling(900_000), APP_ID, 20994)).toBe(900_000n);
+  });
+
+  it("keeps 600,000 for a revision that sets no max_operation_gas", () => {
+    expect(readActiveOperationGasCeiling(METADATA, APP_ID, 20994)).toBe(600_000n);
+  });
+
+  it.each([0, -1, 1.5, "900000", null, Number.MAX_SAFE_INTEGER + 2])(
+    "keeps 600,000 for a max_operation_gas of %j",
+    (value) => {
+      expect(readActiveOperationGasCeiling(withCeiling(value), APP_ID, 20994)).toBe(600_000n);
+    },
+  );
+
+  it("keeps 600,000 for the metadata of another chain", () => {
+    expect(readActiveOperationGasCeiling(withCeiling(900_000), APP_ID, 1)).toBe(600_000n);
   });
 });

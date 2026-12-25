@@ -293,9 +293,12 @@ refuses a sum above its ceiling, and so does the SDK before it signs:
 | --- | --- |
 | deploys the account and enables the permission | 2,500,000, provisional |
 | enables the permission of a deployed account | 2,000,000 |
-| any later operation | 600,000 |
+| any later operation | the `max_operation_gas` of the grant's revision; 600,000 when it sets none |
 
-The 2,500,000 is provisional: it is projected from an estimate on a deployed account and is to be
+The SDK reads `max_operation_gas` from the App metadata's active `policy_revision`, which an
+operation runs only under when it is the grant's own revision; a value that is not a positive
+integer counts as none. The service keeps that value within its platform maximum. A refusal of
+the SDK names the ceiling it applied. The 2,500,000 is provisional: it is projected from an estimate on a deployed account and is to be
 replaced by a value measured on a real new account.
 
 The SDK estimates the whole operation at the bundler with a stub in place of the signature, as long
