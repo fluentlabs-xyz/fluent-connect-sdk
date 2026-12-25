@@ -35,16 +35,24 @@ export function readSessionGasLimits<Field extends SessionGasField>(
   return limits as Record<Field, bigint>;
 }
 
+/** The ceiling of an operation that uses an installed permission when its revision sets none. */
+export const DEFAULT_OPERATION_GAS_CEILING = 600_000n;
+
 /**
- * Reports whether the five limits together pass the service's ceiling for the operation: 2,500,000
- * when it deploys the account and enables the permission, 2,000,000 when it only enables the
- * permission, 600,000 once the permission is installed. The 2,500,000 is provisional, projected
- * from a deployed account, and is to be replaced by a value measured on a real new account.
+ * Returns the service's ceiling of the five limits of an operation: 2,500,000 when it deploys the
+ * account and enables the permission, 2,000,000 when it only enables the permission, and
+ * `operationGasCeiling`, the ceiling of the grant's revision, once the permission is installed.
+ * The 2,500,000 is provisional, projected from a deployed account, and is to be replaced by a
+ * value measured on a real new account.
  */
-export function exceedsSessionGasCeiling(
-  limits: SessionGasLimits,
+export function sessionGasCeiling(
   operation: { deploys: boolean; enables: boolean },
-): boolean {
-  const ceiling = operation.deploys ? 2_500_000n : operation.enables ? 2_000_000n : 600_000n;
+  operationGasCeiling: bigint,
+): bigint {
+  return operation.deploys ? 2_500_000n : operation.enables ? 2_000_000n : operationGasCeiling;
+}
+
+/** Reports whether the five limits together pass `ceiling`. */
+export function exceedsSessionGasCeiling(limits: SessionGasLimits, ceiling: bigint): boolean {
   return SESSION_GAS_FIELDS.reduce((sum, field) => sum + limits[field], 0n) > ceiling;
 }

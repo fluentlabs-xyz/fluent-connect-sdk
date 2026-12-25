@@ -28,6 +28,7 @@ import { fetchSessionGrant, readSessionGrant } from "../../core/sessionGrant";
 import {
   fetchAppSessionMetadata,
   isSessionGrantReadyForChain,
+  readActiveOperationGasCeiling,
   readActiveRevision,
   readActiveSessionRules,
 } from "../../core/sessionGrantManifest";
@@ -776,7 +777,13 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         });
         // A renewal may outlast the session or the grant.
         if (!isCurrent()) throw consentRequired();
-        return { grant, key, authToken };
+        // The metadata is the grant's own revision: `isSessionGrantReadyForChain` held it so.
+        return {
+          grant,
+          key,
+          authToken,
+          operationGasCeiling: readActiveOperationGasCeiling(metadata, appId, chainId),
+        };
       },
     [appId, chainId, connected, publicApiUrl, renewalOffsetSeconds, rulesKey, stillCurrent],
   );

@@ -8,6 +8,7 @@ import { isAddress, zeroAddress } from "viem";
 import { entryPoint07Address } from "viem/account-abstraction";
 
 import { requestJson } from "../utils/postJson";
+import { DEFAULT_OPERATION_GAS_CEILING } from "./sessionExecutionGas";
 import { readSessionRules, type SessionGrant, type SessionGrantRule } from "./sessionGrantPolicy";
 
 /**
@@ -200,6 +201,22 @@ export function readActiveRevision(
 ): number | null {
   const revision = activeRevision(metadata, appId, chainId)?.revision;
   return typeof revision === "number" ? revision : null;
+}
+
+/**
+ * Returns the gas ceiling of an operation that uses an installed permission under the App's
+ * active policy revision: its `max_operation_gas`, or `DEFAULT_OPERATION_GAS_CEILING` when the
+ * revision sets none, sets one that is not a positive integer, or does not read.
+ */
+export function readActiveOperationGasCeiling(
+  metadata: unknown,
+  appId: string,
+  chainId: number,
+): bigint {
+  const ceiling = activeRevision(metadata, appId, chainId)?.max_operation_gas;
+  return typeof ceiling === "number" && Number.isSafeInteger(ceiling) && ceiling > 0
+    ? BigInt(ceiling)
+    : DEFAULT_OPERATION_GAS_CEILING;
 }
 
 /**

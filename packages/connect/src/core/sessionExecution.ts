@@ -37,7 +37,11 @@ import {
 import { debugWarn } from "./debugLogger";
 import { createFluentBundlerTransport, createFluentRpcTransport } from "./rpc";
 import { requireWebLocks } from "./sessionCredentials";
-import { exceedsSessionGasCeiling, readSessionGasLimits } from "./sessionExecutionGas";
+import {
+  exceedsSessionGasCeiling,
+  readSessionGasLimits,
+  sessionGasCeiling,
+} from "./sessionExecutionGas";
 import { readSessionGrant } from "./sessionGrant";
 import { forgetKnownSessionGrant } from "./sessionGrantCleanup";
 import { buildSessionPermission, type SessionGrant, sessionRulesCover } from "./sessionGrantPolicy";
@@ -60,6 +64,8 @@ export type SessionExecutionContext = {
   key: FluentSessionKey;
   /** The App account's Auth token. */
   authToken: string;
+  /** The gas ceiling the grant's revision sets for an operation that uses the installed permission. */
+  operationGasCeiling: bigint;
 };
 
 /** A call of the App, encoded. */
@@ -248,7 +254,7 @@ async function submit(
 ): Promise<{ hash: Hash; deadline: number }> {
   const { chain, sponsorshipUrl } = environment;
   // Read again: the turn may have come only after an earlier operation was included.
-  const { grant } = await current();
+  const { grant, operationGasCeiling } = await current();
   const { account, permission_id: permissionId, policy } = grant;
   const record = await reconcile(key, readRecord(key, permissionId), account, {
     chainClient,
@@ -367,10 +373,11 @@ async function submit(
   const deadline = Date.now() + INCLUSION_WINDOW_MS;
   // Approved but not sent, the nonce is used again: the service replaces its Hold for it.
   freeNonceKey();
-  if (exceedsSessionGasCeiling(approved, { deploys: !deployed, enables })) {
+  const ceiling = sessionGasCeiling({ deploys: !deployed, enables }, operationGasCeiling);
+  if (exceedsSessionGasCeiling(approved, ceiling)) {
     throw new FluentAuthError(
       "out_of_policy",
-      "The gas of the operation is above the ceiling of a session key operation.",
+      `The gas of the operation is above ${ceiling.toLocaleString("en-US")}, the ceiling of this session key operation.`,
     );
   }
 

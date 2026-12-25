@@ -1548,10 +1548,36 @@ describe("first use of a Session grant", () => {
       await openApp(account);
       world.sponsorship = [summing(ceiling + 1n, field)];
       const refusal = await refusalOf(execute());
-      expect(refusal).toMatchObject({ name: "FluentAuthError", code: "out_of_policy" });
+      expect(refusal).toMatchObject({
+        name: "FluentAuthError",
+        code: "out_of_policy",
+        message: expect.stringContaining(ceiling.toLocaleString("en-US")),
+      });
       expectNothingSent();
     },
   );
+
+  it("lets an installed permission's operation reach the max_operation_gas of the grant's revision", async () => {
+    Object.assign(world.metadata.policy_revision, { max_operation_gas: 900_000 });
+    await openApp("installed");
+    world.sponsorship = [summing(900_000n, "callGasLimit")];
+    await executed();
+    const sent = at(submitted(), 0);
+    expect(FIELDS.reduce((sum, name) => sum + (big(sent[name]) ?? 0n), 0n)).toBe(900_000n);
+  });
+
+  it("refuses one gas above the max_operation_gas of the grant's revision and names it", async () => {
+    Object.assign(world.metadata.policy_revision, { max_operation_gas: 900_000 });
+    await openApp("installed");
+    world.sponsorship = [summing(900_001n, "callGasLimit")];
+    const refusal = await refusalOf(execute());
+    expect(refusal).toMatchObject({
+      name: "FluentAuthError",
+      code: "out_of_policy",
+      message: expect.stringContaining("900,000"),
+    });
+    expectNothingSent();
+  });
 
   it.each(FIELDS)("refuses an approval whose %s is wider than its field", async (field) => {
     await openApp("installed");

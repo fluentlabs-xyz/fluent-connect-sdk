@@ -199,6 +199,7 @@ const held = async () => ({
   grant: GRANT,
   key: { ...key, pubkey: PUBKEY },
   authToken: "token",
+  operationGasCeiling: 600_000n,
 });
 
 const execute = (current = held) =>
