@@ -147,6 +147,33 @@ const withArgument = (rule: SessionGrantRule, index: number, argument: unknown) 
   ...rule,
   arguments: rule.arguments.map((current, i) => (i === index ? argument : current)),
 });
+
+/** `rules` read as the SDK reads a revision's rules; a fixture that does not read fails here. */
+function readRules(rules: unknown[]): SessionGrantRule[] {
+  const read = readSessionRules(rules);
+  if (!read) throw new Error("the rules do not read");
+  return read;
+}
+
+describe("sessionRulesCover on two rules with the same target and selector", () => {
+  // `SET_ALL` with `amount` unchecked or bound at 0: the vector's call, with an amount of 1000000,
+  // meets the first and not the second.
+  const allowing = withArgument(SET_ALL, 9, { name: "amount", type: "uint256", any: true });
+  const refusing = withArgument(SET_ALL, 9, { name: "amount", type: "uint256", lte: "0" });
+  const vector = vectors.conditionMatch.find(({ name }) => name === "every static condition holds");
+  if (!vector) throw new Error("no vector every static condition holds");
+  const call = { to: vector.target, value: 0n, data: hexOf(vector.data) };
+
+  it("covers the call when the first rule allows it", () => {
+    expect(sessionRulesCover(readRules([allowing, refusing]), ACCOUNT, [call])).toBe(true);
+  });
+
+  it("refuses the call when the first rule refuses it, though a later one allows it", () => {
+    // The service's `Match` lets the first rule with the call's target and selector decide.
+    expect(sessionRulesCover(readRules([refusing, allowing]), ACCOUNT, [call])).toBe(false);
+  });
+});
+
 /** pick(int256 score, uint8 slot, bytes8 code) */
 const PICK = everyConditionRule(2);
 /** afterTuple((uint64,address) pair, uint256 amount, bytes data, uint32[2] window, address owner) */
