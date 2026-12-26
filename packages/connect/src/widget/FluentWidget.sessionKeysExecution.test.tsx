@@ -3380,6 +3380,49 @@ describe("consent offered after a Wallet login", () => {
     expect(credentialsPubkey()).toBe(PUBKEY.toLowerCase());
   });
 
+  it("closes the notice when another tab keeps a grant for the session's key", async () => {
+    await returnFromLogin();
+    render(await widgetElement(optedIn()));
+    await notice();
+    // This page's own recovery found no grant at the service.
+    await settle();
+    expect(keptGrantRecord()).toBeNull();
+    act(() => {
+      window.localStorage.setItem(
+        GRANT_RECORD,
+        JSON.stringify({ chainId: CHAIN_ID, pubkey: PUBKEY.toLowerCase(), grant: grantOf() }),
+      );
+      window.dispatchEvent(new StorageEvent("storage", { key: GRANT_RECORD }));
+    });
+    await waitFor(() => expect(notices()).toEqual([]));
+    expect(credentialsPubkey()).toBe(PUBKEY.toLowerCase());
+  });
+
+  it("closes the notice when another instance on the page keeps a grant for the session's key", async () => {
+    await returnFromLogin();
+    render(await widgetElement(optedIn()));
+    await notice();
+    await settle();
+    expect(keptGrantRecord()).toBeNull();
+    // The widget's own module instance, which another widget on the page shares.
+    const { storeSessionGrant: storeOnPage } = await import("../core/sessionGrant");
+    act(() => {
+      storeOnPage(grantOf());
+    });
+    await waitFor(() => expect(notices()).toEqual([]));
+    expect(credentialsPubkey()).toBe(PUBKEY.toLowerCase());
+  });
+
+  it("closes the notice when the App turns consentAtLogin off, keeping the session", async () => {
+    await returnFromLogin();
+    const view = render(await widgetElement(optedIn()));
+    await notice();
+    view.rerender(await widgetElement(configOf({ consentAtLogin: false })));
+    await waitFor(() => expect(notices()).toEqual([]));
+    expect(context?.widget.account.address).toBe(ACCOUNT);
+    expect(window.open).not.toHaveBeenCalled();
+  });
+
   it.each<[string, () => void]>([
     ["the session ends", () => window.localStorage.removeItem(CREDENTIALS)],
     ["the consent scope changes", () => writeCredentials({ account: OTHER_ACCOUNT })],

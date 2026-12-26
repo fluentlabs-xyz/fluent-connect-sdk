@@ -63,17 +63,47 @@ export async function fetchSessionGrant(params: {
   );
 }
 
+/** Same-page listeners by grant record key: a `storage` event reaches only the other tabs. */
+const listeners = new Map<string, Set<() => void>>();
+
+/**
+ * Calls `listener` whenever this page or another tab of the origin writes the grant record of the
+ * App account on `chainId`; returns the unsubscribe.
+ */
+export function subscribeSessionGrant(
+  appId: string,
+  account: string,
+  chainId: number,
+  listener: () => void,
+): () => void {
+  const key = sessionGrantStorageKey(appId, account, chainId);
+  const set = listeners.get(key) ?? new Set();
+  set.add(listener);
+  listeners.set(key, set);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === key || event.key === null) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    set.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
 /**
  * Keeps a verified Session grant in the known grant record of its App account on its chain,
  * which a logout reads to delete the grant at the service, and returns whether storage accepted
  * the write; after `false` no grant is kept for its key.
  */
 export function storeSessionGrant(grant: SessionGrant): boolean {
-  return writeStoredValue(
+  const key = sessionGrantStorageKey(grant.app_id, grant.account, grant.chain_id);
+  const kept = writeStoredValue(
     resolveLocalStorage(),
-    sessionGrantStorageKey(grant.app_id, grant.account, grant.chain_id),
+    key,
     JSON.stringify({ chainId: grant.chain_id, pubkey: pubkeyOf(grant), grant }),
   );
+  if (kept) for (const listener of listeners.get(key) ?? []) listener();
+  return kept;
 }
 
 /**

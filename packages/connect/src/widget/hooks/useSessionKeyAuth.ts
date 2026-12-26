@@ -31,7 +31,11 @@ import {
   type SessionExecutionContext,
   type SessionExecutionEnvironment,
 } from "../../core/sessionExecution";
-import { fetchSessionGrant, readSessionGrant } from "../../core/sessionGrant";
+import {
+  fetchSessionGrant,
+  readSessionGrant,
+  subscribeSessionGrant,
+} from "../../core/sessionGrant";
 import {
   fetchAppSessionMetadata,
   isSessionGrantReadyForChain,
@@ -545,12 +549,10 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       });
       // Checked and kept under the lock a consent's key adoption takes, so neither overwrites the
       // other's grant.
-      const kept =
+      return (
         grant !== null &&
-        (await keepRecoveredSessionGrant({ appId, chainId, grant, holds: keyHeld }));
-      // The grant's write notifies no credential subscriber, so nothing else re-renders for it.
-      if (kept && live) closeLoginNotice();
-      return kept;
+        (await keepRecoveredSessionGrant({ appId, chainId, grant, holds: keyHeld }))
+      );
     };
     recover().then(
       (kept) => debugLog("[fluent widget] the Session grant recovery finished", { kept }),
@@ -560,16 +562,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     return () => {
       live = false;
     };
-  }, [
-    appId,
-    chainId,
-    publicApiUrl,
-    renewalOffsetSeconds,
-    connected,
-    pubkey,
-    activeRules,
-    closeLoginNotice,
-  ]);
+  }, [appId, chainId, publicApiUrl, renewalOffsetSeconds, connected, pubkey, activeRules]);
 
   const startLogin = useCallback(
     async (method: FluentWalletLoginMethod, isCurrent: () => boolean = () => true) => {
@@ -1017,6 +1010,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   // Offered once per completed Wallet login, when its session's rules are read and the browser
   // keeps the key: the button opens the consent window, which a browser blocks outside a click.
   useEffect(() => {
+    if (!consentAtLogin) closeLoginNotice();
     const login = completedLogin;
     if (!login) return;
     if (
@@ -1065,6 +1059,15 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     requestConsent,
     closeLoginNotice,
   ]);
+
+  // A grant kept for the key, by recovery or consent in this page or another tab, answers the
+  // notice: a grant write changes no credentials, so nothing else re-renders for it.
+  useEffect(() => {
+    if (!appId || !connected || !pubkey) return;
+    return subscribeSessionGrant(appId, connected, chainId, () => {
+      if (readyGrant(pubkey)) closeLoginNotice();
+    });
+  }, [appId, chainId, connected, pubkey, readyGrant, closeLoginNotice]);
 
   const execute = useCallback(
     ({ encodedCalls, isCurrent, confirmation, signal, ...environment }: SessionKeyOperation) => {
