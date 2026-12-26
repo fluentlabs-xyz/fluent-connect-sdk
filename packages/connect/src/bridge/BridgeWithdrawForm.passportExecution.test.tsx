@@ -8,9 +8,10 @@
  * - @wagmi/core@2.22.1 mock connector for the recipient on Sepolia.
  * - fetch for the Passport API, token prices and the ordinary Withdrawal's JSON-RPC reads.
  * - the smart account's sendCalls rejects an ordinary Withdrawal before broadcast.
+ * - Web Locks with one exclusive holder per name and nonblocking acquisition.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { signerToEcdsaValidator } from "@zerodev/ecdsa-validator";
 import { createKernelAccount, createKernelAccountClient } from "@zerodev/sdk";
@@ -145,6 +146,7 @@ let actualOutput: bigint;
 let checkFunding: boolean;
 let lost: boolean;
 let submitConflict: boolean;
+let statusOverride: Record<string, unknown>;
 let lastHash: string;
 let hold: Promise<void> | undefined;
 let changeAtConfirm: () => void;
@@ -225,7 +227,29 @@ async function prepared(operation_id: string) {
 }
 
 const requests: { path: string; body: unknown; auth: string | null }[] = [];
+
+function fakeLocks() {
+  const held = new Map<string, Promise<void>>();
+  return {
+    request(name: string, ...args: unknown[]) {
+      const callback = args.at(-1) as (lock: { name: string } | null) => Promise<void>;
+      const previous = held.get(name);
+      if (previous && (args[0] as LockOptions).ifAvailable)
+        return Promise.resolve().then(() => callback(null));
+      const run = (previous ?? Promise.resolve()).then(() => callback({ name }));
+      const done = run
+        .catch(() => {})
+        .finally(() => {
+          if (held.get(name) === done) held.delete(name);
+        });
+      held.set(name, done);
+      return run;
+    },
+  };
+}
+
 beforeEach(async () => {
+  Object.defineProperty(navigator, "locks", { configurable: true, value: fakeLocks() });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
   fault = undefined;
@@ -237,6 +261,7 @@ beforeEach(async () => {
   checkFunding = false;
   lost = false;
   submitConflict = false;
+  statusOverride = {};
   changeAtConfirm = () => {};
   currentFee = fee;
   share = 23085040000n;
@@ -308,7 +333,10 @@ beforeEach(async () => {
       return Response.json(receipt(body.operation_id), { status: 202 });
     }
     if (path.startsWith("execution/status/") && init?.method === "GET") {
-      return Response.json(receipt(path.slice("execution/status/".length)));
+      return Response.json({
+        ...receipt(path.slice("execution/status/".length)),
+        ...statusOverride,
+      });
     }
     return new Response(null, { status: 404 });
   });
@@ -329,6 +357,7 @@ function receipt(operation_id: string) {
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(navigator, "locks");
   localStorage.clear();
   vi.useRealTimers();
   vi.clearAllMocks();
@@ -420,6 +449,7 @@ async function mount() {
   });
   return {
     unmount: view.unmount,
+    form: within(view.container),
     reopen: () => act(() => control.reopen()),
     changeAccount: () => act(() => control.changeAccount()),
     disconnect: () =>
@@ -588,6 +618,7 @@ it("clears the failed full-fee Withdrawal and its draft when accepting Passport 
   fireEvent.click(accept());
   await screen.findByText("Delivered on Sepolia");
   fireEvent.click(screen.getByText("Make another withdrawal"));
+  await screen.findByLabelText("Amount to withdraw in ETH");
   expect(screen.queryByText("Full-fee send failed")).toBeNull();
   view.reopen();
   expect(input().getAttribute("value")).toBe("");
@@ -744,15 +775,90 @@ it("stops at review_required for a one wei output mismatch even if the service s
   expect(sign).toHaveBeenCalledOnce();
 });
 
-it("requires another review when the submitter explicitly refuses stale terms", async () => {
+it("offers new terms after status confirms that the refused reservation expired", async () => {
   submitConflict = true;
+  withdrawStatus = "expired";
   await review();
   fireEvent.click(accept());
   await screen.findByText(/Withdrawal expired/);
+  expect(requests.at(-1)?.path).toMatch(/^execution\/status\//);
   fireEvent.click(screen.getByText("Review new terms"));
   await screen.findByText("Passport subsidy at execution");
   expect(sign).toHaveBeenCalledOnce();
   expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+});
+
+it.each([{ user_op_hash: null }, { tx_hash: padHex("0x01") }])(
+  "stops for review when expiry has inconsistent evidence %j",
+  async (evidence) => {
+    submitConflict = true;
+    withdrawStatus = "expired";
+    statusOverride = evidence;
+    await review();
+    fireEvent.click(accept());
+    await screen.findByText(/review_required/);
+    expect(screen.queryByText("Review new terms")).toBeNull();
+  },
+);
+
+it("follows a conflicting submit through delivery without another signature", async () => {
+  submitConflict = true;
+  const view = await review();
+  fireEvent.click(accept());
+  await vi.waitFor(() => expect(requests.at(-1)?.path).toMatch(/^execution\/status\//));
+  screen.getByText("Source pending");
+  expect(screen.queryByText("Review new terms")).toBeNull();
+  withdrawStatus = "delivered";
+  view.reopen();
+  await screen.findByText("Delivered on Sepolia");
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+});
+
+it("blocks another withdrawal if an already pending operation is later reported expired", async () => {
+  const view = await review();
+  fireEvent.click(accept());
+  await screen.findByText("Source pending");
+  withdrawStatus = "expired";
+  view.reopen();
+  await screen.findByText(/review_required/);
+  expect(screen.queryByText("Review new terms")).toBeNull();
+});
+
+it("allows only one Passport confirmation and signature across two open forms", async () => {
+  let release: () => void = () => {};
+  hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = await review();
+  const second = await mount();
+  fireEvent.change(second.form.getByLabelText("Amount to withdraw in ETH"), {
+    target: { value: "0.001" },
+  });
+  await second.form.findByText("Passport subsidy at execution");
+  fireEvent.click(first.form.getByText("Accept and sign withdrawal"));
+  await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/confirm"));
+  fireEvent.click(second.form.getByText("Accept and sign withdrawal"));
+  try {
+    await second.form.findByText(/another window/);
+  } finally {
+    release();
+  }
+  await first.form.findByText("Source pending");
+  await second.form.findByText("Source pending");
+  expect(requests.filter((r) => r.path === "execution/confirm")).toHaveLength(1);
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(sign).toHaveBeenCalledOnce();
+});
+
+it("keeps ordinary pricing available without Web Locks", async () => {
+  Reflect.deleteProperty(navigator, "locks");
+  balance = amount * 2n;
+  await mount();
+  enter();
+  await screen.findByText(/Standard fee applies/);
+  expect(requests.map((request) => request.path)).toEqual(["quote"]);
+  expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
 });
 
 it("keeps a second press from signing or submitting the same operation twice", async () => {

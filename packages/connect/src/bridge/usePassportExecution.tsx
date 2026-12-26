@@ -35,7 +35,7 @@ export function usePassportExecution({
   refreshFee,
 }: Input) {
   const session = useContext(PassportSession);
-  const { attempt, pending, reset, submit } = usePassportAttempt(
+  const { attempt, canLock, exclusive, pending, reset, submit } = usePassportAttempt(
     session,
     native ? sender : undefined,
   );
@@ -52,6 +52,7 @@ export function usePassportExecution({
     recipient &&
     recipient !== zeroAddress &&
     fee &&
+    canLock &&
     !attempt
   );
   const operation = useMemo(() => {
@@ -172,22 +173,26 @@ export function usePassportExecution({
     const { id } = shown;
     const current = () => active.current === operation && accepting.current === press && !pending();
     try {
-      const token = await getToken();
-      if (!current()) return;
-      if (Date.parse(quote.expires_at) <= Date.now() || (await signer.readFee()) !== intent.fee)
-        throw new RequoteRequired();
-      if (!current()) return;
-      const response = await passportRequest(api, token, "execution/confirm", {
-        ...body,
-        quote_id: quote.quote_id,
-        operation_id: id,
+      const started = await exclusive(async () => {
+        if (!current()) return;
+        const token = await getToken();
+        if (!current()) return;
+        if (Date.parse(quote.expires_at) <= Date.now() || (await signer.readFee()) !== intent.fee)
+          throw new RequoteRequired();
+        if (!current()) return;
+        const response = await passportRequest(api, token, "execution/confirm", {
+          ...body,
+          quote_id: quote.quote_id,
+          operation_id: id,
+        });
+        if (!current()) return;
+        const signed = await signer.sign(intent, quote, id, response, current);
+        if (!current()) return;
+        if ((await signer.readFee()) !== intent.fee || Date.parse(quote.expires_at) <= Date.now())
+          throw new RequoteRequired();
+        if (current()) await submit(token, intent.amount, signed);
       });
-      if (!current()) return;
-      const signed = await signer.sign(intent, quote, id, response, current);
-      if (!current()) return;
-      if ((await signer.readFee()) !== intent.fee || Date.parse(quote.expires_at) <= Date.now())
-        throw new RequoteRequired();
-      if (current()) await submit(token, intent.amount, signed);
+      if (!started && current()) setNotice("A Passport withdrawal is open in another window.");
     } catch (error) {
       if (!current()) return;
       if (error instanceof RequoteRequired || Date.parse(quote.expires_at) <= Date.now()) {
@@ -232,10 +237,11 @@ export function usePassportExecution({
     status: attempt && (
       <div role="status" className="flex flex-col gap-3 text-sm">
         <strong>Passport withdrawal</strong>
-        {status === "review_required" ? (
+        {!canLock ? (
+          <span>Checking this operation requires Web Locks in this browser.</span>
+        ) : status === "review_required" ? (
           <span>
-            Review required (review_required). Check the source amount with support before trying
-            again.
+            Review required (review_required). Check the operation with support before trying again.
           </span>
         ) : status === "failed" || status === "expired" ? (
           <span>Withdrawal {status}. Review new terms before trying again.</span>
@@ -252,7 +258,7 @@ export function usePassportExecution({
           </>
         )}
         <span className="break-all">Operation ID {attempt.operation_id}</span>
-        {(status === "delivered" || status === "failed" || status === "expired") && (
+        {canLock && (status === "delivered" || status === "failed" || status === "expired") && (
           <Button onClick={reset}>
             {status === "delivered" ? "Make another withdrawal" : "Review new terms"}
           </Button>

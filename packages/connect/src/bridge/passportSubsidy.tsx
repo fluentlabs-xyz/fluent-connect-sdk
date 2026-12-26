@@ -75,15 +75,7 @@ export async function passportRequest(
     body: JSON.stringify(body),
   });
   if ([404, 405, 501].includes(response.status)) throw new CapabilityMissing();
-  if (response.status === 409) {
-    // At submit, only an explicit refusal rules out a transfer already in flight.
-    if (path === "execution/submit") {
-      const conflict: unknown = await response.json();
-      if (!record(conflict) || conflict.reason !== "requote_required")
-        throw new Error("Uncertain submission");
-    }
-    throw new RequoteRequired();
-  }
+  if (response.status === 409) throw new RequoteRequired();
   if (response.status !== status) throw new Error("Passport subsidy request failed");
   const result: unknown = await response.json();
   return result;

@@ -326,12 +326,21 @@ so the amount received can change. A known fee change requires another Review.
 
 This flow is for simulation. It accepts a deployed Kernel 0.3.3 with the ECDSA validator,
 EntryPoint 0.7, the testnet WETH and native gateway, and the simulation Safe
-`0x3333333333333333333333333333333333333333`. The service submits the signed operation.
-The widget saves the operation ID, hash, principal and status in local storage before
-submission. It needs writable storage to submit. Reopen Withdraw in the same App and
-browser with the same account to resume a pending operation. A timeout triggers status
-checks only. Source confirmation and Sepolia delivery are separate. A source amount
-mismatch stops the flow for review.
+`0x3333333333333333333333333333333333333333`. Only the service submits the signed operation.
+The widget needs Web Locks to coordinate confirmation and signing across tabs on the
+same origin. Without Web Locks, ordinary pricing and reimbursement remain available.
+Before submission the widget saves the operation ID, hash, principal and status in
+local storage. It needs writable storage to submit. Reopen Withdraw in the same App
+and browser with the same account to resume a pending operation.
+
+After handing over the signature, a timeout or HTTP 409 triggers status checks only.
+The quote deadline cannot revoke a Kernel signature. The simulator claims a reservation
+as pending before execution and can expire only an unclaimed reservation. To offer a
+new Review after expiry, the widget requires a matching operation ID and hash from
+the status endpoint, with no source transaction, message or output. Expiry after a
+pending or confirmed status stops the flow for review, as does a source amount mismatch.
+Source confirmation and Sepolia delivery are separate. Live execution would require
+independent verification that a released reservation cannot be executed later.
 
 To run the mocked Review from a built checkout, use
 `pnpm --filter @fluent.xyz/connect exec vitest run src/bridge/BridgeWithdrawForm.passportExecution.test.tsx`.

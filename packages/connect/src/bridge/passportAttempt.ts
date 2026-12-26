@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { keccak256, stringToHex } from "viem";
 import { z } from "zod";
 
@@ -9,7 +9,7 @@ import {
   writeStoredValue,
 } from "../core/browserStorage";
 import { atomic, hash } from "./passportExecution";
-import { passportRequest, RequoteRequired, type Session } from "./passportSubsidy";
+import { passportRequest, type Session } from "./passportSubsidy";
 
 const status = z.enum([
   "reserved",
@@ -82,14 +82,21 @@ function parse(raw: string | null) {
   }
 }
 
-// A late poll can race the submit response. Once an outcome needs review, even a later
-// "delivered" for this operation must not erase the discrepancy.
-function reconcile(key: string, response: unknown) {
+// The service can expire only an unclaimed reservation. Neither a quote deadline nor
+// a submit conflict revokes a Kernel signature that has already left the browser.
+function reconcile(key: string, response: unknown, source: "submit" | "status") {
   const attempt = parse(read(key));
   const parsed = result.safeParse(response);
   if (!attempt || terminal(attempt.status) || !parsed.success) return;
   const next = parsed.data;
   if (next.operation_id !== attempt.operation_id) return;
+  const hasMessage = next.message_hash !== null || next.actual_output_atomic !== null;
+  const invalidExpiry =
+    next.status === "expired" &&
+    (attempt.status !== "reserved" || !next.user_op_hash || next.tx_hash !== null || hasMessage);
+  const invalidFailure =
+    next.status === "failed" &&
+    (attempt.status === "source_confirmed" || !next.user_op_hash || !next.tx_hash || hasMessage);
   const mismatch =
     (next.user_op_hash !== null && next.user_op_hash.toLowerCase() !== attempt.user_op_hash) ||
     (next.actual_output_atomic !== null && next.actual_output_atomic !== attempt.amount);
@@ -99,11 +106,21 @@ function reconcile(key: string, response: unknown) {
       !next.message_hash ||
       !next.user_op_hash ||
       next.actual_output_atomic === null);
-  save(key, { ...attempt, status: mismatch || missingEvidence ? "review_required" : next.status });
+  if (mismatch || missingEvidence || invalidExpiry || invalidFailure) {
+    save(key, { ...attempt, status: "review_required" });
+    return;
+  }
+  // A stale read must never move a claimed operation back to an expirable reservation.
+  if (
+    (next.status === "expired" && source === "submit") ||
+    next.status === "reserved" ||
+    (next.status === "pending" && attempt.status === "source_confirmed")
+  )
+    return;
+  save(key, { ...attempt, status: next.status });
 }
 
 export function usePassportAttempt(session: Session | undefined, sender: string | undefined) {
-  const submitting = useRef<string>();
   const api = session?.api;
   const getToken = session?.getAuthToken;
   const key =
@@ -117,24 +134,24 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
     () => null,
   );
   const attempt = useMemo(() => parse(raw), [raw]);
+  const locks = key ? globalThis.navigator?.locks : undefined;
   useEffect(() => {
-    if (!api || !getToken || !key || !attempt || terminal(attempt.status)) return;
+    if (!api || !getToken || !key || !locks || !attempt || terminal(attempt.status)) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
-      if (submitting.current === attempt.operation_id) {
-        timer = setTimeout(poll, 5000);
-        return;
-      }
       try {
-        const token = await getToken();
-        if (!active) return;
-        const response = await passportRequest(
-          api,
-          token,
-          `execution/status/${attempt.operation_id}`,
-        );
-        if (active) reconcile(key, response);
+        await locks.request(key, async () => {
+          if (!active || read(key) !== raw) return;
+          const token = await getToken();
+          if (!active) return;
+          const response = await passportRequest(
+            api,
+            token,
+            `execution/status/${attempt.operation_id}`,
+          );
+          if (active) reconcile(key, response, "status");
+        });
       } catch {
         // A timeout cannot rule out inclusion. Only status is safe to retry.
       }
@@ -145,20 +162,38 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
       active = false;
       clearTimeout(timer);
     };
-  }, [key, api, getToken, attempt]);
+  }, [key, api, getToken, attempt, locks, raw]);
 
   return {
     attempt,
+    canLock: !!locks,
     pending: () => !!key && !!read(key),
-    reset: () => {
+    // Take the lock before confirmation, while two tabs can still have the same empty
+    // storage snapshot. A competing click must not queue a second signature request.
+    exclusive: async (start: () => Promise<void>) => {
+      if (!key || !locks) return false;
+      return locks.request(key, { ifAvailable: true }, async (lock) => {
+        if (!lock || read(key)) return false;
+        await start();
+        return true;
+      });
+    },
+    reset: async () => {
       if (
-        key &&
-        attempt &&
-        terminal(attempt.status) &&
-        attempt.status !== "review_required" &&
-        read(key) === raw
+        !key ||
+        !locks ||
+        !attempt ||
+        !terminal(attempt.status) ||
+        attempt.status === "review_required"
       )
-        save(key);
+        return;
+      try {
+        await locks.request(key, () => {
+          if (read(key) === raw) save(key);
+        });
+      } catch {
+        // Keep the outcome visible if the browser refuses exclusive access.
+      }
     },
     submit: async (
       token: string,
@@ -179,26 +214,15 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
           operation_id: body.operation_id,
           user_op_hash: body.user_op_hash,
           amount,
-          status: "pending",
+          status: "reserved",
         })
       )
         throw new Error("Cannot track withdrawal");
-      submitting.current = body.operation_id;
       try {
         const response = await passportRequest(api, token, "execution/submit", body, 202);
-        reconcile(key, response);
-      } catch (error) {
-        const stored = parse(read(key));
-        if (
-          error instanceof RequoteRequired &&
-          stored?.operation_id === body.operation_id &&
-          stored.status === "pending"
-        ) {
-          save(key, { ...stored, status: "expired" });
-        }
-        // Every other failure leaves the attempt pending for the status read.
-      } finally {
-        submitting.current = undefined;
+        reconcile(key, response, "submit");
+      } catch {
+        // Even a 409 needs an authenticated status read for this operation before retry.
       }
     },
   };
