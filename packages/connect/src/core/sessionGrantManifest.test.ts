@@ -3,7 +3,8 @@
  * (`GET /wallet/apps/{app_id}?chain_id=`) carries a complete Module manifest whose modules are the
  * ones the grant's permission was rebuilt with and whose paymaster is the grant's, every address,
  * code hash and source commit in it is the one the SDK's trust table holds for that chain and
- * role, and an active policy revision the grant repeats exactly. Missing or mismatched data
+ * role, and an active policy revision the grant repeats exactly, but for the permission groups the
+ * person chose, which it holds whole and in order. Missing or mismatched data
  * answers `false`: the grant stays stored, and nothing may use it on the chain.
  *
  * The metadata is fluent-connect-service at 3bce7a922a8fb214c71b60cd13c71cd674477ec3
@@ -674,6 +675,122 @@ describe("isSessionGrantReadyForChain", () => {
     ],
   ])("is not ready for a grant with %s", (_name, change) => {
     expect(ready(grantWith(change), METADATA)).toBe(false);
+  });
+});
+
+describe("isSessionGrantReadyForChain with permission groups", () => {
+  const rule = (base: (typeof RULES)[number], group: string, target = base.target) => ({
+    ...base,
+    group,
+    target,
+  });
+  /** A revision of three groups, `send` holding two rules: what the service's metadata carries. */
+  const SEND_BLEND = rule(at(RULES, 0), "send");
+  const SEND_ST_BLEND = rule(at(RULES, 0), "send", ST_BLEND);
+  const STAKE = rule(at(RULES, 1), "stake");
+  const VOTE = rule(at(RULES, 0), "vote", ONE);
+  const GROUPED = metadataWith((metadata) => {
+    metadata.policy_revision.rules = [SEND_BLEND, SEND_ST_BLEND, STAKE, VOTE];
+    Object.assign(metadata.policy_revision, {
+      groups: ["send", "stake", "vote"].map((id) => ({ id, title: id, description: id })),
+    });
+  });
+  const holding = (rules: object[], change: (grant: typeof GRANT) => void = () => {}) =>
+    grantWith((grant) => {
+      grant.policy.rules = structuredClone(rules) as typeof RULES;
+      change(grant);
+    });
+
+  it.each<[string, object[]]>([
+    ["one group of two rules", [SEND_BLEND, SEND_ST_BLEND]],
+    ["one group of one rule", [STAKE]],
+    ["two of the three groups", [SEND_BLEND, SEND_ST_BLEND, VOTE]],
+    ["every group", [SEND_BLEND, SEND_ST_BLEND, STAKE, VOTE]],
+  ])("is ready for a grant that holds %s in the revision's order", (_name, rules) => {
+    expect(ready(holding(rules), GROUPED)).toBe(true);
+  });
+
+  it.each<[string, object[]]>([
+    ["splits a group", [SEND_BLEND, STAKE]],
+    ["reorders the groups", [STAKE, SEND_BLEND, SEND_ST_BLEND]],
+    ["reorders a group's rules", [SEND_ST_BLEND, SEND_BLEND]],
+    ["names a group the revision lacks", [STAKE, rule(at(RULES, 0), "trade", ONE)]],
+    ["moves a rule to another group", [STAKE, { ...VOTE, group: "stake" }]],
+    ["changes a rule of a chosen group", [{ ...STAKE, native_value_per_call: "1" }]],
+    ["drops the rules' group", [at(RULES, 1)]],
+    ["has no rule", []],
+  ])("is not ready for a grant that %s", (_name, rules) => {
+    expect(ready(holding(rules), GROUPED)).toBe(false);
+  });
+
+  it.each<[string, (grant: typeof GRANT) => void, (metadata: Metadata) => void]>([
+    [
+      "another revision",
+      () => {},
+      (metadata) => {
+        metadata.policy_revision.revision = 2;
+      },
+    ],
+    [
+      "another period",
+      (grant) => {
+        grant.policy.period = "utc_week";
+      },
+      () => {},
+    ],
+    [
+      "another paymaster",
+      () => {},
+      (metadata) => {
+        metadata.policy_revision.paymaster = ONE;
+      },
+    ],
+    [
+      "another token cap",
+      (grant) => {
+        at(grant.policy.token_caps, 0).per_call = "1";
+      },
+      () => {},
+    ],
+    [
+      "another native value cap",
+      (grant) => {
+        grant.policy.native_value_cap.per_call = "1";
+      },
+      () => {},
+    ],
+    [
+      "a longer lifetime than the revision allows",
+      () => {},
+      (metadata) => {
+        metadata.policy_revision.max_grant_lifetime_seconds = 3_599;
+      },
+    ],
+    [
+      "an unregistered App origin",
+      () => {},
+      (metadata) => {
+        metadata.origins = [];
+      },
+    ],
+    [
+      "a manifest without its paymaster",
+      () => {},
+      (metadata) => {
+        metadata.module_manifest.modules = metadata.module_manifest.modules.filter(
+          (module) => module.role !== "paymaster",
+        );
+      },
+    ],
+  ])("is not ready for a grant of whole groups with %s", (_name, changeGrant, changeMetadata) => {
+    expect(ready(holding([STAKE], changeGrant), metadataWith(changeMetadata, GROUPED))).toBe(false);
+  });
+
+  it("is not ready for a grant of some of the rules of a revision without groups", () => {
+    for (const rules of [[at(RULES, 0)], [at(RULES, 1)]]) {
+      expect(ready(holding(rules), METADATA)).toBe(false);
+    }
+    expect(ready(holding(RULES), METADATA)).toBe(true);
   });
 });
 

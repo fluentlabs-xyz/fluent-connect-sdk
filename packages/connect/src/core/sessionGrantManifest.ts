@@ -220,11 +220,24 @@ export function readActiveOperationGasCeiling(
 }
 
 /**
+ * Returns the revision's rules of every permission group a grant's rules name, in the revision's
+ * order, as the service accepts a grant: the person chooses whole groups at consent. A rule
+ * without a `group` is of the one group a revision without groups has.
+ */
+function chosenGroupRules(revisionRules: unknown, grantRules: readonly SessionGrantRule[]) {
+  if (!Array.isArray(revisionRules) || grantRules.length === 0) return null;
+  const chosen = new Set<unknown>(grantRules.map((rule) => rule.group));
+  return revisionRules.filter((rule) => isRecord(rule) && chosen.has(rule.group));
+}
+
+/**
  * Reports whether a verified Session grant is ready for use on the chain under the App's
  * metadata: a complete Module manifest whose rebuilt modules and EntryPoint are the ones the
  * installed ZeroDev packages use, whose paymaster is the grant's, and whose every address, code
  * hash and source commit is the one `trusted` holds for that chain and role; an active revision
- * the grant repeats exactly within its maximum lifetime; the grant's page origin registered; and
+ * whose caps, period and paymaster the grant repeats exactly within its maximum lifetime, and whose
+ * rules it holds as one or more whole permission groups, in the revision's order and each rule
+ * unchanged (a revision without groups is one group); the grant's page origin registered; and
  * an init code that is empty or calls the manifest's Kernel factory. Missing or mismatched data
  * answers `false`, and so does every grant on a chain `trusted` has no entry for.
  */
@@ -244,7 +257,7 @@ export function isSessionGrantReadyForChain(
     typeof lifetime !== "number" ||
     lifetime < policy.valid_until - policy.valid_after ||
     !sameHex(revision.paymaster, policy.paymaster) ||
-    !sameJson(revision.rules, policy.rules) ||
+    !sameJson(chosenGroupRules(revision.rules, policy.rules), policy.rules) ||
     !sameJson(revision.native_value_cap, policy.native_value_cap) ||
     !sameJson(revision.token_caps, policy.token_caps) ||
     revision.period !== policy.period

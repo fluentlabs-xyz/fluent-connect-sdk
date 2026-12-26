@@ -17,11 +17,13 @@ import {
   type FluentExecuteResult,
   type FluentWidgetAccount,
   type FluentWidgetGasPayment,
+  normalizeSigningMode,
 } from "../batchOperation";
 import { createFluentSignApi, type FluentSignatureReview } from "../signRequest";
 import { sendCallsViaExternalWallet } from "../sendCallsViaExternalWallet";
 import type { useFluentZeroDevAccount } from "../zerodevSession";
-import type { SessionKeyOperation } from "./useSessionKeyAuth";
+import { walletReviewMessage, walletReviewTypedData } from "../../core/sessionConsentWindow";
+import type { SessionKeyAuth, SessionKeyOperation } from "./useSessionKeyAuth";
 
 /** Smart-account fields the execution path uses. */
 type SmartAccountForExecution = Pick<
@@ -30,17 +32,16 @@ type SmartAccountForExecution = Pick<
 >;
 
 /**
- * Whether a session key can execute what `options` ask for: silently, paid by the App's
- * Sponsorship, with estimated gas. What the widget chose without the App, a Gas token or the
- * person's Quick sign, is not asked: neither applies to a session key.
+ * Whether what `options` ask for is paid by the App's Sponsorship with estimated gas, the one way
+ * both a session key and the Wallet Review send. What the widget chose without the App, a Gas
+ * token or the person's Quick sign, is not asked: neither applies to the App account.
  */
-function sessionKeyExecutes(
+function appSponsorshipPays(
   options: FluentBatchOperationExecuteOptions = {},
   defaultSponsorship?: "auto" | "never",
 ): boolean {
-  const { confirmation = "silent", gasPayment, userOperationGas } = options;
+  const { gasPayment, userOperationGas } = options;
   return (
-    confirmation === "silent" &&
     (gasPayment?.symbol ?? "ETH") === "ETH" &&
     (gasPayment?.sponsorship ?? defaultSponsorship) !== "never" &&
     userOperationGas === undefined
@@ -71,9 +72,9 @@ export function useWidgetExecution(params: {
   refreshBalances: () => void;
   track: FluentAnalyticsTrack;
   /**
-   * With the session key opt-in, the error every signature rejects with, and every Batch operation
-   * while `appAccountExecution` is missing, unless the Widget account is an External wallet;
-   * `null` with it off.
+   * With the session key opt-in, the error a Batch operation asking for a Gas payment or gas limits
+   * of its own rejects with, and every Batch operation or signature while `appAccountExecution` or
+   * `appAccountSign` is missing, unless the Widget account is an External wallet; `null` with it off.
    */
   appAccountRefusal?: (() => Promise<Error>) | null;
   /**
@@ -86,6 +87,11 @@ export function useWidgetExecution(params: {
    * so the consent window it opens stays within the person's click.
    */
   appAccountConsent?: (() => Promise<void>) | null;
+  /**
+   * With the session key opt-in, signs for the App account in the Wallet Review; called before any
+   * await, so the window it opens stays within the person's click.
+   */
+  appAccountSign?: SessionKeyAuth["sign"] | null;
 }): FluentBatchApi {
   const {
     chain,
@@ -105,6 +111,7 @@ export function useWidgetExecution(params: {
     appAccountRefusal = null,
     appAccountExecution = null,
     appAccountConsent = null,
+    appAccountSign = null,
   } = params;
 
   // A new value each time another Widget account is shown, so that an operation built while one
@@ -246,6 +253,7 @@ export function useWidgetExecution(params: {
   // account changes: nothing it started reaches a Review, the root Signer or an External wallet.
   const refuseAppAccount = widgetAccount.type === "eoa" ? null : appAccountRefusal;
   const executeAppOperation = widgetAccount.type === "eoa" ? null : appAccountExecution;
+  const signForAppAccount = widgetAccount.type === "eoa" ? null : appAccountSign;
   return useMemo<FluentBatchApi>(() => {
     const api: FluentBatchApi = {
       account: widgetAccount,
@@ -276,10 +284,15 @@ export function useWidgetExecution(params: {
           ...operation,
           // Not an async function: a consent window opens in the caller's own task, its click.
           execute: (options) => {
-            if (!sessionKeyExecutes(options, defaultSponsorship)) return refuse();
+            if (!appSponsorshipPays(options, defaultSponsorship)) return refuse();
             const signal = options?.signal;
             return executeAppOperation({
               encodedCalls,
+              // Only an omitted mode is silent: a JavaScript host's unknown one gets the Review.
+              confirmation:
+                options?.confirmation === undefined
+                  ? "silent"
+                  : normalizeSigningMode(options.confirmation),
               chain,
               sponsorshipUrl,
               isCurrent: () => shownAccount.current === shown && !signal?.aborted,
@@ -291,8 +304,13 @@ export function useWidgetExecution(params: {
           },
         };
       },
-      signMessage: refuse,
-      signTypedData: refuse,
+      // Not async functions: the Wallet Review opens in the caller's own task, its click.
+      signMessage: signForAppAccount
+        ? ({ message }) => signForAppAccount({ message: walletReviewMessage(message) })
+        : refuse,
+      signTypedData: signForAppAccount
+        ? (typedData) => signForAppAccount({ typed_data: walletReviewTypedData(typedData) })
+        : refuse,
       requestConsent: appAccountConsent ?? refuse,
     };
   }, [
@@ -303,6 +321,7 @@ export function useWidgetExecution(params: {
     signApi,
     refuseAppAccount,
     executeAppOperation,
+    signForAppAccount,
     appAccountConsent,
     defaultSponsorship,
     chain,
