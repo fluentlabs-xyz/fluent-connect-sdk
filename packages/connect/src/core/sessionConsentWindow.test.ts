@@ -180,6 +180,16 @@ describe("openSessionConsent binding the request to the opened window", () => {
     expect(settled).toEqual({ kind: "granted", grant: GRANT });
   });
 
+  it("raises no unhandled rejection for a pending request that rejects before a ready, its window blocked", async () => {
+    blockNext = true;
+    const failed = Promise.reject(new Error("the key could not be kept"));
+    // The caller handles the rejection of its own promise, as the widget does.
+    failed.catch(() => {});
+    const request = consent.openSessionConsent({ walletOrigin: WALLET, request: failed });
+    expect(await request.outcome).toEqual({ kind: "failed", reason: "window_blocked" });
+    await elapse(0);
+  });
+
   it("sends nothing for a pending request that rejects, and settles once invalidated", async () => {
     let reject: (reason: unknown) => void = () => {};
     const pending = new Promise<typeof REQUEST>((_, fail) => {
@@ -493,7 +503,6 @@ describe("openWalletReview", () => {
   });
 
   it.each([
-    ["an operation without its hashes", { calls: [...CALLS] }, { user_op_hash: USER_OP_HASH }],
     ["a signature that is not hex", { message: "hello" }, { signature: "abcd" }],
     ["an error code that is not a name", { message: "hello" }, { error: { code: "0x12 bad" } }],
   ] as const)("settles %s as an error without a code", async (_name, subject, reply) => {
@@ -501,6 +510,29 @@ describe("openWalletReview", () => {
     deliver(popup, WALLET, { v: 1, type: "reviewed", ...reply });
     await elapse(0);
     expect(state.settled).toEqual({ kind: "error", code: null });
+  });
+
+  it("settles an operation missing one of its hashes as an error that keeps the other", async () => {
+    const { state, popup } = review();
+    deliver(popup, WALLET, { v: 1, type: "reviewed", user_op_hash: USER_OP_HASH });
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "error", code: null, userOpHash: USER_OP_HASH });
+  });
+
+  it("sends nothing to a window that is ready once the request is no longer wanted, and closes it", async () => {
+    let wanted = true;
+    const request = consent.openWalletReview({
+      walletOrigin: WALLET,
+      request: { ...BASE, calls: [...CALLS] },
+      wanted: () => wanted,
+    });
+    const popup = opened.at(-1);
+    wanted = false;
+    deliver(popup, WALLET, READY);
+    expect(await request.outcome).toEqual({ kind: "failed", reason: "invalidated" });
+    expect(popup?.posted).toEqual([]);
+    expect(popup?.closeCalls).toBe(1);
+    expectCleanedUp();
   });
 
   it("settles the wallet's refusal as 4001, and a blocked window as window_blocked", async () => {

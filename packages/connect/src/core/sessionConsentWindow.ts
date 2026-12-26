@@ -55,7 +55,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * it a result from the same window and origin settles with what `read` makes of it, and a
  * `refused` with `4001` as that refusal. Messages from any other window, origin or version are
  * ignored. A `request` still being prepared, a promise, is sent once it resolves; one that rejects
- * sends nothing, and the caller ends the request with `invalidate`. `read` answers `undefined`
+ * sends nothing, and the caller ends the request with `invalidate`. A request `wanted` no longer
+ * answers `true` for when the `ready` comes is not sent: it settles as `invalidated` and closes
+ * its window. `read` answers `undefined`
  * for a message that is not a result; an answer still being worked out holds a close until it is
  * known. A window closed after its `ready`, or closed by hand before it, settles as the refusal
  * `4001`; a blocked window as `window_blocked`; a window whose opener was cut as `opener_lost`.
@@ -66,9 +68,12 @@ function openWalletWindow<T>(params: {
   path: string;
   request: Record<string, unknown> | Promise<Record<string, unknown>>;
   read: (data: Record<string, unknown>) => T | undefined | Promise<T | undefined>;
+  wanted?: () => boolean;
   timeoutMs?: number;
 }): { outcome: Promise<T | WalletWindowEnd>; invalidate: () => void } {
-  const { walletOrigin, request, read } = params;
+  const { walletOrigin, request, read, wanted } = params;
+  // Its rejection is the caller's to handle; it must not also surface as an unhandled one here.
+  if (request instanceof Promise) request.catch(() => {});
   // Window features make it a popup; no `noopener`, which would leave no handle to message.
   const popup = window.open(
     `${walletOrigin}${params.path}`,
@@ -128,6 +133,11 @@ function openWalletWindow<T>(params: {
       ready = true;
       const send = (value: Record<string, unknown>) => {
         if (settled) return;
+        if (wanted && !wanted()) {
+          popup?.close();
+          finish({ kind: "failed", reason: "invalidated" });
+          return;
+        }
         requested = true;
         popup?.postMessage({ v: 1, ...value }, walletOrigin);
       };
@@ -236,20 +246,27 @@ export type WalletReview = {
 const isHash = (value: unknown): value is Hash =>
   typeof value === "string" && /^0x[0-9a-fA-F]{64}$/.test(value);
 
-/** Reads a `reviewed` reply; one that does not read settles as an error without a code. */
+/**
+ * Reads a `reviewed` reply; one that does not read settles as an error without a code, keeping the
+ * hashes it names.
+ */
 function readReviewed(
   data: Record<string, unknown>,
   operation: boolean,
 ): Exclude<WalletReviewOutcome, WalletWindowEnd> {
   const { error, user_op_hash: userOpHash, transaction_hash: transactionHash } = data;
+  // An App reads the chain by these before it repeats an operation the wallet may have sent.
+  const hashes = {
+    ...(isHash(userOpHash) ? { userOpHash } : {}),
+    ...(isHash(transactionHash) ? { transactionHash } : {}),
+  };
   if (error !== undefined) {
     const code = isRecord(error) ? error.code : undefined;
     return {
       kind: "error",
       // The wallet's code is repeated to the App only as a name, never as free text.
       code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : null,
-      ...(isHash(userOpHash) ? { userOpHash } : {}),
-      ...(isHash(transactionHash) ? { transactionHash } : {}),
+      ...hashes,
     };
   }
   if (operation && isHash(userOpHash) && isHash(transactionHash)) {
@@ -259,17 +276,19 @@ function readReviewed(
   if (!operation && isHex(signature, { strict: true }) && signature.length > 2) {
     return { kind: "signed", signature };
   }
-  return { kind: "error", code: null };
+  return { kind: "error", code: null, ...hashes };
 }
 
 /**
  * Opens the wallet's `/review` before it returns, as `openWalletWindow` does, and sends one
  * `review_request`. The wallet's `reviewed` settles it: with the operation's hashes for `calls`,
- * with the signature otherwise, or with the wallet's error and the hashes it names.
+ * with the signature otherwise, or with the wallet's error and the hashes it names. A request no
+ * longer `wanted` when the window is ready is not sent, as `openWalletWindow` says.
  */
 export function openWalletReview(params: {
   walletOrigin: string;
   request: WalletReviewRequest;
+  wanted?: () => boolean;
   timeoutMs?: number;
 }): WalletReview {
   const { request } = params;
@@ -279,6 +298,7 @@ export function openWalletReview(params: {
     path: "/review",
     request: { type: "review_request", ...request },
     read: (data) => (data.type === "reviewed" ? readReviewed(data, operation) : undefined),
+    ...(params.wanted ? { wanted: params.wanted } : {}),
     ...(params.timeoutMs === undefined ? {} : { timeoutMs: params.timeoutMs }),
   });
 }

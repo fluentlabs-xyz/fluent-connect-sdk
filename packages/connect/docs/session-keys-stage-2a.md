@@ -228,8 +228,9 @@ it would send a second operation. `consent_required` still means that nothing wa
 operation's `encodedCalls` afterwards changes nothing that is sent. To withdraw an operation before
 it is sent, when the action the person chose changes or its view unmounts, pass an `AbortSignal` as
 `execute({ signal })` and abort it: the operation sends nothing and rejects with `consent_required`,
-while another operation waiting on the same consent goes on. An operation already submitted cannot
-be withdrawn.
+while another operation waiting on the same consent goes on. An operation going to the Wallet
+Review is withdrawn the same way until its window is ready for it: the wallet then never receives
+it. An operation already submitted, or already handed to the wallet, cannot be withdrawn.
 
 ### Consent before any operation
 

@@ -2248,6 +2248,19 @@ describe("the Wallet Review", () => {
     expectOnlyReviewed();
   });
 
+  it("sends a Review operation aborted before the window is ready nowhere and rejects it with consent_required", async () => {
+    await openApp("installed");
+    reviewWindow();
+    const abort = new AbortController();
+    const run = refusalOf(execute([TRANSFER], { confirmation: "prompt", signal: abort.signal }));
+    expect(window.open).toHaveBeenCalledTimes(1);
+    abort.abort();
+    expect(await run).toMatchObject({ name: "FluentAuthError", code: "consent_required" });
+    expect(reviewRequests).toEqual([]);
+    expect(vi.mocked(window.open).mock.results[0]?.value).toMatchObject({ closed: true });
+    expectOnlyReviewed();
+  });
+
   it("rejects the App's Sponsorship refusal in the Review with out_of_policy", async () => {
     await openApp("installed");
     reviewWindow({

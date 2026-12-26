@@ -854,8 +854,9 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
    * the person's click, and resolves with the wallet's result. A blocked window leaves the call
    * pending behind a "Click to continue" notice whose click opens the Review of the same request
    * once; a notice dismissed without that click rejects with `window_blocked`. A session that
-   * changed, or `wanted` answering `false`, before a window opens rejects with `consent_required`,
-   * and so does a change of the session while the window is open, which closes it.
+   * changed, or `wanted` answering `false`, before the window sends its request rejects with
+   * `consent_required`, and so does a change of the session while the window is open, which
+   * closes it.
    */
   const review = useCallback(
     (
@@ -887,7 +888,8 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           settle({ kind: "failed", reason: "invalidated" });
         };
         const open = (offerAgain: boolean) => {
-          opened = openWalletReview({ walletOrigin, request });
+          // Checked again at the window's `ready`: a withdrawn operation never reaches the wallet.
+          opened = openWalletReview({ walletOrigin, request, wanted: isCurrent });
           void opened.outcome.then((outcome) => {
             if (offerAgain && outcome.kind === "failed" && outcome.reason === "window_blocked") {
               offer();
