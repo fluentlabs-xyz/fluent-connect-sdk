@@ -6,11 +6,12 @@ import { HttpError, postJson, requestJson } from "../utils/postJson";
 /**
  * The reason `getAuthToken()`, `linkX()`, `widget.signMessage()` or `widget.signTypedData()`
  * was refused; the two signing calls throw only `not_connected` and `root_signer_required`, and
- * with the experimental `sessionKeys` on, `consent_required` and `unsupported_host`. With it on,
- * a Batch operation of the App account also rejects with `user_rejected` when the person refuses
- * or closes the wallet's consent window, `window_blocked` when the browser blocks that window,
- * `opener_lost` when the browser cuts the window's link back to the App page, `out_of_policy` when
- * the Session grant or the App's Sponsorship does not allow the operation, `budget_exhausted` when
+ * with the experimental `sessionKeys` on, the codes of the wallet's Review they sign in and
+ * `unsupported_host`. With it on, a Batch operation of the App account also rejects with
+ * `user_rejected` when the person refuses or closes the wallet's consent window or Review,
+ * `window_blocked` when the browser blocks that window, `opener_lost` when the browser cuts the
+ * window's link back to the App page, `out_of_policy` when the App's Sponsorship does not allow
+ * the operation, `budget_exhausted` when
  * what they may spend is used up, and with the codes of a refused Sponsorship request.
  * The codes are the SDK's own, named for the product rather than for a vendor or a mechanism:
  * the SDK maps a service's code to one of them before it reaches the App, and a service code

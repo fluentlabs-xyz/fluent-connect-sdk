@@ -27,9 +27,9 @@
  *   = `{ "chainId": <chainId>, "pubkey": "0x<uncompressed P-256 point>" }`, first calls
  *   `DELETE /me/grant?chain_id=<chainId>&pubkey=<pubkey>` with the Auth token; a remote failure
  *   rejects `disconnect()` after the local cleanup is complete;
- * - execution and signatures reject with `FluentAuthError` `consent_required`, before any
- *   Review, Privy, ZeroDev or wallet window; a host without durable key storage gets
- *   `unsupported_host` instead.
+ * - execution rejects with `FluentAuthError` `consent_required`, before any Review, Privy, ZeroDev
+ *   or wallet window, and a signature opens the wallet's `/review` window, whose close rejects with
+ *   `user_rejected`; a host without durable key storage gets `unsupported_host` instead.
  */
 
 /** A browser page, context and request as Playwright 1.65.1 hands them to the runner. */
@@ -103,6 +103,7 @@ type Env = {
   wallet: {
     visits: Array<{ query: Record<string, string>; keys: string[]; code: string | null }>;
     plan: Array<"redirect" | "hold" | "fragment">;
+    reviewVisits: string[];
   };
   external: Array<{ url: string; method: string; body: string }>;
   registerRedirect(appId: string, redirectUri: string): void;
@@ -1854,8 +1855,9 @@ async function storageFaultRefusal(env: Env, fault: string, codes: string[]) {
 }
 
 /**
- * Logs in on the opt-in and holds every execution and signature to a consent_required refusal
- * that reaches no Review, wallet window, Privy, Signer, sponsorship, gas estimate or send.
+ * Logs in on the opt-in and holds every execution to a consent_required refusal, and every
+ * signature to the wallet's Review window, that reach no widget Review, consent window, Privy,
+ * Signer, sponsorship, gas estimate or send.
  */
 async function expectFailClosed(env: Env, harness: object) {
   registerApps(env);
@@ -1866,18 +1868,34 @@ async function expectFailClosed(env: Env, harness: object) {
   const dialogsBefore = await read<number>(page, "dialogs");
   const serviceBefore = env.service.log.length;
   const sendsBefore = sendAttempts(env).length;
-  for (const name of ["execute", "signMessage", "signTypedData"]) {
+  expectCode(
+    await call(page, "execute"),
+    ["consent_required"],
+    "execute on the opt-in path rejects with consent_required",
+  );
+  for (const name of ["signMessage", "signTypedData"]) {
+    const next = context.waitForEvent("page", { timeout: 10_000 });
+    const signing = call(page, name);
+    const review = await next;
+    // Closed later than a cut opener reads closed, so the widget takes it for the person's close.
+    await settleFor(1_500);
+    await review.close();
     expectCode(
-      await call(page, name),
-      ["consent_required"],
-      `${name} on the opt-in path rejects with consent_required`,
+      await signing,
+      ["user_rejected"],
+      `${name} on the opt-in path opens the wallet's Review, whose close rejects with user_rejected`,
     );
   }
+  check(
+    env.wallet.reviewVisits.length === 2,
+    "each signature loads the wallet's Review page once",
+    env.wallet.reviewVisits,
+  );
   check(
     (await read<number>(page, "dialogs")) <= dialogsBefore,
     "no Review opens for a refused request",
   );
-  check(context.pages().length === 1, "no wallet consent window opens", context.pages().length);
+  check(context.pages().length === 1, "no other wallet window stays open", context.pages().length);
   check(env.wallet.visits.length === 1, "a refused request never navigates to the wallet");
   check(
     privyRequests(env).length === 0,

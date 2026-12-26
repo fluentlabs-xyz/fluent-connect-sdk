@@ -33,7 +33,7 @@
  * - the wallet's `/login` page: it validates the exact registered `redirect_uri` and redirects
  *   back with a one-time `code` and the App's `state` in the query.
  *   Only `/api/v1` is that service: any other base of its origin answers `404 not_found`.
- * - the wallet's `/consent` page: a page that records every message it receives with its origin,
+ * - the wallet's `/consent` and `/review` pages: a page that records every message it receives with its origin,
  *   and posts to its opener (or, framed, its parent) only what the scenario tells it to, at once
  *   or as it goes away; it decides nothing, the scenario plays the wallet through it. Its
  *   `fixture:ping` is answered by the App page's init script, never by the SDK.
@@ -94,7 +94,7 @@ const MANIFEST = [
   "no-web-locks-refuses-renewal-and-login",
   "logout-with-dropped-end-mark-reports-failure",
   "consent-bind-opens-in-the-click",
-  "consent-bind-no-window-on-login-or-uncovered-call",
+  "consent-bind-uncovered-call-opens-review-not-consent",
   "consent-bind-request-to-opened-wallet-window",
   "consent-bind-ignores-forged-responses",
   "consent-bind-ignores-replaced-and-stale-windows",
@@ -357,6 +357,8 @@ class Wallet {
     this.consentVisits = [];
     /** One plan per consent page load: `"page"` (default) or `"coop"`, sent with COOP `same-origin`. */
     this.consentPlan = [];
+    /** Every URL a window loaded the Review page from. */
+    this.reviewVisits = [];
   }
 
   answer(request) {
@@ -370,6 +372,10 @@ class Wallet {
         headers: coop ? { "cross-origin-opener-policy": "same-origin" } : {},
         body: FIXTURE_PAGE("consent"),
       };
+    }
+    if (url.pathname === "/review") {
+      this.reviewVisits.push(url.toString());
+      return { status: 200, contentType: "text/html", body: FIXTURE_PAGE("review") };
     }
     const query = Object.fromEntries(url.searchParams.entries());
     const visit = { query, code: null };

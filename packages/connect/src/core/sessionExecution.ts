@@ -88,6 +88,17 @@ const ESTIMATE_RETRY_DELAY_MS = 500;
 const rejectedByValidation = (error: unknown) =>
   error instanceof RpcRequestError && error.code >= -32508 && error.code <= -32500;
 
+/**
+ * An `out_of_policy` refusal the SDK itself found: a call outside the Session grant, or gas above
+ * the session ceiling. The wallet's Review can still send such an operation, unlike one the App's
+ * Sponsorship refused.
+ */
+export class OutsideSessionError extends FluentAuthError {
+  constructor(message: string) {
+    super("out_of_policy", message);
+  }
+}
+
 const sameHex = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const requestFailed = (message: string) => new FluentAuthError("request_failed", message);
 const storageRefused = () =>
@@ -154,7 +165,7 @@ const writeRecord = (key: string, record: OperationRecord) =>
  * the permission.
  *
  * @throws `FluentAuthError` with `code` `out_of_policy` when a call is outside the Session grant
- * or the operation's gas is above the ceiling, `consent_required` when the context changed,
+ * or the operation's gas is above the ceiling, both as an `OutsideSessionError`, `consent_required` when the context changed,
  * `request_failed` when the chain, the bundler or the service did not answer or refused a request,
  * and when the included operation reverted on the chain, with `cause` `{ transactionHash }`,
  * `unsupported_host` when the browser has no Web Locks or cannot keep the record of the operation,
@@ -169,8 +180,7 @@ export async function executeSessionCalls(params: {
   const { chain } = environment;
   const { grant } = await current();
   if (!sessionRulesCover(grant.policy.rules, grant.account, calls)) {
-    throw new FluentAuthError(
-      "out_of_policy",
+    throw new OutsideSessionError(
       "A call of the operation is outside the Session grant of the App account.",
     );
   }
@@ -375,8 +385,7 @@ async function submit(
   freeNonceKey();
   const ceiling = sessionGasCeiling({ deploys: !deployed, enables }, operationGasCeiling);
   if (exceedsSessionGasCeiling(approved, ceiling)) {
-    throw new FluentAuthError(
-      "out_of_policy",
+    throw new OutsideSessionError(
       `The gas of the operation is above ${ceiling.toLocaleString("en-US")}, the ceiling of this session key operation.`,
     );
   }

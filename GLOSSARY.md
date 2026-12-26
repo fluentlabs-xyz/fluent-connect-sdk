@@ -90,6 +90,10 @@ _Avoid_: session signer, ephemeral key, local key, delegated key
 The wallet's consent, signed by the App account's root Signer, to one Session key on one chain: the App's policy rules, caps, paymaster and validity window it may act within, and the ZeroDev permission that enforces them. Given in the wallet's consent window, kept in the App's page only once its permission id verifies, and ended by a logout. Not an Auth scope, which widens what an Auth token says, not what a key may sign.
 _Avoid_: grant (alone), permission, session permission, delegation
 
+**Wallet Review**:
+The wallet's own Review of a request of the App account, in a window of the wallet's origin the App page opens: the person confirms it there, and the wallet signs with the App account's root Signer and sends an operation itself, paid by the App's Sponsorship. Where a Batch operation of the App account goes when it asks for a Review or its Session grant does not cover it, and every signature of the App account. Not the widget's Review, which the App account never shows.
+_Avoid_: wallet confirmation, review popup, root fallback
+
 **Sign-in challenge**:
 A message the service mints for one origin and one address, which a user signs with an External wallet to prove control of it. Single-use.
 _Avoid_: nonce, SIWE message, signature request

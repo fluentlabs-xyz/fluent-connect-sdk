@@ -22,6 +22,7 @@
  *   `{ token, refreshToken, refreshExpiresAt }`; `POST /auth/revoke` takes `{ refreshToken }`;
  *   errors are `{ code, message }` with the HTTP status outside the body. `DELETE /me/grant` has
  *   no route at that commit; it is answered as the cleanup seam the scenarios define.
+ * - the wallet's `/review` page, which answers nothing, so that only the person's close ends it;
  * - the wallet's `/login` page: it validates the exact registered `redirect_uri` and redirects
  *   back with a one-time `code` and the App's `state` in the query.
  */
@@ -336,10 +337,16 @@ export class Wallet {
     this.visits = [];
     /** One plan per visit: `"redirect"` (default), `"hold"` or `"fragment"`. */
     this.plan = [];
+    /** Every URL a window loaded the Review page from; the page answers nothing. */
+    this.reviewVisits = [];
   }
 
   answer(request) {
     const url = new URL(request.url());
+    if (url.pathname === "/review") {
+      this.reviewVisits.push(url.toString());
+      return { status: 200, contentType: "text/html", body: "<p>wallet review</p>" };
+    }
     const query = Object.fromEntries(url.searchParams.entries());
     const visit = { query, keys: [...url.searchParams.keys()], url: url.toString(), code: null };
     this.visits.push(visit);
