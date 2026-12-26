@@ -35,7 +35,7 @@ export function usePassportExecution({
   refreshFee,
 }: Input) {
   const session = useContext(PassportSession);
-  const { attempt, balanceChangeId, canLock, exclusive, pending, reset, submit } =
+  const { attempt, balanceChangeId, canLock, localBusy, exclusive, pending, reset, submit } =
     usePassportAttempt(session, native ? sender : undefined);
   const api = session?.api;
   const signer = native ? session?.signer : undefined;
@@ -158,6 +158,7 @@ export function usePassportExecution({
       !operation ||
       !quote ||
       shown?.mode !== "execution" ||
+      localBusy ||
       accepting.current ||
       active.current !== operation ||
       pending()
@@ -191,7 +192,8 @@ export function usePassportExecution({
           throw new RequoteRequired();
         if (current()) await submit(token, intent.amount, signed);
       });
-      if (!started && current()) setNotice("A Passport withdrawal is open in another window.");
+      if (started === false && current())
+        setNotice("A Passport withdrawal is open in another window.");
     } catch (error) {
       if (!current()) return;
       if (error instanceof RequoteRequired || Date.parse(quote.expires_at) <= Date.now()) {
@@ -223,13 +225,14 @@ export function usePassportExecution({
   };
 
   const status = attempt?.status;
+  const waiting = phase === "idle" && localBusy;
   return {
     enabled,
     awaitingRoute: canLock && !!signer && !!sender && (!recipient || fee === undefined),
     quote,
     fundingUnavailable: shown?.mode === "standard" && shown.fundingUnavailable,
     balanceChangeId,
-    phase,
+    phase: waiting ? "waiting" : phase,
     loading: !!operation && !shown,
     handles: !!operation && shown?.mode !== "legacy",
     confirmStandard: shown?.mode === "standard" ? confirmStandard : undefined,
@@ -295,7 +298,7 @@ export function usePassportExecution({
       </div>
     ),
     actions:
-      phase === "cancelling" ? null : phase === "preparing" ? (
+      waiting || phase === "cancelling" ? null : phase === "preparing" ? (
         <Button
           variant="ghost"
           onClick={() => {

@@ -421,7 +421,9 @@ export function BridgeWithdrawForm({
     feeCost === undefined
       ? undefined
       : `${formatAmount(feeCost, token.decimals, token.symbol)} ${token.symbol}`;
-  // A Passport contribution can make an otherwise unaffordable principal spendable.
+  // Keep the candidate out of the input until we know what the account can spend.
+  const [max, setMax] = useState<{ amount: bigint; final: boolean } | "unavailable" | "changed">();
+  const maxProbe = typeof max === "object" ? max : undefined;
   const execution = usePassportExecution({
     native: !isErc20 && !viaOrder,
     sender:
@@ -432,7 +434,7 @@ export function BridgeWithdrawForm({
         ? sender
         : undefined,
     recipient,
-    amount: typedWei,
+    amount: maxProbe?.amount ?? typedWei,
     fee,
     refreshFee: feeQuery.refetch,
   });
@@ -457,32 +459,43 @@ export function BridgeWithdrawForm({
         : 0n;
   // Max tries full coverage first. If the service checks funding at preview, leave room for
   // the fee to learn the split, then request the actual quote for the resulting principal.
-  const [maxProbe, setMaxProbe] = useState<bigint>();
   useEffect(() => {
     if (!maxProbe || execution.loading) return;
-    if (
-      typedWei === maxProbe &&
-      maxProbe === sourceBalance &&
-      execution.fundingUnavailable &&
-      fee &&
-      maxProbe > 1n
-    ) {
-      const probe = maxProbe > fee ? maxProbe - fee : 1n;
-      setMaxProbe(probe);
-      setAmount(formatUnits(probe, token.decimals));
+    if (!execution.enabled || spendable === undefined) {
+      setMax(undefined);
       return;
     }
-    setMaxProbe(undefined);
-    if (typedWei === maxProbe && spendable && spendable !== maxProbe)
-      setAmount(formatUnits(spendable, token.decimals));
+    const candidate = maxProbe.amount;
+    if (
+      !maxProbe.final &&
+      candidate === sourceBalance &&
+      execution.fundingUnavailable &&
+      fee &&
+      candidate > 1n
+    ) {
+      setMax({ amount: candidate > fee ? candidate - fee : 1n, final: false });
+      return;
+    }
+    if (spendable === 0n) {
+      setMax("unavailable");
+      return;
+    }
+    // The split can change with the principal. Stop if it changes again on the final quote.
+    if (execution.quote && candidate !== spendable) {
+      setMax(maxProbe.final ? "changed" : { amount: spendable, final: true });
+      return;
+    }
+    setMax(undefined);
+    setAmount(formatUnits(spendable, token.decimals));
   }, [
     maxProbe,
+    execution.enabled,
     execution.loading,
+    execution.quote,
     execution.fundingUnavailable,
     sourceBalance,
     fee,
     spendable,
-    typedWei,
     token.decimals,
   ]);
   const probeCoverage = execution.enabled && (!typedWei || execution.fundingUnavailable);
@@ -600,6 +613,7 @@ export function BridgeWithdrawForm({
           if (next !== symbol) {
             setSymbol(next as BridgeTokenSymbol);
             setReceive(undefined);
+            setMax(undefined);
             setAmount("");
             withdrawal.dropDraft();
           }
@@ -704,11 +718,12 @@ export function BridgeWithdrawForm({
                 spellCheck={false}
                 aria-invalid={shownError ? true : undefined}
                 value={amount}
-                onChange={(event) =>
+                onChange={(event) => {
+                  setMax(undefined);
                   setAmount((current) =>
                     sanitizeBridgeAmountInput(event.target.value, current, token.decimals),
-                  )
-                }
+                  );
+                }}
               />
             </div>
             <TokenPickerTrigger
@@ -743,14 +758,16 @@ export function BridgeWithdrawForm({
                     disabled={
                       balanceLoading ||
                       gasReserveLoading ||
+                      !!maxProbe ||
                       execution.loading ||
                       execution.awaitingRoute ||
                       !maxAmount
                     }
                     onClick={() => {
                       if (!maxAmount) return;
-                      if (probeCoverage) setMaxProbe(maxAmount);
-                      setAmount(formatUnits(maxAmount, token.decimals));
+                      if (probeCoverage || execution.quote)
+                        setMax({ amount: maxAmount, final: !probeCoverage });
+                      else setAmount(formatUnits(maxAmount, token.decimals));
                     }}
                   >
                     Max
@@ -758,6 +775,13 @@ export function BridgeWithdrawForm({
                 </div>
               </div>
               {shownError ? <span className="text-xs text-destructive">{shownError}</span> : null}
+              {typeof max === "string" && execution.enabled && !shownError ? (
+                <span role="status" className="text-xs text-foreground/60">
+                  {max === "unavailable" && spendable === 0n
+                    ? "No ETH available to withdraw after fees and gas."
+                    : "Terms changed. Try Max again."}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </AmountCard>
@@ -872,7 +896,7 @@ export function BridgeWithdrawForm({
             `within ${orderMinutes === 1 ? "a minute" : `${orderMinutes} minutes`}.`}
         </span>
       ) : null}
-      {execution.details}
+      {!maxProbe && execution.details}
       {subsidy.details}
       {solverFeeNotice ? <Notice tone="hint">{solverFeeNotice}</Notice> : null}
 
@@ -948,11 +972,13 @@ export function BridgeWithdrawForm({
                 <Spinner className="size-4" />
                 Loading bridge fee…
               </>
+            ) : execution.phase === "waiting" ? (
+              "Waiting for previous withdrawal…"
             ) : execution.phase === "cancelling" ? (
               "Cancelling withdrawal…"
             ) : execution.phase === "preparing" ? (
               "Preparing withdrawal…"
-            ) : execution.loading ? (
+            ) : execution.loading || maxProbe ? (
               "Checking Passport coverage…"
             ) : execution.quote ? (
               "Accept and sign withdrawal"
@@ -962,7 +988,7 @@ export function BridgeWithdrawForm({
               `Withdraw to ${ethereum.name}`
             )}
           </Button>
-          {execution.actions}
+          {!maxProbe && execution.actions}
           {/* The wallet beside a Fluent ID is only where the money goes, so another one can
               take its place. An External wallet that is the Widget account is not offered
               this: dropping it leaves nothing to withdraw from. */}

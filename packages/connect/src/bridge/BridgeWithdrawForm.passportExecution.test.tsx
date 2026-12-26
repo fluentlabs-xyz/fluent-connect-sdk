@@ -8,7 +8,7 @@
  * - @wagmi/core@2.22.1 mock connector for the recipient on Sepolia.
  * - fetch for the Passport API, token prices and JSON-RPC reads including the App's balances.
  * - the smart account's sendCalls rejects an ordinary Withdrawal before broadcast.
- * - Web Locks with one exclusive holder per name and nonblocking acquisition.
+ * - Web Locks with one exclusive holder per name, including a holder in another tab.
  * - local storage that can refuse the reservation or a later status update.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -154,6 +154,7 @@ let lost: boolean;
 let submitConflict: boolean;
 let statusOverride: Record<string, unknown>;
 let lastHash: string;
+let holdQuote: Promise<void> | undefined;
 let hold: Promise<void> | undefined;
 let holdReceipt: Promise<void> | undefined;
 let changeAtConfirm: () => void;
@@ -234,6 +235,7 @@ async function prepared(operation_id: string) {
 }
 
 const requests: { path: string; body: unknown; auth: string | null }[] = [];
+let lockedInAnotherTab: boolean;
 
 function fakeLocks() {
   const held = new Map<string, Promise<void>>();
@@ -241,7 +243,7 @@ function fakeLocks() {
     request(name: string, ...args: unknown[]) {
       const callback = args.at(-1) as (lock: { name: string } | null) => Promise<void>;
       const previous = held.get(name);
-      if (previous && (args[0] as LockOptions).ifAvailable)
+      if ((previous || lockedInAnotherTab) && (args[0] as LockOptions).ifAvailable)
         return Promise.resolve().then(() => callback(null));
       const run = (previous ?? Promise.resolve()).then(() => callback({ name }));
       const done = run
@@ -256,6 +258,7 @@ function fakeLocks() {
 }
 
 beforeEach(async () => {
+  lockedInAnotherTab = false;
   Object.defineProperty(navigator, "locks", { configurable: true, value: fakeLocks() });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
@@ -264,6 +267,7 @@ beforeEach(async () => {
   refuse = undefined;
   withdrawStatus = "pending";
   actualOutput = amount;
+  holdQuote = undefined;
   hold = undefined;
   holdReceipt = undefined;
   checkFunding = false;
@@ -320,6 +324,7 @@ beforeEach(async () => {
     const body = JSON.parse(String(init?.body ?? "null"));
     requests.push({ path, body, auth: new Headers(init?.headers).get("authorization") });
     if (path === "execution/quote") {
+      await holdQuote;
       if (checkFunding && BigInt(body.amount_atomic) + share > balance)
         return Response.json({ eligible: false, reason: "funding_unavailable" });
       if (refuse === 404) return new Response(null, { status: 404 });
@@ -595,6 +600,76 @@ it.each(["0.0001", "0.001"])(
     });
   },
 );
+
+it.each(["missing", "ineligible", "unfunded", "stale on requote"])(
+  "leaves Max empty when execution coverage is %s and the ordinary reserve exceeds the balance",
+  async (coverage) => {
+    balance = parseEther("0.0001");
+    if (coverage === "missing") refuse = 404;
+    if (coverage === "ineligible") quoteOverride = { eligible: false, reason: "disabled" };
+    if (coverage === "unfunded") quoteOverride = { eligible: false, reason: "funding_unavailable" };
+    if (coverage === "stale on requote")
+      quoteOverride = { expected_output_atomic: balance.toString() };
+    await mount();
+    const max = screen.getByRole("button", { name: "Max" });
+    await vi.waitFor(() => expect(max.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(max);
+    await screen.findByText("No ETH available to withdraw after fees and gas.");
+    expect(input().getAttribute("value")).toBe("");
+    expect(screen.queryByText(/Not enough ETH/)).toBeNull();
+    expect(requests.map((request) => request.path)).toEqual(
+      coverage === "unfunded" || coverage === "stale on requote"
+        ? ["execution/quote", "execution/quote"]
+        : ["execution/quote"],
+    );
+    expect(sign).not.toHaveBeenCalled();
+    expect(sendCalls).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps the previous input if the split changes again at the Max principal", async () => {
+  balance = amount * 2n + share;
+  await review();
+  share++;
+  fireEvent.click(screen.getByRole("button", { name: "Max" }));
+  await screen.findByText("Terms changed. Try Max again.");
+  screen.getByDisplayValue("0.001");
+  await screen.findByText("Estimated receipt 0.001 ETH");
+  fireEvent.click(screen.getByRole("button", { name: "Max" }));
+  await screen.findByDisplayValue("0.001999999999999999");
+  expect(screen.queryByText("Terms changed. Try Max again.")).toBeNull();
+  expect(requests.every((request) => request.path === "execution/quote")).toBe(true);
+});
+
+it("fills the ordinary Max when the execution endpoint is missing and the reserve fits", async () => {
+  refuse = 404;
+  balance = amount + fee + parseEther("0.0002");
+  await mount();
+  const max = screen.getByRole("button", { name: "Max" });
+  await vi.waitFor(() => expect(max.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(max);
+  await screen.findByDisplayValue("0.001");
+  await screen.findByText(/Standard fee applies/);
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it("preserves an edit made while Max waits for coverage, even for the same wei amount", async () => {
+  let release = () => {};
+  holdQuote = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  balance = amount;
+  await mount();
+  const max = screen.getByRole("button", { name: "Max" });
+  await vi.waitFor(() => expect(max.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(max);
+  await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/quote"));
+  fireEvent.change(input(), { target: { value: "0.0010" } });
+  release();
+  await screen.findByText("Estimated receipt 0.001 ETH");
+  screen.getByDisplayValue("0.0010");
+  expect(accept().hasAttribute("disabled")).toBe(true);
+});
 
 it("blocks a balance one wei short of the net cost", async () => {
   balance--;
@@ -974,9 +1049,13 @@ it("allows only one Passport confirmation and signature across two open forms", 
   await second.form.findByText("Passport subsidy at execution");
   fireEvent.click(first.form.getByText("Accept and sign withdrawal"));
   await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/confirm"));
-  fireEvent.click(second.form.getByText("Accept and sign withdrawal"));
   try {
-    await second.form.findByText(/another window/);
+    const waiting = await second.form.findByRole("button", {
+      name: "Waiting for previous withdrawal…",
+    });
+    expect(waiting.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(waiting);
+    expect(second.form.queryByText(/another window/)).toBeNull();
   } finally {
     release();
   }
@@ -984,6 +1063,19 @@ it("allows only one Passport confirmation and signature across two open forms", 
   await second.form.findByText("Source pending");
   expect(requests.filter((r) => r.path === "execution/confirm")).toHaveLength(1);
   expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(sign).toHaveBeenCalledOnce();
+});
+
+it("reports another window when the browser refuses the lock held by that window", async () => {
+  lockedInAnotherTab = true;
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/another window/);
+  expect(requests.map((r) => r.path)).toEqual(["execution/quote"]);
+  expect(sign).not.toHaveBeenCalled();
+  lockedInAnotherTab = false;
+  fireEvent.click(accept());
+  await screen.findByText("Source pending");
   expect(sign).toHaveBeenCalledOnce();
 });
 
@@ -1043,6 +1135,43 @@ it("waits for the cancelled confirmation to release its lock before offering a r
   expect(sign).toHaveBeenCalledOnce();
   expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
 });
+
+it.each(["edit", "cancel and edit", "reopen"])(
+  "keeps the local confirmation locked across a preview change (%s)",
+  async (change) => {
+    let release = () => {};
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const view = await review();
+    fireEvent.click(accept());
+    await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/confirm"));
+    if (change === "cancel and edit") fireEvent.click(screen.getByText("Cancel withdrawal"));
+    if (change === "reopen") view.reopen();
+    try {
+      fireEvent.change(input(), { target: { value: "0.0009" } });
+      await screen.findByText("Estimated receipt 0.0009 ETH");
+      expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
+      enter();
+      await screen.findByText("Estimated receipt 0.001 ETH");
+      const waiting = screen.getByRole("button", { name: "Waiting for previous withdrawal…" });
+      expect(waiting.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(waiting);
+    } finally {
+      await act(async () => {
+        release();
+        await hold;
+      });
+    }
+    expect(screen.queryByText(/another window/)).toBeNull();
+    expect(sign).not.toHaveBeenCalled();
+    expect(requests.filter((r) => r.path === "execution/confirm")).toHaveLength(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept and sign withdrawal" }));
+    await screen.findByText("Source pending");
+    expect(sign).toHaveBeenCalledOnce();
+    expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  },
+);
 
 it("keeps a second press from signing or submitting the same operation twice", async () => {
   await review();

@@ -316,11 +316,15 @@ Withdrawals from a Fluent ID using Direct login on Fluent testnet (20994) to Sep
 (11155111). A service missing the execution endpoints can still offer reimbursement.
 An execution quote requires its own Review, even with Quick sign on. Before submitting,
 the person can choose **Review full fee** to see ordinary pricing separately.
-Cancelling during confirmation or signing discards the result. The person can
-retry once the outstanding request finishes and releases the lock.
+Cancelling or editing the amount during confirmation or signing discards the result.
+The person can review another amount while the request finishes. Acceptance for the
+same Fluent ID waits for the lock to be released, even after reopening Withdraw.
 
 The Review shows the original fee, Fluent's contribution, the person's share, gas and
 estimated receipt. Max and the balance check reserve the person's share plus their gas.
+Max checks coverage before filling the field. If the fees and gas leave no spendable
+ETH or the split changes again on the final quote, the field keeps its previous value.
+Typing an amount while Max checks coverage cancels the automatic fill.
 The test configuration requires zero user-paid gas. For example, with a principal of
 0.001 ETH, a fee of 115,425,200,000 wei and a contribution of 92,340,160,000 wei, the
 Fluent ID needs 1,000,023,085,040,000 wei. The gateway deducts the live fee at execution,

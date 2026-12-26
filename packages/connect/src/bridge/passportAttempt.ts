@@ -57,6 +57,14 @@ function subscribe(update: () => void) {
   };
 }
 
+function notify() {
+  window.dispatchEvent(new Event("passport-withdrawal"));
+}
+
+// A new preview or a remounted form can outlive the press that requested the Web Lock.
+// Track this page's requests until the browser has actually released each lock.
+const localRequests = new Set<string>();
+
 // A larger status record may exceed quota after the reservation was saved. Keep the
 // observed result in this page only for as long as that exact stored marker survives.
 const unsaved = new Map<string, { stored: string; updated: string }>();
@@ -81,7 +89,7 @@ function save(key: string, attempt?: Attempt) {
     written = removeStoredValue(storage, key);
   }
   if (written) unsaved.delete(key);
-  window.dispatchEvent(new Event("passport-withdrawal"));
+  notify();
   return written;
 }
 
@@ -168,6 +176,11 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
   const getToken = session?.getAuthToken;
   const { key, raw, attempt, balanceChangeId } = usePassportAttemptSnapshot(session, sender);
   const locks = key ? globalThis.navigator?.locks : undefined;
+  const localBusy = useSyncExternalStore(
+    key ? subscribe : inactive,
+    () => !!key && localRequests.has(key),
+    () => false,
+  );
   useEffect(() => {
     if (!api || !getToken || !key || !locks || !attempt || terminal(attempt.status)) return;
     let active = true;
@@ -203,16 +216,24 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
     attempt,
     balanceChangeId,
     canLock: !!locks,
+    localBusy,
     pending: () => !!key && !!read(key),
     // Take the lock before confirmation, while two tabs can still have the same empty
     // storage snapshot. A competing click must not queue a second signature request.
     exclusive: async (start: () => Promise<void>) => {
-      if (!key || !locks) return false;
-      return locks.request(key, { ifAvailable: true }, async (lock) => {
-        if (!lock || read(key)) return false;
-        await start();
-        return true;
-      });
+      if (!key || !locks || localRequests.has(key)) return;
+      localRequests.add(key);
+      try {
+        notify();
+        return await locks.request(key, { ifAvailable: true }, async (lock) => {
+          if (!lock || read(key)) return false;
+          await start();
+          return true;
+        });
+      } finally {
+        localRequests.delete(key);
+        notify();
+      }
     },
     reset: async () => {
       if (
