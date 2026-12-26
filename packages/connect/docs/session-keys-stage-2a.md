@@ -229,8 +229,9 @@ operation's `encodedCalls` afterwards changes nothing that is sent. To withdraw 
 it is sent, when the action the person chose changes or its view unmounts, pass an `AbortSignal` as
 `execute({ signal })` and abort it: the operation sends nothing and rejects with `consent_required`,
 while another operation waiting on the same consent goes on. An operation going to the Wallet
-Review is withdrawn the same way until its window is ready for it: the wallet then never receives
-it. An operation already submitted, or already handed to the wallet, cannot be withdrawn.
+Review is withdrawn the same way until the wallet receives it, also while it waits behind a blocked
+window's notice, which closes. An operation already submitted, or already received by the wallet,
+cannot be withdrawn.
 
 ### Consent before any operation
 
@@ -347,10 +348,15 @@ Four reasons behind `request_failed` behave differently:
   more, while the context is still current, and then rejects.
 - `session_nonce_conflict`: the nonce will never be sponsored again. The call rejects, and the next
   `execute()` uses a fresh nonce key, after a reload too.
-- The `cause` has a `transactionHash`: the operation was included and reverted. Read the
-  transaction before repeating the call.
-- The message names a user operation and the `cause` has no `transactionHash`: it was sent, and
-  whether the chain included it is not known. Read the App's state before repeating the call.
+- The `cause` of a session key operation has a `transactionHash`: the operation was included and
+  reverted. Read the transaction before repeating the call.
+- The message of a session key operation names a user operation and the `cause` has no
+  `transactionHash`: it was sent, and whether the chain included it is not known. Read the App's
+  state before repeating the call.
+
+A `request_failed` from [the Wallet Review](#the-wallet-review) says less: neither the wallet's code
+nor a hash in `cause` tells whether the operation was sent or included. Read the chain by those
+hashes, or the App's state, before repeating the call.
 
 A refusal of the App's Sponsorship carries its provenance in `cause`: `status` (HTTP), `requestId`
 (the JSON-RPC id of the request), and when the answer has them `rpcCode`, `message`, `dataCode` and
@@ -456,11 +462,12 @@ How each answer reaches the App:
 | `reviewed` with `user_op_hash` and `transaction_hash` | `execute()` resolves with `hash` and `hashes` the transaction hash, `userOpHash` the user operation hash, `atomic` and `sponsored` `true` |
 | `reviewed` with `signature` | `signMessage()` or `signTypedData()` resolves with it |
 | `reviewed` with `error.code` `sponsorship_refused` | `out_of_policy`: the App's Sponsorship rules refuse it, as they would for the session key |
-| `reviewed` with any other `error.code` (`not_configured`, `not_signed`, `not_sent`, `not_confirmed`, `reverted`), or an answer that does not read | `request_failed`; its `cause` carries `userOpHash` and `transactionHash` when the wallet named them. A `transactionHash` means the operation was included: read the chain before repeating it |
+| `reviewed` with any other `error.code` (`not_configured`, `not_signed`, `not_sent`, `not_confirmed`, `reverted`), or an answer that does not read | `request_failed`, whose message names the wallet's code; its `cause` carries `userOpHash` and `transactionHash` when the wallet named them. Neither the code nor a hash says whether the operation was sent or included: read the chain by them before repeating it |
 | `refused`, or the person closed the window | `user_rejected`, with `cause` `4001` |
 | The browser blocked the window | The call stays pending behind a notice with "Click to continue", whose click opens the Review of the same request once and settles the call with its answer. Dismissing the notice rejects with `window_blocked` |
 | The browser cut the window's link to the App page | `opener_lost` |
-| No answer within ten minutes, or the session changed | `consent_required`; the window and any notice close |
+| The App aborted the operation's `signal`, the session changed, or no answer came within ten minutes, before the wallet received the request | `consent_required`: the wallet never had the request. The window and any notice close |
+| The session changed, or no answer came within ten minutes, after the wallet received the request | For calls, `request_failed`: whether the wallet sent them is not known, so read the chain before repeating them. For a signature, `consent_required`. The window closes. An abort of the `signal` then changes nothing |
 
 Any other refusal of the wallet (an unregistered origin, another account, a request it cannot read)
 is shown in the wallet only: the App learns that the window closed, which settles as

@@ -1050,10 +1050,10 @@ const REVIEWED_RESULT = {
 
 /**
  * The wallet's Review window as `window.open` returns it for `/review`: it posts `ready` and
- * answers the `review_request` it gets with `reply`. The first `blocked` windows, and every window
- * of another page, are refused as a popup blocker refuses them.
+ * answers the `review_request` it gets with `reply`, or never with `null`. The first `blocked`
+ * windows, and every window of another page, are refused as a popup blocker refuses them.
  */
-function reviewWindow(reply: object = REVIEWED, blocked = 0) {
+function reviewWindow(reply: object | null = REVIEWED, blocked = 0) {
   let blocks = blocked;
   vi.mocked(window.open).mockImplementation((url) => {
     if (String(url) !== `${WALLET_ORIGIN}/review` || blocks-- > 0) return null;
@@ -1065,7 +1065,7 @@ function reviewWindow(reply: object = REVIEWED, blocked = 0) {
       postMessage: (message: Record<string, unknown>) => {
         if (message.type !== "review_request") return;
         reviewRequests.push(message);
-        post({ v: 1, ...reply });
+        if (reply) post({ v: 1, ...reply });
       },
     };
     const post = (data: object) =>
@@ -2283,6 +2283,7 @@ describe("the Wallet Review", () => {
       expect(refusal).toMatchObject({
         name: "FluentAuthError",
         code: "request_failed",
+        message: `The wallet's Review ended with ${code}.`,
         cause: { userOpHash: REVIEW_USER_OP_HASH, transactionHash: TRANSACTION_HASH },
       });
       expectOnlyReviewed();
@@ -2355,6 +2356,39 @@ describe("the Wallet Review", () => {
     );
     expect(window.open).toHaveBeenCalledTimes(1);
     expect(reviewRequests).toEqual([]);
+  });
+
+  it("ends an operation the App aborts behind a blocked window with consent_required, and its notice with it", async () => {
+    await openApp("installed");
+    reviewWindow(REVIEWED, 1);
+    const abort = new AbortController();
+    const run = refusalOf(execute(OUTSIDE, { signal: abort.signal }));
+    await screen.findByRole("button", { name: "Click to continue", hidden: true });
+    act(() => abort.abort());
+    expect(await run).toMatchObject({ name: "FluentAuthError", code: "consent_required" });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Click to continue", hidden: true })).toBeNull(),
+    );
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(reviewRequests).toEqual([]);
+  });
+
+  it("keeps an operation the wallet has despite the App's abort, and rejects it with request_failed when the account changes", async () => {
+    await openApp("installed");
+    reviewWindow(null);
+    const abort = new AbortController();
+    let settled = false;
+    const run = refusalOf(execute(OUTSIDE, { signal: abort.signal })).finally(() => {
+      settled = true;
+    });
+    await waitFor(() => expect(reviewRequests).toEqual([reviewRequestOf(OUTSIDE)]));
+    abort.abort();
+    await settle();
+    expect(settled).toBe(false);
+    storeFromAnotherTab(() => writeCredentials({ account: OTHER_ACCOUNT }));
+    expect(await run).toMatchObject({ name: "FluentAuthError", code: "request_failed" });
+    expect(vi.mocked(window.open).mock.results[0]?.value).toMatchObject({ closed: true });
+    expectOnlyReviewed();
   });
 });
 

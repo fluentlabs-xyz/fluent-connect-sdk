@@ -429,7 +429,10 @@ export type FluentBatchOperation = {
    * `confirmation: "prompt"`, a call outside the App's policy or the grant, or gas above the
    * session ceiling goes to the wallet's own Review instead, opened in the same click, and resolves
    * with the operation the wallet sent; a blocked Review window keeps the call pending behind a
-   * "Click to continue" notice, and the Review rejects as `signMessage` documents for it.
+   * "Click to continue" notice, and the Review rejects as `signMessage` documents for it, except
+   * that calls the wallet received reject with `request_failed` when it does not answer in time or
+   * the session changes: whether the wallet sent them is not known. Its `signal` withdraws such an
+   * operation until the wallet receives it, also while a blocked window's notice waits.
    * `out_of_policy` is an operation the App's Sponsorship does not allow, and `budget_exhausted`
    * one its budget no longer covers.
    * `request_failed` is a chain, bundler or Sponsorship request that failed, or an included

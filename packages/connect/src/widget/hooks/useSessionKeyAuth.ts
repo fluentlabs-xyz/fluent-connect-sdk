@@ -93,6 +93,8 @@ export type SessionKeyOperation = SessionExecutionEnvironment & {
    * has not aborted it. Read after consent and at every step up to the submission.
    */
   isCurrent: () => boolean;
+  /** The App's abort: it ends an operation waiting for the Wallet Review until the wallet has it. */
+  signal?: AbortSignal | undefined;
 };
 
 /** The App's session under the session key opt-in, as the widget reads and drives it. */
@@ -232,7 +234,10 @@ function consentError(outcome: SessionConsentOutcome): FluentAuthError {
 }
 
 /** The error a Wallet Review that settled without a result ends its caller with. */
-function reviewError(outcome: Exclude<WalletReviewOutcome, { kind: "reviewed" | "signed" }>) {
+function reviewError(
+  outcome: Exclude<WalletReviewOutcome, { kind: "reviewed" | "signed" }>,
+  sentCalls = false,
+) {
   if (outcome.kind === "refused") {
     const error = new FluentAuthError(
       "user_rejected",
@@ -250,12 +255,7 @@ function reviewError(outcome: Exclude<WalletReviewOutcome, { kind: "reviewed" | 
         "The App's Sponsorship did not approve the operation of the wallet's Review.",
       );
     }
-    const error = new FluentAuthError(
-      "request_failed",
-      outcome.userOpHash
-        ? `The wallet's Review sent user operation ${outcome.userOpHash} and ended with ${named}.`
-        : `The wallet's Review ended with ${named}.`,
-    );
+    const error = new FluentAuthError("request_failed", `The wallet's Review ended with ${named}.`);
     const { userOpHash, transactionHash } = outcome;
     if (userOpHash || transactionHash) {
       error.cause = {
@@ -275,6 +275,12 @@ function reviewError(outcome: Exclude<WalletReviewOutcome, { kind: "reviewed" | 
     return new FluentAuthError(
       "opener_lost",
       "The wallet's Review window lost its link to this page: serve the App page with Cross-Origin-Opener-Policy same-origin-allow-popups or unsafe-none.",
+    );
+  }
+  if (sentCalls) {
+    return new FluentAuthError(
+      "request_failed",
+      "The wallet received the calls of its Review and did not answer before it timed out or the App's session changed: whether it sent them is not known, so read the chain before repeating them.",
     );
   }
   return new FluentAuthError(
@@ -854,14 +860,16 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
    * the person's click, and resolves with the wallet's result. A blocked window leaves the call
    * pending behind a "Click to continue" notice whose click opens the Review of the same request
    * once; a notice dismissed without that click rejects with `window_blocked`. A session that
-   * changed, or `wanted` answering `false`, before the window sends its request rejects with
-   * `consent_required`, and so does a change of the session while the window is open, which
-   * closes it.
+   * changed, `wanted` answering `false` or `signal` aborting before the window sends its request
+   * rejects with `consent_required` and closes the window and the notice. Once the wallet has the
+   * request, a change of the session closes the window and, as a timeout does, rejects calls with
+   * `request_failed`: the wallet may have sent them.
    */
   const review = useCallback(
     (
       subject: WalletReviewSubject,
       wanted: () => boolean,
+      signal?: AbortSignal,
     ): Promise<Extract<WalletReviewOutcome, { kind: "reviewed" | "signed" }>> => {
       if (!appId || !connected || !walletOrigin) {
         return refusal().then((error) => Promise.reject(error));
@@ -875,21 +883,30 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         let opened: WalletReview | null = null;
         let notice: string | null = null;
         let done = false;
+        let handedOff = false;
         const settle = (outcome: WalletReviewOutcome) => {
           if (done) return;
           done = true;
           openReviews.current.delete(end);
+          signal?.removeEventListener("abort", end);
           if (notice) toast.close(notice);
           if (outcome.kind === "reviewed" || outcome.kind === "signed") resolve(outcome);
-          else reject(reviewError(outcome));
+          else reject(reviewError(outcome, handedOff && "calls" in subject));
         };
         const end = () => {
           opened?.invalidate();
           settle({ kind: "failed", reason: "invalidated" });
         };
+        // Read at the window's `ready`, just before it sends: a withdrawn operation never reaches
+        // the wallet, and one the wallet has can no longer be withdrawn.
+        const handOff = () => {
+          if (!isCurrent()) return false;
+          handedOff = true;
+          signal?.removeEventListener("abort", end);
+          return true;
+        };
         const open = (offerAgain: boolean) => {
-          // Checked again at the window's `ready`: a withdrawn operation never reaches the wallet.
-          opened = openWalletReview({ walletOrigin, request, wanted: isCurrent });
+          opened = openWalletReview({ walletOrigin, request, wanted: handOff });
           void opened.outcome.then((outcome) => {
             if (offerAgain && outcome.kind === "failed" && outcome.reason === "window_blocked") {
               offer();
@@ -924,6 +941,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           });
         };
         openReviews.current.add(end);
+        signal?.addEventListener("abort", end, { once: true });
         open(true);
       });
     },
@@ -951,13 +969,13 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   }, [appId, chainId, connected, awaitConsent, sessionContext]);
 
   const execute = useCallback(
-    ({ encodedCalls, isCurrent, confirmation, ...environment }: SessionKeyOperation) => {
+    ({ encodedCalls, isCurrent, confirmation, signal, ...environment }: SessionKeyOperation) => {
       const generation = activeScope.current;
       const epoch = appId ? sessionEpoch(appId, chainId) : "";
       // The wallet signs the same calls with the App account's root Signer, paid by the App's
       // Sponsorship, and sends them itself.
       const inReview = (wanted: () => boolean) =>
-        review({ calls: walletReviewCalls(encodedCalls) }, wanted).then(
+        review({ calls: walletReviewCalls(encodedCalls) }, wanted, signal).then(
           (outcome): FluentExecuteResult => {
             // A Review of calls settles only with their hashes; `openWalletReview` holds it so.
             if (outcome.kind !== "reviewed") throw reviewError({ kind: "error", code: null });

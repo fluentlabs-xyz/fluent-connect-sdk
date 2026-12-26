@@ -291,6 +291,7 @@ export function useWidgetExecution(params: {
               chain,
               sponsorshipUrl,
               isCurrent: () => shownAccount.current === shown && !signal?.aborted,
+              signal,
             }).then((result) => {
               track("wallet_gas_sponsored", { sponsored: result.sponsored });
               refreshBalances();
