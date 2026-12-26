@@ -3272,6 +3272,20 @@ describe("consent offered after a Wallet login", () => {
     expect(notices()).toEqual([]);
   });
 
+  it("shows the notice under strict mode when the login completes after the session restored", async () => {
+    await storeSession();
+    await returnFromLogin();
+    // The first run of the effect still waits on the revoke of the session the login replaced.
+    const release = hold("/auth/revoke");
+    render(<StrictMode>{await widgetElement(optedIn())}</StrictMode>);
+    await connected();
+    await settle();
+    expect(notices()).toEqual([]);
+    release();
+    await notice();
+    expect(notices()).toHaveLength(1);
+  });
+
   it("shows the notice under strict mode, which runs the login's effect twice", async () => {
     await returnFromLogin();
     render(<StrictMode>{await widgetElement(optedIn())}</StrictMode>);
@@ -3373,6 +3387,23 @@ describe("consent offered after a Wallet login", () => {
       expect(keptGrantRecord()).toBeNull();
       expect(context?.widget.account.address).toBe(ACCOUNT);
       expect(window.localStorage.getItem(CREDENTIALS)).not.toBeNull();
+    },
+  );
+});
+
+describe("the confirmation mode of an App account operation", () => {
+  it.each([
+    ["an unknown string", "always"],
+    ["null", null],
+  ])(
+    "sends a covered call with %s as its confirmation to the Wallet Review",
+    async (_name, confirmation) => {
+      await openApp("installed");
+      reviewWindow();
+      const options = { confirmation } as unknown as ExecuteOptions;
+      await expect(execute([TRANSFER], options)).resolves.toEqual(REVIEWED_RESULT);
+      expect(reviewRequests).toEqual([reviewRequestOf([TRANSFER])]);
+      expectOnlyReviewed();
     },
   );
 });

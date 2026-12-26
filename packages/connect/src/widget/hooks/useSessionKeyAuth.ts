@@ -372,10 +372,13 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
    * keeps this object; only a change of the settings replaces it.
    */
   const mountRun = useRef({ key: "" });
-  /** The Wallet login this page load completed, until its consent notice is offered or dropped. */
-  const completedLogin = useRef<({ appId: string; chainId: number } & FluentOpenedSession) | null>(
-    null,
-  );
+  /**
+   * The Wallet login this page load completed, until its consent notice is offered or dropped.
+   * State, so that a completion settling after its effect run was cleaned up still renders.
+   */
+  const [completedLogin, setCompletedLogin] = useState<
+    ({ appId: string; chainId: number } & FluentOpenedSession) | null
+  >(null);
   /** The notice that offers consent after a Wallet login, while it is shown. */
   const loginNotice = useRef<string | null>(null);
   const closeLoginNotice = useCallback(() => {
@@ -409,7 +412,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           const opened = await completeWalletLogin({ appId, chainId, publicApiUrl, callback });
           // Not `live`: strict mode re-runs this effect and only the first run reads the callback.
           // Settings changed meanwhile, even back to these, leave this login unoffered.
-          if (mountRun.current === run) completedLogin.current = { appId, chainId, ...opened };
+          if (mountRun.current === run) setCompletedLogin({ appId, chainId, ...opened });
         }
         // An expired callback still leaves the stored session to restore, so its key is repaired.
         if (callback === "expired" || !callback) {
@@ -996,7 +999,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   // Offered once per completed Wallet login, when its session's rules are read and the browser
   // keeps the key: the button opens the consent window, which a browser blocks outside a click.
   useEffect(() => {
-    const login = completedLogin.current;
+    const login = completedLogin;
     if (!login) return;
     if (
       !consentAtLogin ||
@@ -1006,11 +1009,11 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       (connected && !sameHex(login.account, connected)) ||
       (pubkey && pubkey !== login.pubkey)
     ) {
-      completedLogin.current = null;
+      setCompletedLogin(null);
       return;
     }
     if (!consentScope || !pubkey || durable !== true || !activeRules) return;
-    completedLogin.current = null;
+    setCompletedLogin(null);
     // Each login brings a new session key, which a grant reaches only through recovery or consent.
     if (readyGrant(pubkey)) return;
     loginNotice.current = toast.add({
@@ -1031,6 +1034,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       },
     });
   }, [
+    completedLogin,
     consentAtLogin,
     appId,
     chainId,
