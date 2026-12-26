@@ -6,14 +6,14 @@
  * - viem@2.52.0 custom transports for the chain reads and the unused bundler.
  * - viem@2.52.0 local Signer behind @zerodev/sdk@5.5.10's ECDSA validator.
  * - @wagmi/core@2.22.1 mock connector for the recipient on Sepolia.
- * - fetch for the Passport API, token prices and the ordinary Withdrawal's JSON-RPC reads.
+ * - fetch for the Passport API, token prices and JSON-RPC reads including the App's balances.
  * - the smart account's sendCalls rejects an ordinary Withdrawal before broadcast.
  * - Web Locks with one exclusive holder per name and nonblocking acquisition.
  * - local storage that can refuse the reservation or a later status update.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { useState } from "react";
+import { useCallback, useContext, useState } from "react";
 import { signerToEcdsaValidator } from "@zerodev/ecdsa-validator";
 import { createKernelAccount, createKernelAccountClient } from "@zerodev/sdk";
 import { getEntryPoint, KERNEL_V3_3 } from "@zerodev/sdk/constants";
@@ -42,6 +42,7 @@ import { mock } from "wagmi/connectors";
 
 import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
 import { predictedAccount, PROFILE, rootValidator } from "../recovery/profile";
+import { FluentBalanceObserver } from "../widget/FluentBalanceObserver";
 import { useFluentWithdrawal } from "../widget/hooks/useFluentWithdrawal";
 import { useWidgetExecution } from "../widget/hooks/useWidgetExecution";
 import type { FluentZeroDevKernel } from "../widget/zerodevSession";
@@ -68,6 +69,7 @@ const signature: Hex = `0x${"11".repeat(65)}`;
 const sign = vi.fn(async () => signature);
 const sendCalls = vi.fn();
 const refreshBalances = vi.fn();
+const onBalancesChange = vi.fn();
 const readBalance = vi.fn(() => numberToHex(balance));
 const session = {
   subject: sender,
@@ -81,6 +83,7 @@ let kernel: FluentZeroDevKernel;
 
 function read(data: Hex) {
   const selector = data.slice(0, 10);
+  if (selector === toFunctionSelector("balanceOf(address)")) return padHex("0x00");
   if (selector === toFunctionSelector("getSentMessageFee()"))
     return numberToHex(currentFee, { size: 32 });
   if (selector === toFunctionSelector("entrypoint()")) return padHex(entryPoint.address);
@@ -152,6 +155,7 @@ let submitConflict: boolean;
 let statusOverride: Record<string, unknown>;
 let lastHash: string;
 let hold: Promise<void> | undefined;
+let holdReceipt: Promise<void> | undefined;
 let changeAtConfirm: () => void;
 async function prepared(operation_id: string) {
   const calls = [
@@ -261,6 +265,7 @@ beforeEach(async () => {
   withdrawStatus = "pending";
   actualOutput = amount;
   hold = undefined;
+  holdReceipt = undefined;
   checkFunding = false;
   lost = false;
   submitConflict = false;
@@ -306,7 +311,8 @@ beforeEach(async () => {
         return Response.json({
           jsonrpc: "2.0",
           id: request.id,
-          result: request.method === "eth_call" ? read(request.params[0].data) : "0x0",
+          result:
+            request.method === "eth_call" ? read(request.params[0].data) : numberToHex(balance),
         });
       return Response.json({});
     }
@@ -333,9 +339,11 @@ beforeEach(async () => {
       lastHash = body.user_op_hash;
       if (submitConflict) return Response.json({ reason: "requote_required" }, { status: 409 });
       if (lost) throw new TypeError("Connection lost");
+      await holdReceipt;
       return Response.json(receipt(body.operation_id), { status: 202 });
     }
     if (path.startsWith("execution/status/") && init?.method === "GET") {
+      await holdReceipt;
       return Response.json({
         ...receipt(path.slice("execution/status/".length)),
         ...statusOverride,
@@ -370,10 +378,23 @@ afterEach(() => {
 });
 afterAll(rainbowKitResizeSettled);
 
-type Control = { changeAccount: () => void; reopen: () => void };
+type Control = {
+  changeAccount: () => void;
+  close: () => void;
+  reopen: () => void;
+  changeNetwork: () => void;
+};
 
 function Page({ active, control }: { active: Address; control: Control }) {
   const [visit, setVisit] = useState(0);
+  const [network, setNetwork] = useState<"testnet" | "mainnet">("testnet");
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => {
+    refreshBalances();
+    setRevision((current) => current + 1);
+  }, []);
+  control.close = () => setVisit(-1);
+  control.changeNetwork = () => setNetwork("mainnet");
   control.reopen = () => setVisit((current) => current + 1);
   const widget = useWidgetExecution({
     chain,
@@ -402,19 +423,33 @@ function Page({ active, control }: { active: Address; control: Control }) {
   });
   const withdrawal = useFluentWithdrawal({
     widget,
-    network: "testnet",
+    network,
+    passport: useContext(PassportSession),
     gasSymbol: "ETH",
     track: vi.fn(),
-    refreshBalances,
+    refreshBalances: refresh,
   });
   return (
-    <BridgeWithdrawForm
-      key={visit}
-      route={route}
-      network="testnet"
-      withdrawal={withdrawal}
-      onOpenPortal={vi.fn()}
-    />
+    <>
+      {holdReceipt && (
+        <FluentBalanceObserver
+          key={active}
+          address={active}
+          accountType="smart"
+          revisionCounter={revision}
+          onBalancesChange={onBalancesChange}
+        />
+      )}
+      {visit >= 0 && (
+        <BridgeWithdrawForm
+          key={visit}
+          route={route}
+          network="testnet"
+          withdrawal={withdrawal}
+          onOpenPortal={vi.fn()}
+        />
+      )}
+    </>
   );
 }
 
@@ -432,7 +467,12 @@ function ConnectedPage({ control }: { control: Control }) {
 }
 
 async function mount() {
-  const control = { changeAccount: () => {}, reopen: () => {} };
+  const control = {
+    changeAccount: () => {},
+    close: () => {},
+    reopen: () => {},
+    changeNetwork: () => {},
+  };
   const config = createConfig({
     chains: [chain, route.source],
     transports: { [chain.id]: rpc, [route.source.id]: rpc },
@@ -455,6 +495,8 @@ async function mount() {
   return {
     unmount: view.unmount,
     form: within(view.container),
+    close: () => act(() => control.close()),
+    changeNetwork: () => act(() => control.changeNetwork()),
     reopen: () => act(() => control.reopen()),
     changeAccount: () => act(() => control.changeAccount()),
     disconnect: () =>
@@ -737,6 +779,54 @@ it.each(["account", "recipient", "amount", "cancellation"])(
     });
     expect(sign).not.toHaveBeenCalled();
     expect(requests.some((r) => r.path === "execution/submit")).toBe(false);
+  },
+);
+
+it.each([
+  { receipt: "submit", active: "same account" },
+  { receipt: "status", active: "same account" },
+  { receipt: "submit", active: "another account" },
+  { receipt: "submit", active: "another network" },
+])(
+  "refreshes balances only for the sender when $receipt arrives after closing Withdraw with $active active",
+  async ({ receipt, active }) => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    let release = () => {};
+    holdReceipt = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    lost = receipt === "status";
+    withdrawStatus = "delivered";
+    const view = await review();
+    await vi.waitFor(() => expect(onBalancesChange).toHaveBeenCalled());
+    fireEvent.click(accept());
+    await vi.waitFor(() => expect(requests.at(-1)?.path).toContain(`execution/${receipt}`));
+    view.close();
+    if (active === "another account") view.changeAccount();
+    if (active === "another network") view.changeNetwork();
+    expect(screen.queryByText("Source pending")).toBeNull();
+    expect(refreshBalances).not.toHaveBeenCalled();
+    await act(async () => {
+      release();
+      await holdReceipt;
+    });
+    if (active !== "same account") {
+      expect(refreshBalances).not.toHaveBeenCalled();
+      return;
+    }
+    expect(refreshBalances).toHaveBeenCalledOnce();
+    await vi.waitFor(() =>
+      expect(onBalancesChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          account: { address: sender, type: "smart" },
+          changes: [expect.objectContaining({ previousRaw: amount + share, raw: 0n })],
+        }),
+      ),
+    );
+    view.reopen();
+    await screen.findByText("Delivered on Sepolia");
+    expect(refreshBalances).toHaveBeenCalledOnce();
+    expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
   },
 );
 

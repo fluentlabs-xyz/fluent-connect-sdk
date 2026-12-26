@@ -8,7 +8,8 @@ import {
   type OrderDepositQuote,
 } from "../../bridge/orderDepositApi";
 import { getFluentBridgeRoute } from "../../bridge/route";
-import type { ConfirmSubsidy } from "../../bridge/passportSubsidy";
+import { usePassportAttemptSnapshot } from "../../bridge/passportAttempt";
+import type { ConfirmSubsidy, Session } from "../../bridge/passportSubsidy";
 import { getOrderSolverFee } from "../../bridge/orderDeposit";
 import type { BridgeTokenSymbol, ListedBridgeToken } from "../../bridge/tokens";
 import { findBridgeTxBySentHash, getBridgeTransactions } from "../../bridge/txHistory";
@@ -154,7 +155,6 @@ export type FluentWithdrawalState =
   | { phase: "failed"; withdrawal: FluentSentWithdrawal; message: string };
 
 export type FluentWithdrawal = {
-  refreshBalances: () => void;
   state: FluentWithdrawalState;
   /** The Withdrawal has been on its way for longer than usual. Only ever true while `relaying`. */
   slow: boolean;
@@ -190,6 +190,7 @@ export type FluentWithdrawal = {
 export function useFluentWithdrawal({
   widget,
   network,
+  passport,
   gasSymbol,
   track,
   refreshBalances,
@@ -197,6 +198,7 @@ export function useFluentWithdrawal({
 }: {
   widget: FluentBatchApi;
   network: FluentWidgetNetwork;
+  passport?: Pick<Session, "api" | "subject">;
   /** The widget's resolved `orderDepositUrl`, which follows an Order withdrawal; the Network's own when absent. */
   orderDepositUrl?: string;
   /** The Gas token from User settings, as it stands at the press. */
@@ -217,6 +219,21 @@ export function useFluentWithdrawal({
   }, [route]);
 
   const { address } = widget.account;
+  // The submit response can arrive after the Bridge page closes. Only the widget
+  // outlives that page and can refresh the App's balance observer once per Withdrawal.
+  const { balanceChangeId } = usePassportAttemptSnapshot(
+    passport,
+    network === "testnet" && widget.account.connected && widget.account.type === "smart"
+      ? address
+      : undefined,
+  );
+  const refreshed = useRef<string>();
+  useEffect(() => {
+    if (refreshed.current === balanceChangeId) return;
+    refreshed.current = balanceChangeId;
+    if (balanceChangeId) refreshBalances();
+  }, [balanceChangeId, refreshBalances]);
+
   // Everything below is kept per Widget account on this Network.
   const subjectKey = address ? `${network}:${address.toLowerCase()}` : undefined;
   const subjectRef = useRef(subjectKey);
@@ -577,7 +594,6 @@ export function useFluentWithdrawal({
   const { account } = widget;
   return useMemo(
     () => ({
-      refreshBalances,
       state,
       slow,
       available,
@@ -588,6 +604,6 @@ export function useFluentWithdrawal({
       dropDraft,
       reset,
     }),
-    [refreshBalances, state, slow, available, account, gasSymbol, draft, send, dropDraft, reset],
+    [state, slow, available, account, gasSymbol, draft, send, dropDraft, reset],
   );
 }

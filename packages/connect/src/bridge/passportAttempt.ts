@@ -135,20 +135,38 @@ function reconcile(key: string, response: unknown, source: "submit" | "status") 
   save(key, { ...attempt, status: next.status });
 }
 
-export function usePassportAttempt(session: Session | undefined, sender: string | undefined) {
-  const api = session?.api;
-  const getToken = session?.getAuthToken;
+const inactive = () => () => {};
+
+export function usePassportAttemptSnapshot(
+  session: Pick<Session, "api" | "subject"> | undefined,
+  sender: string | undefined,
+) {
   const key =
     session && sender
       ? "fluent.passport.withdrawal." +
-        keccak256(stringToHex(JSON.stringify([api, session.subject, 20994, sender.toLowerCase()])))
+        keccak256(
+          stringToHex(JSON.stringify([session.api, session.subject, 20994, sender.toLowerCase()])),
+        )
       : undefined;
   const raw = useSyncExternalStore(
-    subscribe,
+    key ? subscribe : inactive,
     () => (key ? read(key) : null),
     () => null,
   );
   const attempt = useMemo(() => parse(raw), [raw]);
+  const balanceChangeId =
+    attempt?.hasSourceTransaction ||
+    attempt?.status === "source_confirmed" ||
+    attempt?.status === "delivered"
+      ? attempt.operation_id
+      : undefined;
+  return { key, raw, attempt, balanceChangeId };
+}
+
+export function usePassportAttempt(session: Session | undefined, sender: string | undefined) {
+  const api = session?.api;
+  const getToken = session?.getAuthToken;
+  const { key, raw, attempt, balanceChangeId } = usePassportAttemptSnapshot(session, sender);
   const locks = key ? globalThis.navigator?.locks : undefined;
   useEffect(() => {
     if (!api || !getToken || !key || !locks || !attempt || terminal(attempt.status)) return;
@@ -165,7 +183,9 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
             token,
             `execution/status/${attempt.operation_id}`,
           );
-          if (active) reconcile(key, response, "status");
+          // Closing Withdraw stops future polls. An outstanding receipt still belongs
+          // to the original account's operation if its marker is unchanged.
+          if (read(key) === raw) reconcile(key, response, "status");
         });
       } catch {
         // A timeout cannot rule out inclusion. Only status is safe to retry.
@@ -181,6 +201,7 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
 
   return {
     attempt,
+    balanceChangeId,
     canLock: !!locks,
     pending: () => !!key && !!read(key),
     // Take the lock before confirmation, while two tabs can still have the same empty

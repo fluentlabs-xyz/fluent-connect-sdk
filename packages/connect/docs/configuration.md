@@ -341,10 +341,12 @@ as pending before execution and can expire only an unclaimed reservation. To off
 new Review after expiry, the widget requires a matching operation ID and hash from
 the status endpoint, with no source transaction, message or output. Expiry after a
 pending or confirmed status stops the flow for review, as does a source amount mismatch.
-The widget refreshes balances when the service reports a source transaction for the
-operation, even if the amount requires review. Source confirmation and Sepolia delivery
-are separate. Live execution would require
-independent verification that a released reservation cannot be executed later.
+The widget refreshes balances once per operation when the service reports a source
+transaction, even if the amount requires review. Closing Withdraw stops further status
+checks. A response already on its way still refreshes balances if the same Fluent ID
+and Network remain active. Source confirmation and Sepolia delivery are separate.
+Live execution would require independent verification that a released reservation
+cannot be executed later.
 
 To run the mocked Review from a built checkout, use
 `pnpm --filter @fluent.xyz/connect exec vitest run src/bridge/BridgeWithdrawForm.passportExecution.test.tsx`.

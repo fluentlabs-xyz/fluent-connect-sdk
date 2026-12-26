@@ -300,10 +300,6 @@ export function BridgeWithdrawForm({
     state.phase === "idle" || state.phase === "sending" ? undefined : state.withdrawal.hash;
   const balanceKeys = useRef([ethBalanceKey, tokenBalanceKey]);
   balanceKeys.current = [ethBalanceKey, tokenBalanceKey];
-  useEffect(() => {
-    if (!sentHash) return;
-    for (const queryKey of balanceKeys.current) void queryClient.invalidateQueries({ queryKey });
-  }, [queryClient, sentHash]);
   const sourceBalance = isErc20 ? tokenBalance : ethBalance?.value;
   const balanceLoading = isErc20 ? tokenBalanceLoading || ethBalanceLoading : ethBalanceLoading;
 
@@ -440,12 +436,10 @@ export function BridgeWithdrawForm({
     fee,
     refreshFee: feeQuery.refetch,
   });
-  const { refreshBalances } = withdrawal;
   useEffect(() => {
-    if (!execution.balanceChangeId) return;
+    if (!sentHash && !execution.balanceChangeId) return;
     for (const queryKey of balanceKeys.current) void queryClient.invalidateQueries({ queryKey });
-    refreshBalances();
-  }, [execution.balanceChangeId, queryClient, refreshBalances]);
+  }, [sentHash, execution.balanceChangeId, queryClient]);
   const ethReserve = execution.quote
     ? execution.quote.user_fee_atomic + execution.quote.user_gas_atomic
     : (fee ?? 0n) + WITHDRAWAL_GAS_RESERVE_WEI;

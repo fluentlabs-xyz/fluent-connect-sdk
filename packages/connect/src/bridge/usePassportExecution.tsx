@@ -35,10 +35,8 @@ export function usePassportExecution({
   refreshFee,
 }: Input) {
   const session = useContext(PassportSession);
-  const { attempt, canLock, exclusive, pending, reset, submit } = usePassportAttempt(
-    session,
-    native ? sender : undefined,
-  );
+  const { attempt, balanceChangeId, canLock, exclusive, pending, reset, submit } =
+    usePassportAttempt(session, native ? sender : undefined);
   const api = session?.api;
   const signer = native ? session?.signer : undefined;
   const subject = session?.subject;
@@ -228,10 +226,7 @@ export function usePassportExecution({
     awaitingRoute: !!signer && !!sender && (!recipient || fee === undefined),
     quote,
     fundingUnavailable: shown?.mode === "standard" && shown.fundingUnavailable,
-    balanceChangeId:
-      attempt?.hasSourceTransaction || status === "source_confirmed" || status === "delivered"
-        ? attempt?.operation_id
-        : undefined,
+    balanceChangeId,
     busy,
     loading: !!operation && !shown,
     handles: !!operation && shown?.mode !== "legacy",

@@ -1191,10 +1191,23 @@ export function FluentWidgetContent({
     }),
     [depositSwap, setWalletMenuTab],
   );
+  const passport =
+    resolvedConfig.passportSubsidies && hasConnectedAccount && widgetAccount.address
+      ? {
+          subject: JSON.stringify([
+            resolvedConfig.appId,
+            widgetAccount.type,
+            widgetAccount.address,
+            user?.id,
+          ]),
+          api: resolvedConfig.publicApiUrl,
+        }
+      : undefined;
   // Held here for the same reason: a Withdrawal's own Review unmounts the Bridge page.
   const withdrawal = useFluentWithdrawal({
     widget: widgetApi,
     network: resolvedConfig.network,
+    passport,
     gasSymbol: gasPaymentToken,
     track,
     refreshBalances,
@@ -2331,21 +2344,7 @@ export function FluentWidgetContent({
 
   return (
     <PassportSession.Provider
-      value={
-        resolvedConfig.passportSubsidies && hasConnectedAccount && widgetAccount.address
-          ? {
-              subject: JSON.stringify([
-                resolvedConfig.appId,
-                widgetAccount.type,
-                widgetAccount.address,
-                user?.id,
-              ]),
-              api: resolvedConfig.publicApiUrl,
-              getAuthToken: passportToken,
-              signer: passportSigner,
-            }
-          : undefined
-      }
+      value={passport && { ...passport, getAuthToken: passportToken, signer: passportSigner }}
     >
       {widget}
     </PassportSession.Provider>
