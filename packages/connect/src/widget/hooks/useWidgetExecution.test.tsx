@@ -268,6 +268,7 @@ describe("useWidgetExecution", () => {
       await expect(execute(options)).resolves.toBe(smartAccountResult);
       expect(appAccountExecution).toHaveBeenCalledWith({
         encodedCalls: [{ to: TARGET, data: "0x", value: 0n }],
+        confirmation: "silent",
         chain,
         sponsorshipUrl: "https://service.invalid",
         isCurrent: expect.any(Function),
@@ -275,8 +276,50 @@ describe("useWidgetExecution", () => {
       expect(refreshBalances).toHaveBeenCalledOnce();
     });
 
+    it("hands an operation that asks for a Review to the App account in prompt", async () => {
+      const { execute, appAccountExecution } = renderAppAccount();
+      await expect(execute({ confirmation: "prompt" })).resolves.toBe(smartAccountResult);
+      expect(appAccountExecution).toHaveBeenCalledWith(
+        expect.objectContaining({ confirmation: "prompt" }),
+      );
+    });
+
+    it("signs for the App account in the Wallet Review, with bytes as hex and integers as decimal strings", async () => {
+      const appAccountSign = vi.fn(async () => "0xabcd" as const);
+      const { result } = renderExecution({
+        fluentAccountReady: false,
+        smartAccount: smartAccountStub(),
+        optIn: { appAccountSign, appAccountRefusal: async () => new Error("refused") },
+      });
+      await expect(result.current.signMessage({ message: "hello" })).resolves.toBe("0xabcd");
+      await expect(
+        result.current.signMessage({ message: { raw: new Uint8Array([1, 255]) } }),
+      ).resolves.toBe("0xabcd");
+      await expect(
+        result.current.signTypedData({
+          domain: { name: "Test", chainId: 20994 },
+          types: { Note: [{ name: "amount", type: "uint256" }] },
+          primaryType: "Note",
+          message: { amount: 10n ** 30n },
+        }),
+      ).resolves.toBe("0xabcd");
+      expect(appAccountSign.mock.calls).toEqual([
+        [{ message: "hello" }],
+        [{ message: { raw: "0x01ff" } }],
+        [
+          {
+            typed_data: {
+              domain: { name: "Test", chainId: "20994" },
+              types: { Note: [{ name: "amount", type: "uint256" }] },
+              primaryType: "Note",
+              message: { amount: (10n ** 30n).toString() },
+            },
+          },
+        ],
+      ]);
+    });
+
     it.each([
-      ["a Review", { confirmation: "prompt" }],
       ["a Gas token", { gasPayment: { symbol: "BLEND" } }],
       ["its own gas", { gasPayment: { symbol: "ETH", sponsorship: "never" } }],
       ["a fixed gas limit", { userOperationGas: { callGasLimit: 100_000n } }],

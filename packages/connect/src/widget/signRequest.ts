@@ -91,9 +91,16 @@ export type FluentSignApi = {
    * @throws `FluentAuthError` with `code` `not_connected` when no Widget account is connected or
    * the External wallet has no client, and `root_signer_required` when neither of the Fluent
    * ID's signing paths signs with its root Signer, a guard no widget configuration reaches.
-   * @throws `FluentAuthError` with `code` `consent_required` for the App account of the
-   * experimental `sessionKeys` opt-in, whose signing is not available yet, before any Review;
-   * `unsupported_host` instead when the browser cannot keep its session key durably.
+   * @throws `FluentAuthError` for the App account of the experimental `sessionKeys` opt-in, which
+   * signs in the wallet's own Review, opened before the call returns: call it inside the person's
+   * click. `code` is `user_rejected`, with `cause` `4001`, when the person refuses or closes the
+   * Review; `out_of_policy` when the wallet answers `sponsorship_refused`; `request_failed` for
+   * any other error of the wallet or an answer that does not read; `window_blocked` when the
+   * person dismisses the "Click to continue" a blocked window offers, or its window is blocked
+   * too; `opener_lost` when the browser cuts the window's link to the page; `consent_required`
+   * when the App account is not connected, the session changes or the Review does not answer in
+   * time; and `unsupported_host` when the App account is not connected in a browser that cannot
+   * keep its session key durably.
    *
    * @example
    * ```ts
@@ -113,7 +120,8 @@ export type FluentSignApi = {
    * @throws `FluentReviewRejectedError` with `code` `signature_review_rejected` when the person
    * dismisses the Review, as for `signMessage`.
    * @throws `FluentAuthError` with `code` `not_connected` or `root_signer_required`, as for
-   * `signMessage`, and `consent_required` or `unsupported_host` for the App account of the
+   * `signMessage`, and `user_rejected`, `out_of_policy`, `request_failed`, `window_blocked`,
+   * `opener_lost`, `consent_required` or `unsupported_host` for the App account of the
    * experimental `sessionKeys` opt-in, as for `signMessage`.
    *
    * @example

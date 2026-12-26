@@ -64,8 +64,9 @@
  * - once the App account is connected, the widget reads the App's policy from
  *   `GET /wallet/apps/{app_id}?chain_id=`; a call that policy covers, with no live grant, opens
  *   the wallet's `/consent` with `window.open` inside the click, before anything is fetched, and
- *   no URL of the window names the session key or the account; a login, or a call the policy
- *   does not cover, opens no window;
+ *   no URL of the window names the session key or the account; a login opens no window, and a
+ *   call the policy does not cover opens the wallet's `/review` instead, sends one
+ *   `review_request` and resolves from the wallet's `reviewed`;
  * - the window's `ready` is answered with one `consent_request` naming the App, chain, account
  *   and a new session key, kept beside the current one until its grant is; a result counts only from the window that request opened and the wallet
  *   origin: a hostile frame, another wallet-origin frame, the window after it left the wallet
@@ -95,10 +96,11 @@
  *   covered call asks again;
  * - a logout ends the kept grant with `DELETE /me/grant` and reports its failure after the local
  *   cleanup;
- * - with a grant kept, execution, a silent or a forced Review operation, a captured operation and
- *   both signatures still reject with `consent_required`, opening no window, calling no Privy or
- *   root account function, reaching no bundler or paymaster, and tracking no
- *   `wallet_gas_sponsored` with analytics on.
+ * - with a grant kept, execution, a silent operation and a captured operation still reject with
+ *   `consent_required`, opening no window, calling no Privy or root account function, reaching no
+ *   bundler or paymaster, and tracking no `wallet_gas_sponsored` with analytics on; a forced
+ *   Review operation and both signatures open the wallet's `/review`, whose refusal rejects with
+ *   `user_rejected`.
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -210,6 +212,7 @@ type Env = {
     plan: Array<"redirect" | "hold">;
     consentVisits: string[];
     consentPlan: Array<"page" | "coop">;
+    reviewVisits: string[];
   };
   external: Array<{ url: string; method: string }>;
   registerRedirect(appId: string, redirectUri: string): void;
@@ -1431,6 +1434,24 @@ async function readyAndRequest(popup: Page): Promise<Received> {
   );
   return requests[0];
 }
+
+/** Plays the wallet's Review: posts `ready`, answers the App's one `review_request` with `reply`, and returns it. */
+async function reviewThroughWindow(popup: Page, reply: unknown): Promise<Received> {
+  await post(popup, { v: 1, type: "ready" });
+  let requests: Received[] = [];
+  await until(
+    async () => {
+      requests = (await received(popup)).filter(({ data }) => data?.type === "review_request");
+      return requests.length > 0;
+    },
+    10_000,
+    "the App answers the Review window's ready with a review_request",
+  );
+  await post(popup, reply);
+  return requests[0];
+}
+
+const REVIEW_REFUSED = { v: 1, type: "refused", code: 4001 };
 
 /**
  * The session key a `consent_request` names, as the uncompressed point `0x04…` in lowercase: the
@@ -3117,7 +3138,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     check(again, "another call the policy covers opens the consent window too");
   },
 
-  async "consent-bind-no-window-on-login-or-uncovered-call"(env) {
+  async "consent-bind-uncovered-call-opens-review-not-consent"(env) {
     const context = await env.newContext();
     const page = await openConsentApp(env, context);
     await login(env, page);
@@ -3128,19 +3149,33 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       "a login opens no consent window",
       await read(page, "trace"),
     );
-    const result = await clickOpensNoWindow(
-      context,
-      page,
-      "uncovered",
-      "a call the policy does not cover",
-    );
-    check(!result.ok, "a call the policy does not cover is not executed", result);
+    const index = await clickCount(page);
+    const popup = await popupFrom(context, () => clickButton(page, "uncovered"));
+    if (!popup) fail("a call the policy does not cover opens the wallet's Review window");
     check(
-      opens(await read<TraceEvent[]>(page, "trace")).length === 0 &&
-        env.wallet.consentVisits.length === 0,
-      "a call the policy does not cover never calls window.open",
-      await read(page, "trace"),
+      new URL(popup.url()).pathname === "/review" && env.wallet.consentVisits.length === 0,
+      "a call the policy does not cover opens /review in the click and never the consent page",
+      { url: popup.url(), consentVisits: env.wallet.consentVisits },
     );
+    const request = await reviewThroughWindow(popup, {
+      v: 1,
+      type: "reviewed",
+      user_op_hash: `0x${"aa".repeat(32)}`,
+      transaction_hash: `0x${"bb".repeat(32)}`,
+    });
+    const calls = request.data.calls as Array<{ to: string; value: string; data: string }>;
+    check(
+      request.fromPeer &&
+        String(request.data.account).toLowerCase() === (await account(page)) &&
+        calls.length === 1 &&
+        calls[0].to.toLowerCase() === "0x000000000000000000000000000000000000dead" &&
+        calls[0].value === "0x0" &&
+        calls[0].data === "0x",
+      "the review_request names the App account and the call, its value as a hex quantity",
+      request,
+    );
+    const result = await clickResult(page, index);
+    check(result.ok, "the call resolves with the operation the wallet's Review sent", result);
   },
 
   async "consent-bind-request-to-opened-wallet-window"(env) {
@@ -4087,11 +4122,7 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
     await grantThroughWindow(env, context, page);
     const mark = fallbackMark(env, page);
     const consentLoads = env.wallet.consentVisits.length;
-    for (const button of [
-      "covered-transfer",
-      "covered-transfer-silent",
-      "covered-transfer-prompt",
-    ]) {
+    for (const button of ["covered-transfer", "covered-transfer-silent"]) {
       await expectNoWindowAndConsentRequired(
         context,
         page,
@@ -4104,11 +4135,35 @@ export const SCENARIOS: Record<string, (env: Env) => Promise<void>> = {
       "with a grant kept, no Review dialog opens",
       await read(page, "dialogs"),
     );
-    for (const name of ["signMessage", "signTypedData"]) {
-      expectCode(
-        await call(page, name),
-        ["consent_required"],
-        `with a grant kept, ${name} rejects with consent_required`,
+    // A Review and both signatures go to the wallet's Review, which the person refuses here.
+    const index = await clickCount(page);
+    const review = await popupFrom(context, () => clickButton(page, "covered-transfer-prompt"));
+    if (!review)
+      fail("with a grant kept, an operation asking for a Review opens the wallet's Review");
+    await reviewThroughWindow(review, REVIEW_REFUSED);
+    expectUserRejected(
+      await clickResult(page, index),
+      "with a grant kept, an operation refused in the wallet's Review",
+    );
+    for (const [name, field] of [
+      ["signMessage", "message"],
+      ["signTypedData", "typed_data"],
+    ]) {
+      const next = context.waitForEvent("page", { timeout: 10_000 });
+      const signing = call(page, name);
+      const popup = await next;
+      await popup.waitForFunction("typeof window.__post === 'function'", undefined, {
+        timeout: 10_000,
+      });
+      const request = await reviewThroughWindow(popup, REVIEW_REFUSED);
+      check(
+        field in request.data && !("calls" in request.data),
+        `with a grant kept, ${name} sends a review_request with ${field}`,
+        request,
+      );
+      expectUserRejected(
+        await signing,
+        `with a grant kept, ${name} refused in the wallet's Review`,
       );
     }
     await until(

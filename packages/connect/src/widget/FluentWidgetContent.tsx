@@ -1077,6 +1077,7 @@ export function FluentWidgetContent({
     appAccountRefusal: sessionKeyAuth?.refusal ?? null,
     appAccountExecution: sessionKeyAuth?.execute ?? null,
     appAccountConsent: sessionKeyAuth?.requestConsent ?? null,
+    appAccountSign: sessionKeyAuth?.sign ?? null,
   });
 
   // Transfers the widget has sent and is still waiting on. Held above the
