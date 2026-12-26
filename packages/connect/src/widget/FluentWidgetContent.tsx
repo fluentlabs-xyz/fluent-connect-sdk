@@ -29,6 +29,7 @@ import {
 } from "../utils/inlineOAuth";
 import { InlineConnectModal } from "../components/InlineConnectModal";
 import { WalletMenuActionCard } from "../components/WalletMenuActionCard";
+import { passportWithdrawalSigner } from "../bridge/passportExecution";
 import { PassportSession } from "../bridge/passportSubsidy";
 import { BridgeScreen } from "../bridge/BridgeScreen";
 import type { SentBridgeDeposit } from "../bridge/historyRows";
@@ -1191,10 +1192,23 @@ export function FluentWidgetContent({
     }),
     [depositSwap, setWalletMenuTab],
   );
+  const passport =
+    resolvedConfig.passportSubsidies && hasConnectedAccount && widgetAccount.address
+      ? {
+          subject: JSON.stringify([
+            resolvedConfig.appId,
+            widgetAccount.type,
+            widgetAccount.address,
+            user?.id,
+          ]),
+          api: resolvedConfig.publicApiUrl,
+        }
+      : undefined;
   // Held here for the same reason: a Withdrawal's own Review unmounts the Bridge page.
   const withdrawal = useFluentWithdrawal({
     widget: widgetApi,
     network: resolvedConfig.network,
+    passport,
     gasSymbol: gasPaymentToken,
     track,
     refreshBalances,
@@ -1311,6 +1325,30 @@ export function FluentWidgetContent({
       ? sessionKeyAuth.getAuthToken
       : getWidgetAuthToken;
 
+  // Keep the signing capability private. Apps can inspect the props of renderBridge's element.
+  const passportSigner = useMemo(
+    () =>
+      resolvedConfig.passportSubsidies &&
+      resolvedConfig.network === "testnet" &&
+      !sessionKeyAuth &&
+      authenticated &&
+      widgetAccount.type === "smart" &&
+      widgetAccount.executionReady &&
+      widgetAccount.address &&
+      smartAccount.kernel
+        ? passportWithdrawalSigner(smartAccount.kernel, widgetAccount.address)
+        : undefined,
+    [
+      resolvedConfig.passportSubsidies,
+      resolvedConfig.network,
+      sessionKeyAuth,
+      authenticated,
+      widgetAccount.type,
+      widgetAccount.executionReady,
+      widgetAccount.address,
+      smartAccount.kernel,
+    ],
+  );
   const passportToken = useCallback(
     () =>
       widgetAccount.type === "eoa"
@@ -2307,20 +2345,7 @@ export function FluentWidgetContent({
 
   return (
     <PassportSession.Provider
-      value={
-        resolvedConfig.passportSubsidies && hasConnectedAccount && widgetAccount.address
-          ? {
-              subject: JSON.stringify([
-                resolvedConfig.appId,
-                widgetAccount.type,
-                widgetAccount.address,
-                user?.id,
-              ]),
-              api: resolvedConfig.publicApiUrl,
-              getAuthToken: passportToken,
-            }
-          : undefined
-      }
+      value={passport && { ...passport, getAuthToken: passportToken, signer: passportSigner }}
     >
       {widget}
     </PassportSession.Provider>

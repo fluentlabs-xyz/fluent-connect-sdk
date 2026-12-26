@@ -1,9 +1,15 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Hash } from "viem";
+import type { PassportWithdrawalSigner } from "./passportExecution";
 import type { OrderDepositQuote } from "./orderDepositApi";
 import { getOrderSolverFee } from "./orderDeposit";
 
-type Session = { subject: string; api: string; getAuthToken: () => Promise<string> };
+export type Session = {
+  signer?: PassportWithdrawalSigner;
+  subject: string;
+  api: string;
+  getAuthToken: () => Promise<string>;
+};
 export const PassportSession = createContext<Session | undefined>(undefined);
 
 type Terms = { remaining: number; resets_at: string } & (
@@ -48,11 +54,19 @@ function valid(value: unknown): value is Terms {
   );
 }
 
-class RequoteRequired extends Error {}
+export class RequoteRequired extends Error {}
+export class CapabilityMissing extends Error {}
 
-async function post(api: string, token: string, path: string, body: object, status = 200) {
+export async function passportRequest(
+  api: string,
+  token: string,
+  path: string,
+  body?: object,
+  status = 200,
+) {
+  if (!token) throw new Error("Passport unavailable");
   const response = await fetch(`${api}/passport/subsidies/${path}`, {
-    method: "POST",
+    method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     credentials: "omit",
     redirect: "error",
@@ -60,6 +74,7 @@ async function post(api: string, token: string, path: string, body: object, stat
     signal: AbortSignal.timeout(8000),
     body: JSON.stringify(body),
   });
+  if ([404, 405, 501].includes(response.status)) throw new CapabilityMissing();
   if (response.status === 409) throw new RequoteRequired();
   if (response.status !== status) throw new Error("Passport subsidy request failed");
   const result: unknown = await response.json();
@@ -71,7 +86,7 @@ async function report(api: string, token: string, body: object) {
   for (const delay of [0, 1000, 4000, 16000]) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     try {
-      const result = await post(api, token, "submissions", body, 202);
+      const result = await passportRequest(api, token, "submissions", body, 202);
       if (record(result) && result.status === "pending") return;
     } catch {
       /* The service deduplicates by operation. */
@@ -181,7 +196,7 @@ export function usePassportSubsidy(input: Input) {
       try {
         const token = await getToken();
         if (!token || cancelled) return;
-        const value = await post(api, token, "quote", body);
+        const value = await passportRequest(api, token, "quote", body);
         if (valid(value)) return value;
       } catch {
         return;
@@ -225,7 +240,7 @@ export function usePassportSubsidy(input: Input) {
         const token = await quoted.getToken();
         if (active.current !== shown) return;
         if (!token) throw new Error("Passport unavailable");
-        const result = await post(quoted.api, token, "confirm", {
+        const result = await passportRequest(quoted.api, token, "confirm", {
           ...quoted.body,
           quote_id: terms.quote_id,
           operation_id: id,

@@ -63,8 +63,15 @@ export function readFluentWithdrawalFee(
     }
     return readFastPathFeeWei(client, contracts.fastPathPortal, route.source.id);
   }
+  return readCanonicalWithdrawalFee(client, contracts.bridge);
+}
+
+export function readCanonicalWithdrawalFee(
+  client: Pick<PublicClient, "readContract">,
+  bridge: Address,
+) {
   return client.readContract({
-    address: contracts.bridge,
+    address: bridge,
     abi: fluentBridgeFeeAbi,
     functionName: "getSentMessageFee",
   });

@@ -267,7 +267,9 @@ contract code on Fluent or on Ethereum is paid nothing, because that address may
 belong to nobody on the other chain: the page says so and links to the Fluent
 Portal, where the user names the recipient.
 
-Five consequences reach your integration:
+The following describes ordinary Withdrawals, including those with a projected Passport
+reimbursement. A [Passport subsidy at execution](configuration.md#execution-on-testnet)
+on testnet has its own Review, fee split and status checks.
 
 - **It is one Batch operation from the Widget account**, like a Send: a Fluent ID
   pays its gas in the user's Gas token, it can be sponsored by your paymaster, and
@@ -311,7 +313,7 @@ Five consequences reach your integration:
   Withdrawal over the canonical bridge is listed in the drawer's Activity while
   the wallet it pays is connected; an Order withdrawal and one over the fast
   path have no bridge row there.
-- **Nothing is configurable and no prop changed.** `onBalancesChange` reports the
+- **Balance updates.** `onBalancesChange` reports the
   balance a Withdrawal leaves, as it does after any Batch operation.
 
 ## A Fluent swap from the Bridge page
