@@ -8,7 +8,8 @@ import {
   type OrderDepositQuote,
 } from "../../bridge/orderDepositApi";
 import { getFluentBridgeRoute } from "../../bridge/route";
-import type { ConfirmSubsidy } from "../../bridge/passportSubsidy";
+import { usePassportAttemptSnapshot } from "../../bridge/passportAttempt";
+import type { ConfirmSubsidy, Session } from "../../bridge/passportSubsidy";
 import { getOrderSolverFee } from "../../bridge/orderDeposit";
 import type { BridgeTokenSymbol, ListedBridgeToken } from "../../bridge/tokens";
 import { findBridgeTxBySentHash, getBridgeTransactions } from "../../bridge/txHistory";
@@ -189,6 +190,7 @@ export type FluentWithdrawal = {
 export function useFluentWithdrawal({
   widget,
   network,
+  passport,
   gasSymbol,
   track,
   refreshBalances,
@@ -196,6 +198,7 @@ export function useFluentWithdrawal({
 }: {
   widget: FluentBatchApi;
   network: FluentWidgetNetwork;
+  passport?: Pick<Session, "api" | "subject">;
   /** The widget's resolved `orderDepositUrl`, which follows an Order withdrawal; the Network's own when absent. */
   orderDepositUrl?: string;
   /** The Gas token from User settings, as it stands at the press. */
@@ -216,6 +219,21 @@ export function useFluentWithdrawal({
   }, [route]);
 
   const { address } = widget.account;
+  // The submit response can arrive after the Bridge page closes. Only the widget
+  // outlives that page and can refresh the App's balance observer once per Withdrawal.
+  const { balanceChangeId } = usePassportAttemptSnapshot(
+    passport,
+    network === "testnet" && widget.account.connected && widget.account.type === "smart"
+      ? address
+      : undefined,
+  );
+  const refreshed = useRef<string>();
+  useEffect(() => {
+    if (refreshed.current === balanceChangeId) return;
+    refreshed.current = balanceChangeId;
+    if (balanceChangeId) refreshBalances();
+  }, [balanceChangeId, refreshBalances]);
+
   // Everything below is kept per Widget account on this Network.
   const subjectKey = address ? `${network}:${address.toLowerCase()}` : undefined;
   const subjectRef = useRef(subjectKey);
@@ -332,8 +350,8 @@ export function useFluentWithdrawal({
         if (!canWithdrawBridgeToken(route, token)) {
           throw new Error(`${token.symbol} cannot be withdrawn on this network`);
         }
-        // Read at the press, as late as the calls allow: a canonical Withdrawal reverts unless
-        // it carries the message fee to the wei, and that fee moves with Ethereum's gas price.
+        // The native gateway deducts the live fee from value. An ERC-20 gateway can reject
+        // even a one-wei difference, so read as late as the calls allow.
         const fee = await readFluentWithdrawalFee(clients.fluent, route, token);
         // Priced for the fee just read: the swap has to deliver that fee, not the form's.
         const feeSwap =
@@ -575,7 +593,17 @@ export function useFluentWithdrawal({
   const available = Boolean(route?.withdrawal);
   const { account } = widget;
   return useMemo(
-    () => ({ state, slow, available, account, gasSymbol, draft, send, dropDraft, reset }),
+    () => ({
+      state,
+      slow,
+      available,
+      account,
+      gasSymbol,
+      draft,
+      send,
+      dropDraft,
+      reset,
+    }),
     [state, slow, available, account, gasSymbol, draft, send, dropDraft, reset],
   );
 }

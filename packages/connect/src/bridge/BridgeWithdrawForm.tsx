@@ -21,6 +21,7 @@ import { useFluentTokenUsdPrices } from "../hooks/useFluentTokenUsdPrices";
 import { formatAddress } from "../utils";
 import type { FluentWithdrawal, FluentWithdrawalVia } from "../widget/hooks/useFluentWithdrawal";
 import { sanitizeBridgeAmountInput, validateBridgeAmount } from "./amount";
+import { usePassportExecution } from "./usePassportExecution";
 import { usePassportSubsidy } from "./passportSubsidy";
 import { formatFee, formatFeeUsd, Notice, StatusGlyph, TokenChip } from "./BridgeForm";
 import { BridgeTokenPicker, TokenPickerTrigger, type BridgeTokenOption } from "./BridgeTokenPicker";
@@ -50,9 +51,8 @@ import {
 /**
  * What is left behind for the send's gas. Of ETH when ETH itself is withdrawn: only needed where
  * neither Sponsorship nor an ERC-20 Gas token covers the operation, but the form cannot know
- * which of those will answer before the operation is sent, so the reserve is always kept. Its
- * worth of the token when a Fluent ID withdraws its own Gas token, which the paymaster charges
- * on top of the amount.
+ * which of those will answer before an ordinary Withdrawal is sent. Its worth in the token
+ * stays when a Fluent ID withdraws its own Gas token, charged on top by the paymaster.
  */
 const WITHDRAWAL_GAS_RESERVE_WEI = parseEther("0.0002");
 
@@ -300,10 +300,6 @@ export function BridgeWithdrawForm({
     state.phase === "idle" || state.phase === "sending" ? undefined : state.withdrawal.hash;
   const balanceKeys = useRef([ethBalanceKey, tokenBalanceKey]);
   balanceKeys.current = [ethBalanceKey, tokenBalanceKey];
-  useEffect(() => {
-    if (!sentHash) return;
-    for (const queryKey of balanceKeys.current) void queryClient.invalidateQueries({ queryKey });
-  }, [queryClient, sentHash]);
   const sourceBalance = isErc20 ? tokenBalance : ethBalance?.value;
   const balanceLoading = isErc20 ? tokenBalanceLoading || ethBalanceLoading : ethBalanceLoading;
 
@@ -425,10 +421,30 @@ export function BridgeWithdrawForm({
     feeCost === undefined
       ? undefined
       : `${formatAmount(feeCost, token.decimals, token.symbol)} ${token.symbol}`;
-  // ETH pays its own fee, and a reserve stays for gas, so both come off the top; an ERC-20 can
-  // go out whole, less what is sold for the fee and what pays gas in it, with a fee in ETH
-  // checked on the side.
-  const ethReserve = (fee ?? 0n) + WITHDRAWAL_GAS_RESERVE_WEI;
+  // Keep the candidate out of the input until we know what the account can spend.
+  const [max, setMax] = useState<{ amount: bigint; final: boolean } | "unavailable" | "changed">();
+  const maxProbe = typeof max === "object" ? max : undefined;
+  const execution = usePassportExecution({
+    native: !isErc20 && !viaOrder,
+    sender:
+      network === "testnet" &&
+      fluent.id === 20994 &&
+      ethereum.id === 11155111 &&
+      account.type === "smart"
+        ? sender
+        : undefined,
+    recipient,
+    amount: maxProbe?.amount ?? typedWei,
+    fee,
+    refreshFee: feeQuery.refetch,
+  });
+  useEffect(() => {
+    if (!sentHash && !execution.balanceChangeId) return;
+    for (const queryKey of balanceKeys.current) void queryClient.invalidateQueries({ queryKey });
+  }, [sentHash, execution.balanceChangeId, queryClient]);
+  const ethReserve = execution.quote
+    ? execution.quote.user_fee_atomic + execution.quote.user_gas_atomic
+    : (fee ?? 0n) + WITHDRAWAL_GAS_RESERVE_WEI;
   const tokenReserve = (feeBudget ?? 0n) + gasReserve;
   const spendable = isErc20
     ? tokenBalance === undefined
@@ -441,9 +457,57 @@ export function BridgeWithdrawForm({
       : ethBalance.value > ethReserve
         ? ethBalance.value - ethReserve
         : 0n;
+  // Max tries full coverage first. If the service checks funding at preview, leave room for
+  // the fee to learn the split, then request the actual quote for the resulting principal.
+  useEffect(() => {
+    if (!maxProbe || execution.loading) return;
+    if (!execution.enabled || spendable === undefined) {
+      setMax(undefined);
+      return;
+    }
+    const candidate = maxProbe.amount;
+    if (
+      !maxProbe.final &&
+      candidate === sourceBalance &&
+      execution.fundingUnavailable &&
+      fee &&
+      candidate > 1n
+    ) {
+      setMax({ amount: candidate > fee ? candidate - fee : 1n, final: false });
+      return;
+    }
+    // Only the initial check can fall back to ordinary pricing. A principal computed
+    // from a sponsored split needs a matching execution quote of its own.
+    if (maxProbe.final && (!execution.quote || candidate !== spendable)) {
+      setMax(execution.fundingUnavailable || spendable > 0n ? "changed" : "unavailable");
+      return;
+    }
+    if (spendable === 0n) {
+      setMax("unavailable");
+      return;
+    }
+    if (execution.quote && candidate !== spendable) {
+      setMax({ amount: spendable, final: true });
+      return;
+    }
+    setMax(undefined);
+    setAmount(formatUnits(spendable, token.decimals));
+  }, [
+    maxProbe,
+    execution.enabled,
+    execution.loading,
+    execution.quote,
+    execution.fundingUnavailable,
+    sourceBalance,
+    fee,
+    spendable,
+    token.decimals,
+  ]);
+  const probeCoverage = execution.enabled && (!typedWei || execution.fundingUnavailable);
+  const maxAmount = probeCoverage ? sourceBalance : spendable;
   const validated = validateBridgeAmount({
     input: amount,
-    spendable: sender ? spendable : undefined,
+    spendable: sender && !execution.loading ? spendable : undefined,
     symbol: token.symbol,
     decimals: token.decimals,
     native: !isErc20,
@@ -492,13 +556,14 @@ export function BridgeWithdrawForm({
     sender,
     recipient,
     asset: isErc20 ? token.l2Address : "native",
-    amount: amountWei,
+    amount: execution.handles || execution.status ? undefined : amountWei,
     fee: viaOrder ? undefined : fee,
     fast: isFastPath,
     order,
     compatible: token.decimals === receiveToken.decimals,
     refreshFee: feeQuery.refetch,
   });
+  if (execution.status) return execution.status;
   if (state.phase !== "idle") {
     return (
       <WithdrawalStatusView
@@ -553,6 +618,7 @@ export function BridgeWithdrawForm({
           if (next !== symbol) {
             setSymbol(next as BridgeTokenSymbol);
             setReceive(undefined);
+            setMax(undefined);
             setAmount("");
             withdrawal.dropDraft();
           }
@@ -565,6 +631,10 @@ export function BridgeWithdrawForm({
 
   const canSubmit =
     !subsidy.loading &&
+    !execution.loading &&
+    execution.phase === "idle" &&
+    !maxProbe &&
+    (!execution.handles || sourceBalance !== undefined) &&
     Boolean(sender && recipient) &&
     account.executionReady &&
     amountWei !== undefined &&
@@ -618,13 +688,19 @@ export function BridgeWithdrawForm({
 
   const submit = () => {
     if (!recipient || amountWei === undefined || (viaOrder && !order)) return;
+    if (!canSubmit) return;
+    if (execution.quote) {
+      if (state.error || draft) withdrawal.reset();
+      void execution.accept();
+      return;
+    }
     void withdrawal.send({
       token,
       amount: amountWei,
       amountText: amount,
       recipient,
       feeBudget,
-      confirmSubsidy: subsidy.confirm,
+      confirmSubsidy: execution.confirmStandard ?? subsidy.confirm,
       order: order ? { quote: order, delivered: receiveToken } : undefined,
     });
   };
@@ -647,11 +723,12 @@ export function BridgeWithdrawForm({
                 spellCheck={false}
                 aria-invalid={shownError ? true : undefined}
                 value={amount}
-                onChange={(event) =>
+                onChange={(event) => {
+                  setMax(undefined);
                   setAmount((current) =>
                     sanitizeBridgeAmountInput(event.target.value, current, token.decimals),
-                  )
-                }
+                  );
+                }}
               />
             </div>
             <TokenPickerTrigger
@@ -683,9 +760,19 @@ export function BridgeWithdrawForm({
                   <button
                     type="button"
                     className="font-medium text-foreground/70 transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={balanceLoading || gasReserveLoading || !spendable}
+                    disabled={
+                      balanceLoading ||
+                      gasReserveLoading ||
+                      !!maxProbe ||
+                      execution.loading ||
+                      execution.awaitingRoute ||
+                      !maxAmount
+                    }
                     onClick={() => {
-                      if (spendable) setAmount(formatUnits(spendable, token.decimals));
+                      if (!maxAmount) return;
+                      if (probeCoverage || execution.quote)
+                        setMax({ amount: maxAmount, final: !probeCoverage });
+                      else setAmount(formatUnits(maxAmount, token.decimals));
                     }}
                   >
                     Max
@@ -693,6 +780,14 @@ export function BridgeWithdrawForm({
                 </div>
               </div>
               {shownError ? <span className="text-xs text-destructive">{shownError}</span> : null}
+              {execution.enabled &&
+              (max === "changed" || (max === "unavailable" && !shownError)) ? (
+                <span role="status" className="text-xs text-foreground/60">
+                  {max === "unavailable" && spendable === 0n
+                    ? "No ETH available to withdraw after fees and gas."
+                    : "Terms changed. Try Max again."}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </AmountCard>
@@ -745,7 +840,7 @@ export function BridgeWithdrawForm({
                 }
               />
             ) : null
-          ) : (
+          ) : execution.quote ? null : (
             <SummaryRow
               label={isFastPath ? "Settlement fee" : "Relayer gas fee"}
               value={
@@ -807,10 +902,13 @@ export function BridgeWithdrawForm({
             `within ${orderMinutes === 1 ? "a minute" : `${orderMinutes} minutes`}.`}
         </span>
       ) : null}
+      {!maxProbe && execution.details}
       {subsidy.details}
       {solverFeeNotice ? <Notice tone="hint">{solverFeeNotice}</Notice> : null}
 
-      {state.error ? <span className="text-xs text-destructive">{state.error}</span> : null}
+      {state.error && !execution.quote ? (
+        <span className="text-xs text-destructive">{state.error}</span>
+      ) : null}
 
       {!sender ? (
         walletConnected ? (
@@ -880,10 +978,23 @@ export function BridgeWithdrawForm({
                 <Spinner className="size-4" />
                 Loading bridge fee…
               </>
+            ) : execution.phase === "waiting" ? (
+              "Waiting for previous withdrawal…"
+            ) : execution.phase === "cancelling" ? (
+              "Cancelling withdrawal…"
+            ) : execution.phase === "preparing" ? (
+              "Preparing withdrawal…"
+            ) : execution.loading || maxProbe ? (
+              "Checking Passport coverage…"
+            ) : execution.quote ? (
+              "Accept and sign withdrawal"
+            ) : execution.confirmStandard ? (
+              "Withdraw at full fee"
             ) : (
               `Withdraw to ${ethereum.name}`
             )}
           </Button>
+          {!maxProbe && execution.actions}
           {/* The wallet beside a Fluent ID is only where the money goes, so another one can
               take its place. An External wallet that is the Widget account is not offered
               this: dropping it leaves nothing to withdraw from. */}
