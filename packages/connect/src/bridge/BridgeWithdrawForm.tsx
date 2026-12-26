@@ -491,7 +491,8 @@ export function BridgeWithdrawForm({
     typedWei,
     token.decimals,
   ]);
-  const maxAmount = execution.enabled && !typedWei ? sourceBalance : spendable;
+  const probeCoverage = execution.enabled && (!typedWei || execution.fundingUnavailable);
+  const maxAmount = probeCoverage ? sourceBalance : spendable;
   const validated = validateBridgeAmount({
     input: amount,
     spendable: sender && !execution.loading ? spendable : undefined,
@@ -753,7 +754,7 @@ export function BridgeWithdrawForm({
                     }
                     onClick={() => {
                       if (!maxAmount) return;
-                      if (execution.enabled && !typedWei) setMaxProbe(maxAmount);
+                      if (probeCoverage) setMaxProbe(maxAmount);
                       setAmount(formatUnits(maxAmount, token.decimals));
                     }}
                   >

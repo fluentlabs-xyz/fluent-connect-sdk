@@ -24,6 +24,7 @@ import {
   numberToHex,
   padHex,
   parseAbi,
+  parseEther,
   toFunctionSelector,
   zeroAddress,
   type Address,
@@ -476,6 +477,28 @@ it.each([23085040000n, 0n])(
       asset: "native",
       fee_asset: "native",
       quote_id: "q1",
+    });
+  },
+);
+
+it.each(["0.0001", "0.001"])(
+  "finds the subsidized Max of %s ETH after the service declines an unaffordable amount",
+  async (principal) => {
+    checkFunding = true;
+    balance = parseEther(principal) + share;
+    await mount();
+    fireEvent.change(input(), { target: { value: "0.002" } });
+    await screen.findByRole("button", { name: "Withdraw at full fee" });
+
+    const max = screen.getByRole("button", { name: "Max" });
+    expect(max.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(max);
+    await screen.findByText(`Estimated receipt ${principal} ETH`);
+    screen.getByDisplayValue(principal);
+    expect(accept().hasAttribute("disabled")).toBe(false);
+    expect(requests.every((request) => request.path === "execution/quote")).toBe(true);
+    expect(requests.at(-1)?.body).toMatchObject({
+      amount_atomic: parseEther(principal).toString(),
     });
   },
 );
