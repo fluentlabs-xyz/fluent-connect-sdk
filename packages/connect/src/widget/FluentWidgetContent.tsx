@@ -29,6 +29,7 @@ import {
 } from "../utils/inlineOAuth";
 import { InlineConnectModal } from "../components/InlineConnectModal";
 import { WalletMenuActionCard } from "../components/WalletMenuActionCard";
+import { passportWithdrawalSigner } from "../bridge/passportExecution";
 import { PassportSession } from "../bridge/passportSubsidy";
 import { BridgeScreen } from "../bridge/BridgeScreen";
 import type { SentBridgeDeposit } from "../bridge/historyRows";
@@ -1310,6 +1311,30 @@ export function FluentWidgetContent({
       ? sessionKeyAuth.getAuthToken
       : getWidgetAuthToken;
 
+  // Keep the signing capability private. Apps can inspect the props of renderBridge's element.
+  const passportSigner = useMemo(
+    () =>
+      resolvedConfig.passportSubsidies &&
+      resolvedConfig.network === "testnet" &&
+      !sessionKeyAuth &&
+      authenticated &&
+      widgetAccount.type === "smart" &&
+      widgetAccount.executionReady &&
+      widgetAccount.address &&
+      smartAccount.kernel
+        ? passportWithdrawalSigner(smartAccount.kernel, widgetAccount.address)
+        : undefined,
+    [
+      resolvedConfig.passportSubsidies,
+      resolvedConfig.network,
+      sessionKeyAuth,
+      authenticated,
+      widgetAccount.type,
+      widgetAccount.executionReady,
+      widgetAccount.address,
+      smartAccount.kernel,
+    ],
+  );
   const passportToken = useCallback(
     () =>
       widgetAccount.type === "eoa"
@@ -2317,6 +2342,7 @@ export function FluentWidgetContent({
               ]),
               api: resolvedConfig.publicApiUrl,
               getAuthToken: passportToken,
+              signer: passportSigner,
             }
           : undefined
       }

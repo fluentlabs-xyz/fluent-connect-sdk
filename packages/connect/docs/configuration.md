@@ -292,8 +292,10 @@ the Passport service on the selected Network. The widget uses the connected Widg
 Auth token. The service determines eligibility. Without a session or a usable quote, the
 ordinary fee applies.
 
+### Reimbursement
+
 The Bridge page shows the upfront fee, projected reimbursement, estimated net fee and
-monthly allowance. Gas is separate. A Deposit or Withdrawal still funds the full route fee,
+monthly allowance. Gas is separate. In this mode a Deposit or Withdrawal funds the full route fee,
 including when a token pays for the ETH through a swap. An Order deposit or Order withdrawal
 requires matching token units and a provider quote reference. A separate conversion through
 the swap facility uses ordinary pricing.
@@ -306,6 +308,34 @@ Fluent ID Withdrawal, the transaction hash is available on inclusion.
 The widget retries a failed report three times with the original operation ID while the
 page remains open. A pending report does not guarantee reimbursement. The service verifies
 the transfer and settles it independently.
+
+### Execution on testnet
+
+With the same opt-in, the Bridge page checks for execution coverage on canonical ETH
+Withdrawals from a Fluent ID using Direct login on Fluent testnet (20994) to Sepolia
+(11155111). A service missing the execution endpoints can still offer reimbursement.
+An execution quote requires its own Review, even with Quick sign on. Before submitting,
+the person can choose **Review full fee** to see ordinary pricing separately.
+
+The Review shows the original fee, Fluent's contribution, the person's share, gas and
+estimated receipt. Max and the balance check reserve the person's share plus their gas.
+The test configuration requires zero user-paid gas. For example, with a principal of
+0.001 ETH, a fee of 115,425,200,000 wei and a contribution of 92,340,160,000 wei, the
+Fluent ID needs 1,000,023,085,040,000 wei. The gateway deducts the live fee at execution,
+so the amount received can change. A known fee change requires another Review.
+
+This flow is for simulation. It accepts a deployed Kernel 0.3.3 with the ECDSA validator,
+EntryPoint 0.7, the testnet WETH and native gateway, and the simulation Safe
+`0x3333333333333333333333333333333333333333`. The service submits the signed operation.
+The widget saves the operation ID, hash, principal and status in local storage before
+submission. It needs writable storage to submit. Reopen Withdraw in the same App and
+browser with the same account to resume a pending operation. A timeout triggers status
+checks only. Source confirmation and Sepolia delivery are separate. A source amount
+mismatch stops the flow for review.
+
+To run the mocked Review from a built checkout, use
+`pnpm --filter @fluent.xyz/connect exec vitest run src/bridge/BridgeWithdrawForm.passportExecution.test.tsx`.
+The test uses a mock Signer, chain reads and Passport service. It sends no transaction.
 
 Standalone Wallet can pin the published `@fluent.xyz/connect` release containing this option,
 keep the existing `ctx.renderBridge(onClose)` in its modal and enable the option behind its

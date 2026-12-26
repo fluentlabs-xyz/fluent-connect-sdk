@@ -154,6 +154,7 @@ export type FluentWithdrawalState =
   | { phase: "failed"; withdrawal: FluentSentWithdrawal; message: string };
 
 export type FluentWithdrawal = {
+  refreshBalances: () => void;
   state: FluentWithdrawalState;
   /** The Withdrawal has been on its way for longer than usual. Only ever true while `relaying`. */
   slow: boolean;
@@ -332,8 +333,8 @@ export function useFluentWithdrawal({
         if (!canWithdrawBridgeToken(route, token)) {
           throw new Error(`${token.symbol} cannot be withdrawn on this network`);
         }
-        // Read at the press, as late as the calls allow: a canonical Withdrawal reverts unless
-        // it carries the message fee to the wei, and that fee moves with Ethereum's gas price.
+        // The native gateway deducts the live fee from value. An ERC-20 gateway can reject
+        // even a one-wei difference, so read as late as the calls allow.
         const fee = await readFluentWithdrawalFee(clients.fluent, route, token);
         // Priced for the fee just read: the swap has to deliver that fee, not the form's.
         const feeSwap =
@@ -575,7 +576,18 @@ export function useFluentWithdrawal({
   const available = Boolean(route?.withdrawal);
   const { account } = widget;
   return useMemo(
-    () => ({ state, slow, available, account, gasSymbol, draft, send, dropDraft, reset }),
-    [state, slow, available, account, gasSymbol, draft, send, dropDraft, reset],
+    () => ({
+      refreshBalances,
+      state,
+      slow,
+      available,
+      account,
+      gasSymbol,
+      draft,
+      send,
+      dropDraft,
+      reset,
+    }),
+    [refreshBalances, state, slow, available, account, gasSymbol, draft, send, dropDraft, reset],
   );
 }

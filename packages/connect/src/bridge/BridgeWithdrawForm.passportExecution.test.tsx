@@ -1,0 +1,715 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * Passport execution on the testnet Withdrawal form.
+ * Fakes:
+ * - viem@2.52.0 custom transports for the chain reads and the unused bundler.
+ * - viem@2.52.0 local Signer behind @zerodev/sdk@5.5.10's ECDSA validator.
+ * - @wagmi/core@2.22.1 mock connector for the recipient on Sepolia.
+ * - fetch for the Passport API and token prices.
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { signerToEcdsaValidator } from "@zerodev/ecdsa-validator";
+import { createKernelAccount, createKernelAccountClient } from "@zerodev/sdk";
+import { getEntryPoint, KERNEL_V3_3 } from "@zerodev/sdk/constants";
+import {
+  createPublicClient,
+  custom,
+  encodeAbiParameters,
+  encodeFunctionData,
+  erc20Abi,
+  getAddress,
+  numberToHex,
+  padHex,
+  parseAbi,
+  toFunctionSelector,
+  zeroAddress,
+  type Address,
+  type Hex,
+} from "viem";
+import { getUserOperationHash, formatUserOperationRequest } from "viem/account-abstraction";
+import { toAccount } from "viem/accounts";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { WagmiProvider, createConfig } from "wagmi";
+import { connect, disconnect } from "wagmi/actions";
+import { mock } from "wagmi/connectors";
+
+import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
+import { predictedAccount, PROFILE, rootValidator } from "../recovery/profile";
+import { useFluentWithdrawal } from "../widget/hooks/useFluentWithdrawal";
+import { useWidgetExecution } from "../widget/hooks/useWidgetExecution";
+import type { FluentZeroDevKernel } from "../widget/zerodevSession";
+import { BridgeWithdrawForm } from "./BridgeWithdrawForm";
+import { passportWithdrawalSigner } from "./passportExecution";
+import { PassportSession } from "./passportSubsidy";
+import { getFluentBridgeRoute } from "./route";
+
+const testnet = getFluentBridgeRoute("testnet");
+if (!testnet?.withdrawal) throw new Error("Missing testnet route");
+const route = testnet;
+const chain = route.destination;
+const gateway = testnet.withdrawal.nativeGateway;
+const weth = getAddress("0x927c469e58daab257ea60b2d8c37bedd2a203a54");
+const sponsor = getAddress("0x3333333333333333333333333333333333333333");
+const owner = getAddress("0x1111111111111111111111111111111111111111");
+const sender = predictedAccount(owner);
+const recipient = getAddress("0x291FDE751a065F3f11De9ba471A551a644614b0E");
+const entryPoint = getEntryPoint("0.7");
+const amount = 1000000000000000n;
+const fee = 115425200000n;
+const nonce = (BigInt(PROFILE.validator) << 80n) | (7n << 64n);
+const signature: Hex = `0x${"11".repeat(65)}`;
+const sign = vi.fn(async () => signature);
+const sendCalls = vi.fn();
+const session = {
+  subject: sender,
+  api: "https://service.test",
+  getAuthToken: async () => "session",
+};
+let balance: bigint;
+let currentFee: bigint;
+let share: bigint;
+let kernel: FluentZeroDevKernel;
+
+function read(data: Hex) {
+  const selector = data.slice(0, 10);
+  if (selector === toFunctionSelector("getSentMessageFee()"))
+    return numberToHex(currentFee, { size: 32 });
+  if (selector === toFunctionSelector("entrypoint()")) return padHex(entryPoint.address);
+  if (selector === toFunctionSelector("rootValidator()"))
+    return padHex(rootValidator, { dir: "right" });
+  if (selector === toFunctionSelector("ecdsaValidatorStorage(address)")) return padHex(owner);
+  if (selector === toFunctionSelector("validationConfig(bytes21)"))
+    return encodeAbiParameters([{ type: "uint32" }, { type: "address" }], [1, zeroAddress]);
+  if (selector === toFunctionSelector("getNonce(address,uint192)"))
+    return numberToHex(BigInt(`0x${data.slice(-64)}`) << 64n, { size: 32 });
+  throw new Error("Unexpected call");
+}
+
+const rpc = custom(
+  {
+    async request({ method, params }: { method: string; params?: unknown[] }) {
+      if (method === "eth_chainId") return numberToHex(chain.id);
+      if (method === "eth_getCode") return params?.[0] === sender ? "0x1234" : "0x";
+      if (method === "eth_getStorageAt")
+        return padHex(fault === "wrong implementation" ? recipient : PROFILE.implementation);
+      if (method === "eth_getBalance") return numberToHex(balance);
+      // viem sends the call object as the first RPC parameter.
+      if (method === "eth_call" && params) return read((params[0] as { data: Hex }).data);
+      throw new Error("Unexpected RPC method");
+    },
+  },
+  { retryCount: 0 },
+);
+
+function terms() {
+  return {
+    eligible: true,
+    mode: "execution",
+    quote_id: "q1",
+    policy_version: 3,
+    config_version: 7,
+    remaining: 1,
+    expires_at: "2027-01-15T12:01:00Z",
+    resets_at: "2027-02-01T00:00:00Z",
+    fee_atomic: fee.toString(),
+    covered_atomic: (fee - share).toString(),
+    user_fee_atomic: share.toString(),
+    expected_output_atomic: amount.toString(),
+  };
+}
+
+type Fault =
+  | "extra call"
+  | "non-reverting batch"
+  | "wrong recipient"
+  | "wrong value"
+  | "wrong nonce"
+  | "wrong hash"
+  | "paymaster"
+  | "overpriced gas"
+  | "wrong deployment"
+  | "policy change"
+  | "wrong contribution"
+  | "wrong implementation"
+  | "wrong chain";
+let fault: Fault | undefined;
+let quoteOverride: Record<string, unknown>;
+let refuse: number | undefined;
+let withdrawStatus: string;
+let actualOutput: bigint;
+let checkFunding: boolean;
+let lost: boolean;
+let submitConflict: boolean;
+let lastHash: string;
+let hold: Promise<void> | undefined;
+let changeAtConfirm: () => void;
+async function prepared(operation_id: string) {
+  const calls = [
+    {
+      to: weth,
+      data: encodeFunctionData({
+        abi: erc20Abi,
+        functionName: "transferFrom",
+        args: [sponsor, sender, fee - share + (fault === "wrong contribution" ? 1n : 0n)],
+      }),
+    },
+    {
+      to: weth,
+      data: encodeFunctionData({
+        abi: parseAbi(["function withdraw(uint256)"]),
+        functionName: "withdraw",
+        args: [fee - share],
+      }),
+    },
+    {
+      to: gateway,
+      value: amount + fee + (fault === "wrong value" ? 1n : 0n),
+      data: encodeFunctionData({
+        abi: parseAbi(["function sendNativeTokens(address)"]),
+        functionName: "sendNativeTokens",
+        args: [fault === "wrong recipient" ? owner : recipient],
+      }),
+    },
+  ];
+  if (fault === "extra call")
+    calls.push({
+      to: weth,
+      data: encodeFunctionData({
+        abi: erc20Abi,
+        functionName: "approve",
+        args: [recipient, amount],
+      }),
+    });
+  const data = await kernel.account.encodeCalls(calls);
+  const callData: Hex =
+    fault === "non-reverting batch" ? `0x${data.slice(2, 12)}01${data.slice(14)}` : data;
+  const operation = {
+    sender,
+    nonce: fault === "wrong nonce" ? nonce + 1n : nonce,
+    callData,
+    callGasLimit: 2500000n,
+    verificationGasLimit: 900000n,
+    preVerificationGas: 65000n,
+    maxPriorityFeePerGas: 0n,
+    maxFeePerGas: fault === "overpriced gas" ? 1n : 0n,
+  };
+  return {
+    ...terms(),
+    policy_version: fault === "policy change" ? 4 : 3,
+    source_chain_id: fault === "wrong chain" ? 1 : chain.id,
+    operation_id,
+    authorization_id: "a1",
+    entry_point: entryPoint.address,
+    sponsor_address: sponsor,
+    weth_address: weth,
+    gateway_address: fault === "wrong deployment" ? owner : gateway,
+    user_op_hash:
+      fault === "wrong hash"
+        ? padHex("0xff")
+        : getUserOperationHash({
+            chainId: chain.id,
+            entryPointAddress: entryPoint.address,
+            entryPointVersion: "0.7",
+            userOperation: { ...operation, signature: "0x" },
+          }),
+    user_operation: {
+      ...formatUserOperationRequest(operation),
+      ...(fault === "paymaster" ? { paymaster: recipient } : {}),
+    },
+  };
+}
+
+const requests: { path: string; body: unknown; auth: string | null }[] = [];
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+  fault = undefined;
+  quoteOverride = {};
+  refuse = undefined;
+  withdrawStatus = "pending";
+  actualOutput = amount;
+  hold = undefined;
+  checkFunding = false;
+  lost = false;
+  submitConflict = false;
+  changeAtConfirm = () => {};
+  currentFee = fee;
+  share = 23085040000n;
+  balance = amount + share;
+  requests.length = 0;
+  const publicClient = createPublicClient({ chain, transport: rpc });
+  const signer = toAccount({
+    address: owner,
+    signMessage: sign,
+    signTransaction: vi.fn(),
+    signTypedData: vi.fn(),
+  });
+  const sudo = await signerToEcdsaValidator(publicClient, {
+    signer,
+    entryPoint,
+    kernelVersion: KERNEL_V3_3,
+  });
+  const account = await createKernelAccount(publicClient, {
+    address: sender,
+    entryPoint,
+    kernelVersion: KERNEL_V3_3,
+    plugins: { sudo },
+  });
+  kernel = {
+    chain,
+    account,
+    smartAccountAddress: sender,
+    signerSource: "privy",
+    signerMode: "prompt",
+    publicClient,
+    zeroDevRpcUrl: "https://unused.test",
+    client: createKernelAccountClient({ account, chain, bundlerTransport: rpc }),
+  };
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const prefix = `${session.api}/passport/subsidies/`;
+    if (!String(url).startsWith(prefix)) return Response.json({});
+    const path = String(url).slice(prefix.length);
+    const body = JSON.parse(String(init?.body ?? "null"));
+    requests.push({ path, body, auth: new Headers(init?.headers).get("authorization") });
+    if (path === "execution/quote") {
+      if (checkFunding && BigInt(body.amount_atomic) + share > balance)
+        return Response.json({ eligible: false, reason: "funding_unavailable" });
+      if (refuse === 404) return new Response(null, { status: 404 });
+      return Response.json({
+        ...terms(),
+        expected_output_atomic: body.amount_atomic,
+        ...quoteOverride,
+      });
+    }
+    if (path === "execution/confirm") {
+      await hold;
+      if (refuse) return Response.json({ reason: "requote_required" }, { status: refuse });
+      changeAtConfirm();
+      return Response.json(await prepared(body.operation_id));
+    }
+    if (path === "execution/submit") {
+      lastHash = body.user_op_hash;
+      if (submitConflict) return Response.json({ reason: "requote_required" }, { status: 409 });
+      if (lost) throw new TypeError("Connection lost");
+      return Response.json(receipt(body.operation_id), { status: 202 });
+    }
+    if (path.startsWith("execution/status/") && init?.method === "GET") {
+      return Response.json(receipt(path.slice("execution/status/".length)));
+    }
+    return new Response(null, { status: 404 });
+  });
+});
+
+function receipt(operation_id: string) {
+  const confirmed = withdrawStatus === "source_confirmed" || withdrawStatus === "delivered";
+  return {
+    operation_id,
+    status: withdrawStatus,
+    user_op_hash: lastHash,
+    tx_hash: confirmed ? padHex("0x01") : null,
+    message_hash: confirmed ? padHex("0x02") : null,
+    actual_output_atomic: confirmed ? actualOutput.toString() : null,
+    reason: null,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+afterAll(rainbowKitResizeSettled);
+
+function Page({ active = sender }: { active?: Address }) {
+  const widget = useWidgetExecution({
+    chain,
+    fluentAccountReady: true,
+    wallet: null,
+    smartAccount: {
+      smartAccountReady: true,
+      kernel,
+      ensureExecutionReady: async () => kernel,
+      sendCalls,
+    },
+    widgetAccount: {
+      connected: true,
+      address: active,
+      type: "smart",
+      executionReady: true,
+      executionStatus: "ready",
+      capabilities: { atomicBatch: true, erc20Gas: true },
+    },
+    defaultSigningMode: "prompt",
+    selectedGasPaymentToken: { symbol: "ETH", decimals: 18 },
+    confirmBatchOperation: vi.fn(),
+    confirmSignature: vi.fn(),
+    refreshBalances: vi.fn(),
+    track: vi.fn(),
+  });
+  const withdrawal = useFluentWithdrawal({
+    widget,
+    network: "testnet",
+    gasSymbol: "ETH",
+    track: vi.fn(),
+    refreshBalances: vi.fn(),
+  });
+  return (
+    <BridgeWithdrawForm
+      route={route}
+      network="testnet"
+      withdrawal={withdrawal}
+      onOpenPortal={vi.fn()}
+    />
+  );
+}
+
+function ConnectedPage({ control }: { control: { changeAccount: () => void } }) {
+  const [active, setActive] = useState(sender);
+  const [signer] = useState(() => passportWithdrawalSigner(kernel, sender));
+  control.changeAccount = () => setActive(owner);
+  return (
+    <PassportSession.Provider
+      value={{ ...session, subject: active, signer: active === sender ? signer : undefined }}
+    >
+      <Page active={active} />
+    </PassportSession.Provider>
+  );
+}
+
+async function mount() {
+  const control = { changeAccount: () => {} };
+  const config = createConfig({
+    chains: [chain, route.source],
+    transports: { [chain.id]: rpc, [route.source.id]: rpc },
+    connectors: [mock({ accounts: [recipient] })],
+    multiInjectedProviderDiscovery: false,
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <WagmiProvider config={config} reconnectOnMount={false}>
+      <QueryClientProvider client={client}>
+        <ConnectedPage control={control} />
+      </QueryClientProvider>
+    </WagmiProvider>,
+  );
+  const [connector] = config.connectors;
+  if (!connector) throw new Error("Missing connector");
+  await act(async () => {
+    await connect(config, { connector, chainId: route.source.id });
+  });
+  return {
+    unmount: view.unmount,
+    changeAccount: () => act(() => control.changeAccount()),
+    disconnect: () =>
+      act(async () => {
+        await disconnect(config);
+      }),
+  };
+}
+
+const input = () => screen.getByLabelText("Amount to withdraw in ETH");
+const enter = () => fireEvent.change(input(), { target: { value: "0.001" } });
+const accept = () => screen.getByRole("button", { name: "Accept and sign withdrawal" });
+
+it("reviews the split and signs once with only the principal and the user's share", async () => {
+  await mount();
+  enter();
+  await screen.findByText("Your fee 0.00000002308504 ETH");
+  screen.getByText("Original fee 0.0000001154252 ETH");
+  screen.getByText("Fluent contribution 0.00000009234016 ETH");
+  screen.getByText("Estimated receipt 0.001 ETH");
+  screen.getByText("Your gas 0 ETH");
+  fireEvent.click(accept());
+  await screen.findByText("Source pending");
+  expect(sign).toHaveBeenCalledOnce();
+  expect(sendCalls).not.toHaveBeenCalled();
+  expect(
+    requests.filter((r) => !r.path.startsWith("execution/status/")).map((r) => r.path),
+  ).toEqual(["execution/quote", "execution/confirm", "execution/submit"]);
+  expect(requests.every((r) => r.auth === "Bearer session")).toBe(true);
+  const operation_id = expect.any(String);
+  expect(requests[2]?.body).toEqual({
+    operation_id,
+    authorization_id: "a1",
+    user_op_hash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
+    signature,
+  });
+});
+
+async function review() {
+  const view = await mount();
+  enter();
+  await screen.findByText("Passport subsidy at execution");
+  return view;
+}
+
+it.each([23085040000n, 0n])(
+  "prices Max at the user's share of %s wei and requotes the principal",
+  async (userFee) => {
+    checkFunding = true;
+    share = userFee;
+    balance = amount + share;
+    await mount();
+    const max = screen.getByRole("button", { name: "Max" });
+    await vi.waitFor(() => expect(max.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(max);
+    await screen.findByText("Estimated receipt 0.001 ETH");
+    screen.getByDisplayValue("0.001");
+    if (!userFee) screen.getByText("Your fee 0 ETH");
+    fireEvent.click(accept());
+    await screen.findByText("Source pending");
+    expect(sign).toHaveBeenCalledOnce();
+    expect(requests.find((r) => r.path === "execution/confirm")?.body).toMatchObject({
+      sender,
+      recipient,
+      amount_atomic: amount.toString(),
+      fee_atomic: fee.toString(),
+      direction: "withdrawal",
+      route: "canonical",
+      source_chain_id: 20994,
+      destination_chain_id: 11155111,
+      asset: "native",
+      fee_asset: "native",
+      quote_id: "q1",
+    });
+  },
+);
+
+it("blocks a balance one wei short of the net cost", async () => {
+  balance--;
+  await review();
+  expect(accept().hasAttribute("disabled")).toBe(true);
+  expect(requests.map((r) => r.path)).toEqual(["execution/quote"]);
+});
+
+it("rechecks the net balance after confirmation", async () => {
+  changeAtConfirm = () => {
+    balance--;
+  };
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText("Insufficient balance for this withdrawal.");
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it("leaves reimbursement available when the execution API is missing", async () => {
+  balance = amount * 2n;
+  refuse = 404;
+  await mount();
+  enter();
+  await screen.findByText(/Standard fee applies/);
+  expect(requests.map((r) => r.path)).toEqual(["execution/quote", "quote"]);
+  expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
+});
+
+it.each([
+  { mode: "reimbursement" },
+  { covered_atomic: "01" },
+  { user_fee_atomic: 23085040000 },
+  { user_fee_atomic: "-1" },
+  { expected_output_atomic: "999999999999999" },
+  { covered_atomic: "92340160001" },
+  { eligible: false, reason: "disabled" },
+])("rejects unavailable or malformed execution coverage %j", async (fields) => {
+  quoteOverride = fields;
+  await mount();
+  enter();
+  const ordinary = await screen.findByRole("button", { name: "Withdraw at full fee" });
+  expect(ordinary.hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
+});
+
+it("requires a separate full-price review and keeps the ordinary gas reserve", async () => {
+  await review();
+  fireEvent.click(screen.getByRole("button", { name: "Review full fee" }));
+  expect(
+    screen.getByRole("button", { name: "Withdraw at full fee" }).hasAttribute("disabled"),
+  ).toBe(true);
+  expect(requests.map((r) => r.path)).toEqual(["execution/quote"]);
+});
+
+it.each<Fault>([
+  "wrong hash",
+  "wrong nonce",
+  "extra call",
+  "wrong recipient",
+  "wrong value",
+  "wrong deployment",
+  "non-reverting batch",
+  "wrong contribution",
+  "paymaster",
+  "overpriced gas",
+  "policy change",
+  "wrong implementation",
+  "wrong chain",
+])("rejects a prepared operation with %s before signing", async (problem) => {
+  fault = problem;
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/Review the (terms|fee)/);
+  expect(sign).not.toHaveBeenCalled();
+  expect(sendCalls).not.toHaveBeenCalled();
+  expect(requests.some((r) => r.path === "execution/submit")).toBe(false);
+});
+
+it("requires fresh consent when the native quote is one wei low just before signing", async () => {
+  changeAtConfirm = () => {
+    currentFee++;
+  };
+  await review();
+  fireEvent.click(accept());
+  await vi.waitFor(() =>
+    expect(requests.filter((r) => r.path === "execution/quote").at(-1)?.body).toMatchObject({
+      fee_atomic: (fee + 1n).toString(),
+    }),
+  );
+  await screen.findByText(/Terms changed/);
+  expect(sign).not.toHaveBeenCalled();
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
+it("discards expired terms before confirming", async () => {
+  await review();
+  vi.setSystemTime(new Date("2027-01-15T12:01:00Z"));
+  fireEvent.click(accept());
+  await screen.findByText(/Terms changed/);
+  expect(requests.every((r) => r.path === "execution/quote")).toBe(true);
+});
+
+it("requests fresh consent and a new operation after an explicit requote", async () => {
+  refuse = 409;
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/Terms changed/);
+  await screen.findByText("Passport subsidy at execution");
+  expect(sign).not.toHaveBeenCalled();
+  refuse = undefined;
+  fireEvent.click(accept());
+  await screen.findByText("Source pending");
+  const confirmations = requests.filter((r) => r.path === "execution/confirm");
+  expect(confirmations).toHaveLength(2);
+  expect(confirmations[0]?.body).not.toEqual(confirmations[1]?.body);
+  const accepted = confirmations[1]?.body;
+  if (!accepted || typeof accepted !== "object" || !("operation_id" in accepted))
+    throw new Error("Missing operation ID");
+  expect(requests.find((r) => r.path === "execution/submit")?.body).toMatchObject({
+    operation_id: accepted.operation_id,
+  });
+  expect(sign).toHaveBeenCalledOnce();
+});
+
+it("does not execute at the full price when the server pauses", async () => {
+  refuse = 503;
+  balance = 2n * amount;
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/Withdrawal not submitted/);
+  expect(sendCalls).not.toHaveBeenCalled();
+  expect(sign).not.toHaveBeenCalled();
+  refuse = undefined;
+  fireEvent.click(accept());
+  await screen.findByText("Source pending");
+  const confirmations = requests.filter((r) => r.path === "execution/confirm");
+  expect(confirmations).toHaveLength(2);
+  expect(confirmations[0]?.body).toEqual(confirmations[1]?.body);
+});
+
+it.each(["account", "recipient", "amount", "cancellation"])(
+  "discards a late authorization after a change of %s",
+  async (change) => {
+    const view = await review();
+    let release: () => void = () => {};
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fireEvent.click(accept());
+    await vi.waitFor(() => expect(requests.some((r) => r.path === "execution/confirm")).toBe(true));
+    if (change === "account") view.changeAccount();
+    if (change === "recipient") await view.disconnect();
+    if (change === "amount") fireEvent.change(input(), { target: { value: "0.0009" } });
+    if (change === "cancellation") fireEvent.click(screen.getByText("Cancel withdrawal"));
+    await act(async () => {
+      release();
+      await hold;
+    });
+    expect(sign).not.toHaveBeenCalled();
+    expect(requests.some((r) => r.path === "execution/submit")).toBe(false);
+  },
+);
+
+it("resumes a lost submit response by ID and distinguishes source confirmation from delivery", async () => {
+  lost = true;
+  const view = await review();
+  fireEvent.click(accept());
+  await screen.findByText("Source pending");
+  view.unmount();
+  expect(JSON.stringify(localStorage)).not.toContain(signature);
+  expect(JSON.stringify(localStorage)).not.toContain("session");
+  withdrawStatus = "source_confirmed";
+  const resumed = await mount();
+  await screen.findByText("Source confirmed");
+  screen.getByText("Sepolia delivery pending");
+  resumed.unmount();
+  withdrawStatus = "delivered";
+  await mount();
+  await screen.findByText("Delivered on Sepolia");
+  const statusRequest = requests.at(-1)?.path;
+  expect(statusRequest).toMatch(/^execution\/status\//);
+  expect(requests.find((r) => r.path === "execution/submit")?.body).toMatchObject({
+    operation_id: statusRequest?.split("/").at(-1),
+  });
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
+it("stops at review_required for a one wei output mismatch even if the service says delivered", async () => {
+  withdrawStatus = "delivered";
+  actualOutput--;
+  const view = await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  view.unmount();
+  actualOutput = amount;
+  await mount();
+  await screen.findByText(/review_required/);
+  expect(screen.queryByText("Delivered on Sepolia")).toBeNull();
+  expect(sign).toHaveBeenCalledOnce();
+});
+
+it("requires another review when the submitter explicitly refuses stale terms", async () => {
+  submitConflict = true;
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/Withdrawal expired/);
+  fireEvent.click(screen.getByText("Review new terms"));
+  await screen.findByText("Passport subsidy at execution");
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+});
+
+it("keeps a second press from signing or submitting the same operation twice", async () => {
+  await review();
+  const button = accept();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await screen.findByText("Source pending");
+  expect(requests.filter((r) => r.path === "execution/confirm")).toHaveLength(1);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+});
+
+it("discards a signature refused by the Signer without an ordinary withdrawal", async () => {
+  sign.mockRejectedValueOnce(new Error("Cancelled"));
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/Withdrawal not submitted/);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(0);
+  expect(sendCalls).not.toHaveBeenCalled();
+});

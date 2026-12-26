@@ -193,7 +193,7 @@ Money crossing from Ethereum to Fluent, signed by the External wallet that holds
 _Avoid_: bridge, top-up, transfer in
 
 **Withdrawal**:
-Money crossing from Fluent to Ethereum, sent by the Widget account that holds it as one Batch operation and paid out on Ethereum to an External wallet's address: the wallet connected beside a Fluent ID, or the Widget account's own address where an External wallet is the Widget account. It crosses the way a Deposit of the same token does, in the other direction: over the canonical bridge, or over the fast path for USDnr, and what is withdrawn is then what arrives; or as an Order withdrawal. The bridge's fee is paid in ETH on Fluent; a Fluent ID that holds too little ETH pays it by swapping some of the withdrawn token for ETH in the same Batch operation.
+Money crossing from Fluent to Ethereum, sent by the Widget account that holds it as one Batch operation and paid out on Ethereum to an External wallet's address: the wallet connected beside a Fluent ID, or the Widget account's own address where an External wallet is the Widget account. It crosses the way a Deposit of the same token does, in the other direction: over the canonical bridge, or over the fast path for USDnr, with ETH paid out net of the fee at execution, or as an Order withdrawal. The bridge's fee is paid in ETH on Fluent; a Fluent ID that holds too little ETH pays it by swapping some of the withdrawn token for ETH in the same Batch operation.
 _Avoid_: reverse bridge, bridge out, cash out, transfer out
 
 **Order withdrawal**:
@@ -238,4 +238,4 @@ _Avoid_: bridge and swap, combined deposit, auto swap, one-click swap
 - "integrator", "builder" and "partner" were all used for **App**. Resolved: **App**, matching the AppId the SDK config carries since 0.3.0 (the 0.2.x name was Partner). The Tokens entries above still say "builder" and "integrator"; **Integrator token** keeps its name because it names a Token source, not a person.
 
 **Passport subsidy**:
-A projected reimbursement of a Deposit or Withdrawal fee, subject to a Passport allowance and verification by the service. Network gas is separate.
+A contribution towards a Deposit or Withdrawal fee, subject to a Passport allowance and verification by the service. In reimbursement mode the person pays the full fee first. In execution mode Fluent contributes during the Withdrawal and the person funds their share. Network gas is separate.
