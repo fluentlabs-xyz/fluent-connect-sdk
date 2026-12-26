@@ -476,13 +476,18 @@ export function BridgeWithdrawForm({
       setMax({ amount: candidate > fee ? candidate - fee : 1n, final: false });
       return;
     }
+    // Only the initial check can fall back to ordinary pricing. A principal computed
+    // from a sponsored split needs a matching execution quote of its own.
+    if (maxProbe.final && (!execution.quote || candidate !== spendable)) {
+      setMax(execution.fundingUnavailable || spendable > 0n ? "changed" : "unavailable");
+      return;
+    }
     if (spendable === 0n) {
       setMax("unavailable");
       return;
     }
-    // The split can change with the principal. Stop if it changes again on the final quote.
     if (execution.quote && candidate !== spendable) {
-      setMax(maxProbe.final ? "changed" : { amount: spendable, final: true });
+      setMax({ amount: spendable, final: true });
       return;
     }
     setMax(undefined);
@@ -775,7 +780,8 @@ export function BridgeWithdrawForm({
                 </div>
               </div>
               {shownError ? <span className="text-xs text-destructive">{shownError}</span> : null}
-              {typeof max === "string" && execution.enabled && !shownError ? (
+              {execution.enabled &&
+              (max === "changed" || (max === "unavailable" && !shownError)) ? (
                 <span role="status" className="text-xs text-foreground/60">
                   {max === "unavailable" && spendable === 0n
                     ? "No ETH available to withdraw after fees and gas."

@@ -641,6 +641,43 @@ it("keeps the previous input if the split changes again at the Max principal", a
   expect(requests.every((request) => request.path === "execution/quote")).toBe(true);
 });
 
+it.each([
+  { initial: "0.001", change: "higher share" },
+  { initial: "0.001", change: "missing endpoint" },
+  { initial: "", change: "empty field" },
+  { initial: "", change: "below reserve" },
+  { initial: "0.003", change: "unaffordable input" },
+])(
+  "preserves the input when the final sponsored Max loses coverage ($change)",
+  async ({ initial, change }) => {
+    checkFunding = true;
+    balance = (change === "below reserve" ? parseEther("0.0001") : 2n * amount) + share;
+    await mount();
+    if (initial) {
+      fireEvent.change(input(), { target: { value: initial } });
+      await screen.findByText(
+        change === "unaffordable input" ? "Withdraw at full fee" : "Passport subsidy at execution",
+      );
+    }
+    const max = screen.getByRole("button", { name: "Max" });
+    await vi.waitFor(() => expect(max.hasAttribute("disabled")).toBe(false));
+    // The form's balance and share still reflect the first read.
+    if (change === "higher share") share++;
+    else if (change === "missing endpoint") refuse = 404;
+    else balance--;
+    fireEvent.click(max);
+    await screen.findByText("Terms changed. Try Max again.");
+    if (change === "unaffordable input") {
+      await screen.findByText("Withdraw at full fee");
+      screen.getByText("Terms changed. Try Max again.");
+    }
+    expect(input().getAttribute("value")).toBe(initial);
+    expect(requests.some((r) => r.path === "execution/confirm")).toBe(false);
+    expect(sendCalls).not.toHaveBeenCalled();
+    expect(sign).not.toHaveBeenCalled();
+  },
+);
+
 it("fills the ordinary Max when the execution endpoint is missing and the reserve fits", async () => {
   refuse = 404;
   balance = amount + fee + parseEther("0.0002");

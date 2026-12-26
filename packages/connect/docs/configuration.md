@@ -323,7 +323,7 @@ same Fluent ID waits for the lock to be released, even after reopening Withdraw.
 The Review shows the original fee, Fluent's contribution, the person's share, gas and
 estimated receipt. Max and the balance check reserve the person's share plus their gas.
 Max checks coverage before filling the field. If the fees and gas leave no spendable
-ETH or the split changes again on the final quote, the field keeps its previous value.
+ETH or the final quote changes or loses coverage, the field keeps its previous value.
 Typing an amount while Max checks coverage cancels the automatic fill.
 The test configuration requires zero user-paid gas. For example, with a principal of
 0.001 ETH, a fee of 115,425,200,000 wei and a contribution of 92,340,160,000 wei, the
