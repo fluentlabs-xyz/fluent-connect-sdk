@@ -6,7 +6,8 @@
  * - viem@2.52.0 custom transports for the chain reads and the unused bundler.
  * - viem@2.52.0 local Signer behind @zerodev/sdk@5.5.10's ECDSA validator.
  * - @wagmi/core@2.22.1 mock connector for the recipient on Sepolia.
- * - fetch for the Passport API and token prices.
+ * - fetch for the Passport API, token prices and the ordinary Withdrawal's JSON-RPC reads.
+ * - the smart account's sendCalls rejects an ordinary Withdrawal before broadcast.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -271,7 +272,16 @@ beforeEach(async () => {
   };
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const prefix = `${session.api}/passport/subsidies/`;
-    if (!String(url).startsWith(prefix)) return Response.json({});
+    if (!String(url).startsWith(prefix)) {
+      const request = JSON.parse(String(init?.body ?? "{}"));
+      if (request.method === "eth_call" || request.method === "eth_getBalance")
+        return Response.json({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: request.method === "eth_call" ? read(request.params[0].data) : "0x0",
+        });
+      return Response.json({});
+    }
     const path = String(url).slice(prefix.length);
     const body = JSON.parse(String(init?.body ?? "null"));
     requests.push({ path, body, auth: new Headers(init?.headers).get("authorization") });
@@ -326,7 +336,11 @@ afterEach(() => {
 });
 afterAll(rainbowKitResizeSettled);
 
-function Page({ active = sender }: { active?: Address }) {
+type Control = { changeAccount: () => void; reopen: () => void };
+
+function Page({ active, control }: { active: Address; control: Control }) {
+  const [visit, setVisit] = useState(0);
+  control.reopen = () => setVisit((current) => current + 1);
   const widget = useWidgetExecution({
     chain,
     fluentAccountReady: true,
@@ -361,6 +375,7 @@ function Page({ active = sender }: { active?: Address }) {
   });
   return (
     <BridgeWithdrawForm
+      key={visit}
       route={route}
       network="testnet"
       withdrawal={withdrawal}
@@ -369,7 +384,7 @@ function Page({ active = sender }: { active?: Address }) {
   );
 }
 
-function ConnectedPage({ control }: { control: { changeAccount: () => void } }) {
+function ConnectedPage({ control }: { control: Control }) {
   const [active, setActive] = useState(sender);
   const [signer] = useState(() => passportWithdrawalSigner(kernel, sender));
   control.changeAccount = () => setActive(owner);
@@ -377,13 +392,13 @@ function ConnectedPage({ control }: { control: { changeAccount: () => void } }) 
     <PassportSession.Provider
       value={{ ...session, subject: active, signer: active === sender ? signer : undefined }}
     >
-      <Page active={active} />
+      <Page active={active} control={control} />
     </PassportSession.Provider>
   );
 }
 
 async function mount() {
-  const control = { changeAccount: () => {} };
+  const control = { changeAccount: () => {}, reopen: () => {} };
   const config = createConfig({
     chains: [chain, route.source],
     transports: { [chain.id]: rpc, [route.source.id]: rpc },
@@ -405,6 +420,7 @@ async function mount() {
   });
   return {
     unmount: view.unmount,
+    reopen: () => act(() => control.reopen()),
     changeAccount: () => act(() => control.changeAccount()),
     disconnect: () =>
       act(async () => {
@@ -554,6 +570,29 @@ it("requires a separate full-price review and keeps the ordinary gas reserve", a
     screen.getByRole("button", { name: "Withdraw at full fee" }).hasAttribute("disabled"),
   ).toBe(true);
   expect(requests.map((r) => r.path)).toEqual(["execution/quote"]);
+});
+
+it("clears the failed full-fee Withdrawal and its draft when accepting Passport coverage", async () => {
+  balance = amount * 2n;
+  withdrawStatus = "delivered";
+  sendCalls.mockRejectedValueOnce(new Error("Full-fee send failed"));
+  const view = await mount();
+  fireEvent.change(input(), { target: { value: "0.0005" } });
+  fireEvent.click(await screen.findByText("Review full fee"));
+  fireEvent.click(screen.getByText("Withdraw at full fee"));
+  await screen.findByText("Full-fee send failed");
+
+  enter();
+  await screen.findByText("Passport subsidy at execution");
+  expect(screen.queryByText("Full-fee send failed")).toBeNull();
+  fireEvent.click(accept());
+  await screen.findByText("Delivered on Sepolia");
+  fireEvent.click(screen.getByText("Make another withdrawal"));
+  expect(screen.queryByText("Full-fee send failed")).toBeNull();
+  view.reopen();
+  expect(input().getAttribute("value")).toBe("");
+  expect(sendCalls).toHaveBeenCalledOnce();
+  expect(sign).toHaveBeenCalledOnce();
 });
 
 it.each<Fault>([

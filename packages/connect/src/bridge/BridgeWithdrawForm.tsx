@@ -677,6 +677,7 @@ export function BridgeWithdrawForm({
     if (!recipient || amountWei === undefined || (viaOrder && !order)) return;
     if (!canSubmit) return;
     if (execution.quote) {
+      if (state.error || draft) withdrawal.reset();
       void execution.accept();
       return;
     }
@@ -881,7 +882,9 @@ export function BridgeWithdrawForm({
       {subsidy.details}
       {solverFeeNotice ? <Notice tone="hint">{solverFeeNotice}</Notice> : null}
 
-      {state.error ? <span className="text-xs text-destructive">{state.error}</span> : null}
+      {state.error && !execution.quote ? (
+        <span className="text-xs text-destructive">{state.error}</span>
+      ) : null}
 
       {!sender ? (
         walletConnected ? (
