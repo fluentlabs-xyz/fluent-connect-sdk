@@ -613,7 +613,7 @@ export function BridgeWithdrawForm({
   const canSubmit =
     !subsidy.loading &&
     !execution.loading &&
-    !execution.busy &&
+    execution.phase === "idle" &&
     !maxProbe &&
     (!execution.handles || sourceBalance !== undefined) &&
     Boolean(sender && recipient) &&
@@ -948,7 +948,9 @@ export function BridgeWithdrawForm({
                 <Spinner className="size-4" />
                 Loading bridge fee…
               </>
-            ) : execution.busy ? (
+            ) : execution.phase === "cancelling" ? (
+              "Cancelling withdrawal…"
+            ) : execution.phase === "preparing" ? (
               "Preparing withdrawal…"
             ) : execution.loading ? (
               "Checking Passport coverage…"

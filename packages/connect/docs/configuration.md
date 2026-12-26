@@ -316,6 +316,8 @@ Withdrawals from a Fluent ID using Direct login on Fluent testnet (20994) to Sep
 (11155111). A service missing the execution endpoints can still offer reimbursement.
 An execution quote requires its own Review, even with Quick sign on. Before submitting,
 the person can choose **Review full fee** to see ordinary pricing separately.
+Cancelling during confirmation or signing discards the result. The person can
+retry once the outstanding request finishes and releases the lock.
 
 The Review shows the original fee, Fluent's contribution, the person's share, gas and
 estimated receipt. Max and the balance check reserve the person's share plus their gas.
@@ -329,6 +331,7 @@ EntryPoint 0.7, the testnet WETH and native gateway, and the simulation Safe
 `0x3333333333333333333333333333333333333333`. Only the service submits the signed operation.
 The widget needs Web Locks to coordinate confirmation and signing across tabs on the
 same origin. Without Web Locks, ordinary pricing and reimbursement remain available.
+Max then uses the ordinary fee and gas reserve even before a receiving wallet connects.
 Before submission the widget saves the operation ID, hash, principal and status in
 local storage. It needs writable storage to submit. Reopen Withdraw in the same App
 and browser with the same account to resume a pending operation. If storage fills after

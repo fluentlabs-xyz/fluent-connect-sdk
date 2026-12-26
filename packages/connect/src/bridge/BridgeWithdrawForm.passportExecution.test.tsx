@@ -987,6 +987,21 @@ it("allows only one Passport confirmation and signature across two open forms", 
   expect(sign).toHaveBeenCalledOnce();
 });
 
+it("offers the ordinary Max before a receiving wallet connects without Web Locks", async () => {
+  Reflect.deleteProperty(navigator, "locks");
+  balance = amount + fee + parseEther("0.0002");
+  const view = await mount();
+  await view.disconnect();
+  await screen.findByText("Connect a wallet");
+  const max = screen.getByRole("button", { name: "Max" });
+  await vi.waitFor(() => expect(max.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(max);
+  screen.getByDisplayValue("0.001");
+  screen.getByText("Connect a wallet");
+  expect(requests).toHaveLength(0);
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
 it("keeps ordinary pricing available without Web Locks", async () => {
   Reflect.deleteProperty(navigator, "locks");
   balance = amount * 2n;
@@ -995,6 +1010,38 @@ it("keeps ordinary pricing available without Web Locks", async () => {
   await screen.findByText(/Standard fee applies/);
   expect(requests.map((request) => request.path)).toEqual(["quote"]);
   expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
+});
+
+it("waits for the cancelled confirmation to release its lock before offering a retry", async () => {
+  let release = () => {};
+  hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await review();
+  fireEvent.click(accept());
+  await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/confirm"));
+  fireEvent.click(screen.getByText("Cancel withdrawal"));
+  try {
+    expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
+    const cancelling = screen.getByRole("button", { name: "Cancelling withdrawal…" });
+    expect(cancelling.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(cancelling);
+  } finally {
+    await act(async () => {
+      release();
+      await hold;
+    });
+  }
+  await screen.findByText("Withdrawal cancelled.");
+  expect(screen.queryByText(/another window/)).toBeNull();
+  expect(sign).not.toHaveBeenCalled();
+  fireEvent.click(accept());
+  await screen.findByText("Source pending");
+  const confirmations = requests.filter((r) => r.path === "execution/confirm");
+  expect(confirmations).toHaveLength(2);
+  expect(confirmations[0]?.body).toEqual(confirmations[1]?.body);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
 });
 
 it("keeps a second press from signing or submitting the same operation twice", async () => {

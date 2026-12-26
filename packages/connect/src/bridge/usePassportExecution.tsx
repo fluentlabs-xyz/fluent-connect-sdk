@@ -73,18 +73,18 @@ export function usePassportExecution({
   );
   const [preview, setPreview] = useState<Preview>();
   const [retry, setRetry] = useState<{ operation: Operation; message: string }>();
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "preparing" | "cancelling">("idle");
   const [notice, setNotice] = useState<string>();
   const active = useRef<Operation>();
   const previous = useRef<Operation>();
-  const accepting = useRef<symbol>();
+  const accepting = useRef<{ cancelled: boolean }>();
   const shown = preview?.operation === operation ? preview : undefined;
   const quote = shown?.mode === "execution" ? shown.quote : undefined;
   useLayoutEffect(() => {
     const last = previous.current;
     previous.current = operation;
     active.current = operation;
-    setBusy(false);
+    setPhase("idle");
     setPreview(undefined);
     setRetry(undefined);
     setNotice(
@@ -163,13 +163,14 @@ export function usePassportExecution({
       pending()
     )
       return;
-    const press = Symbol();
+    const press = { cancelled: false };
     accepting.current = press;
-    setBusy(true);
+    setPhase("preparing");
     setNotice(undefined);
     const { api, getToken, body, intent, signer } = operation;
     const { id } = shown;
-    const current = () => active.current === operation && accepting.current === press && !pending();
+    const current = () =>
+      !press.cancelled && active.current === operation && accepting.current === press && !pending();
     try {
       const started = await exclusive(async () => {
         if (!current()) return;
@@ -206,7 +207,8 @@ export function usePassportExecution({
     } finally {
       if (accepting.current === press) {
         accepting.current = undefined;
-        setBusy(false);
+        setPhase("idle");
+        if (press.cancelled) setNotice("Withdrawal cancelled.");
       }
     }
   };
@@ -223,11 +225,11 @@ export function usePassportExecution({
   const status = attempt?.status;
   return {
     enabled,
-    awaitingRoute: !!signer && !!sender && (!recipient || fee === undefined),
+    awaitingRoute: canLock && !!signer && !!sender && (!recipient || fee === undefined),
     quote,
     fundingUnavailable: shown?.mode === "standard" && shown.fundingUnavailable,
     balanceChangeId,
-    busy,
+    phase,
     loading: !!operation && !shown,
     handles: !!operation && shown?.mode !== "legacy",
     confirmStandard: shown?.mode === "standard" ? confirmStandard : undefined,
@@ -292,26 +294,28 @@ export function usePassportExecution({
         )}
       </div>
     ),
-    actions: busy ? (
-      <Button
-        variant="ghost"
-        onClick={() => {
-          accepting.current = undefined;
-          setBusy(false);
-          setNotice("Withdrawal cancelled.");
-        }}
-      >
-        Cancel withdrawal
-      </Button>
-    ) : (
-      quote && (
+    actions:
+      phase === "cancelling" ? null : phase === "preparing" ? (
         <Button
           variant="ghost"
-          onClick={() => operation && setPreview({ operation, mode: "standard" })}
+          onClick={() => {
+            // The local Web Lock is held until the outstanding request settles.
+            if (!accepting.current) return;
+            accepting.current.cancelled = true;
+            setPhase("cancelling");
+          }}
         >
-          Review full fee
+          Cancel withdrawal
         </Button>
-      )
-    ),
+      ) : (
+        quote && (
+          <Button
+            variant="ghost"
+            onClick={() => operation && setPreview({ operation, mode: "standard" })}
+          >
+            Review full fee
+          </Button>
+        )
+      ),
   };
 }
