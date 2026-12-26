@@ -1,11 +1,11 @@
 /**
  * @vitest-environment jsdom
  *
- * The consent window's protocol, from the App's side: the window is opened before the call that
- * opens it returns, so a click's user activation still holds; the wallet's version-1 `ready` is
- * answered with one `consent_request` sent to the exact wallet origin; a result counts only from
- * the window this request opened and the wallet origin; and the request settles once, removing
- * every listener and timer it added.
+ * The protocol of the wallet's consent and Review windows, from the App's side: the window is
+ * opened before the call that opens it returns, so a click's user activation still holds; the
+ * wallet's version-1 `ready` is answered with one `consent_request` or `review_request` sent to the
+ * exact wallet origin; a result counts only from the window this request opened and the wallet
+ * origin; and the request settles once, removing every listener and timer it added.
  *
  * Fakes, at the browser boundary only: `window.open` answers a stand-in for the opened window
  * (its `postMessage`, `close` and `closed`, which is all a cross-origin window exposes), or
@@ -408,5 +408,134 @@ describe("openSessionConsent while the grant is being verified", () => {
     expect(state.settled).toEqual({ kind: "failed", reason: "timed_out" });
     expect(state.count).toBe(1);
     expectCleanedUp();
+  });
+});
+
+describe("openWalletReview", () => {
+  type ReviewOutcome = Awaited<ReturnType<typeof consent.openWalletReview>["outcome"]>;
+  const USER_OP_HASH = `0x${"aa".repeat(32)}`;
+  const TRANSACTION_HASH = `0x${"bb".repeat(32)}`;
+  const CALLS = [{ to: ACCOUNT, value: "0x0", data: "0x" }] as const;
+  const BASE = { app_id: REQUEST.app_id, chain_id: REQUEST.chain_id, account: ACCOUNT };
+
+  /** Opens a Review of `subject`, answers its ready, and records how it settles. */
+  function review(subject: consent.WalletReviewSubject = { calls: [...CALLS] }) {
+    const request = consent.openWalletReview({
+      walletOrigin: WALLET,
+      request: { ...BASE, ...subject },
+    });
+    const state: { settled: ReviewOutcome | undefined } = { settled: undefined };
+    void request.outcome.then((outcome) => {
+      state.settled = outcome;
+    });
+    const popup = opened.at(-1);
+    deliver(popup, WALLET, READY);
+    return { state, popup };
+  }
+
+  it("opens the wallet's /review before it returns and answers its ready with one review_request", () => {
+    const { popup } = review();
+    expect(new URL(String(openCalls[0]?.[0])).pathname).toBe("/review");
+    expect(popup?.posted).toEqual([
+      {
+        message: { v: 1, type: "review_request", ...BASE, calls: CALLS },
+        targetOrigin: WALLET,
+      },
+    ]);
+  });
+
+  it("settles with the hashes of a reviewed operation from the opened window and the wallet origin", async () => {
+    const { state, popup } = review();
+    const reviewed = {
+      v: 1,
+      type: "reviewed",
+      user_op_hash: USER_OP_HASH,
+      transaction_hash: TRANSACTION_HASH,
+    };
+    deliver(popup, HOSTILE, reviewed);
+    deliver(new FakeWindow(), WALLET, reviewed);
+    await elapse(0);
+    expect(state.settled).toBeUndefined();
+    deliver(popup, WALLET, reviewed);
+    await elapse(0);
+    expect(state.settled).toEqual({
+      kind: "reviewed",
+      userOpHash: USER_OP_HASH,
+      transactionHash: TRANSACTION_HASH,
+    });
+    expectCleanedUp();
+  });
+
+  it("settles with the signature of a reviewed message", async () => {
+    const { state, popup } = review({ message: { raw: "0x01ff" } });
+    expect(popup?.posted[0]?.message).toMatchObject({ message: { raw: "0x01ff" } });
+    deliver(popup, WALLET, { v: 1, type: "reviewed", signature: "0xabcd" });
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "signed", signature: "0xabcd" });
+  });
+
+  it("settles with the wallet's error code and the hashes it names", async () => {
+    const { state, popup } = review();
+    deliver(popup, WALLET, {
+      v: 1,
+      type: "reviewed",
+      error: { code: "reverted", message: "The calls reverted." },
+      user_op_hash: USER_OP_HASH,
+      transaction_hash: TRANSACTION_HASH,
+    });
+    await elapse(0);
+    expect(state.settled).toEqual({
+      kind: "error",
+      code: "reverted",
+      userOpHash: USER_OP_HASH,
+      transactionHash: TRANSACTION_HASH,
+    });
+  });
+
+  it.each([
+    ["an operation without its hashes", { calls: [...CALLS] }, { user_op_hash: USER_OP_HASH }],
+    ["a signature that is not hex", { message: "hello" }, { signature: "abcd" }],
+    ["an error code that is not a name", { message: "hello" }, { error: { code: "0x12 bad" } }],
+  ] as const)("settles %s as an error without a code", async (_name, subject, reply) => {
+    const { state, popup } = review(subject as consent.WalletReviewSubject);
+    deliver(popup, WALLET, { v: 1, type: "reviewed", ...reply });
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "error", code: null });
+  });
+
+  it("settles the wallet's refusal as 4001, and a blocked window as window_blocked", async () => {
+    const { state, popup } = review();
+    deliver(popup, WALLET, REFUSED);
+    await elapse(0);
+    expect(state.settled).toEqual({ kind: "refused", code: 4001 });
+    blockNext = true;
+    const blocked = consent.openWalletReview({
+      walletOrigin: WALLET,
+      request: { ...BASE, calls: [] },
+    });
+    expect(await blocked.outcome).toEqual({ kind: "failed", reason: "window_blocked" });
+  });
+});
+
+describe("Wallet Review request values", () => {
+  it("writes a call's value as a hex quantity without leading zeros", () => {
+    expect(
+      consent.walletReviewCalls([
+        { to: ACCOUNT, value: 0n, data: "0x" },
+        { to: ACCOUNT, value: 4096n, data: "0x12" },
+      ]),
+    ).toEqual([
+      { to: ACCOUNT, value: "0x0", data: "0x" },
+      { to: ACCOUNT, value: "0x1000", data: "0x12" },
+    ]);
+  });
+
+  it("writes typed data with every integer as a decimal string", () => {
+    expect(
+      consent.walletReviewTypedData({
+        domain: { chainId: 20994 },
+        message: { a: [1n, "x", true] },
+      }),
+    ).toEqual({ domain: { chainId: "20994" }, message: { a: ["1", "x", true] } });
   });
 });

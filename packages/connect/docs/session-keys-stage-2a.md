@@ -184,24 +184,29 @@ sent:
 
 **The table trusts the nine reviewed modules of chain `20994` and of no other chain, so a covered
 call executes only when the service serves the same manifest and a ready grant exists.** With a kept
-grant that is not ready for the chain, every call is refused with `consent_required`, covered or
-not, before any estimate, Sponsorship request or signature
+grant that is not ready for the chain, every covered call is refused with `consent_required`,
+before any estimate, Sponsorship request or signature, and a call outside the grant still goes to
+[the Wallet Review](#the-wallet-review)
 ([the testnet configuration](#the-testnet-configuration-for-consent)). The rest of this guide
 describes what execution does with a ready grant.
 `widget.account.executionReady` stays `false` for the App account, and `execute()` does not read it.
 
-Execution is always silent and always paid by the App's Sponsorship: `execute()` and
-`execute({ confirmation: "silent" })` show no Review, whatever the widget's Quick sign says.
-`signMessage()`, `signTypedData()` and an `execute()` that asks for anything else,
-`confirmation: "prompt"`, a Gas token, `sponsorship: "never"` in its options or in the config, or
-`userOperationGas`, reject with `consent_required` (or `unsupported_host`, as above) and open no
-window. The Gas token a person picked in the widget is not read.
+Execution with the session key is always silent and always paid by the App's Sponsorship:
+`execute()` and `execute({ confirmation: "silent" })` show no Review, whatever the widget's Quick
+sign says. `execute({ confirmation: "prompt" })`, `signMessage()` and `signTypedData()` go to
+[the Wallet Review](#the-wallet-review) instead. An `execute()` that asks for a Gas token,
+`sponsorship: "never"` in its options or in the config, or `userOperationGas`, rejects with
+`consent_required` (or `unsupported_host`, as above) and opens no window: the Wallet Review is
+always paid by the App's Sponsorship, so it has no way to send what the account pays for itself.
+The Gas token a person picked in the widget is not read.
 
 A call the App's policy covers, with no grant kept, first opens [the consent window](#the-consent-window).
 Once the person allows and the grant is kept, the same `execute()` checks everything above again
 and executes the operation, and its Promise resolves with the result: one click, one window, one
-operation. A call outside the App's policy, or an operation with one such call, rejects with
-`out_of_policy` and opens no window. Operations asking while a window is open share it, and each
+operation. A call outside the App's policy or the kept grant, or an operation with one such call,
+opens no consent window: it goes to [the Wallet Review](#the-wallet-review), as does an operation
+whose gas turns out above [the session ceiling](#session-gas); `out_of_policy` stays for an
+operation the App's Sponsorship rules refuse. Operations asking while a window is open share it, and each
 then executes on its own, in turn. An operation created before a logout, or before the account
 changed, keeps refusing after it. Nothing is routed to Direct login's signing, to a redirect or to
 the account paying its own gas instead.
@@ -295,7 +300,8 @@ beside the grant's `enable_signature` and the permission's data.
 
 The gas of an operation is the sum of five limits: `callGasLimit`, `verificationGasLimit`,
 `preVerificationGas`, `paymasterVerificationGasLimit` and `paymasterPostOpGasLimit`. The service
-refuses a sum above its ceiling, and so does the SDK before it signs:
+refuses a sum above its ceiling, and the SDK sends no such operation with the session key: it
+signs nothing and opens [the Wallet Review](#the-wallet-review) for the same calls instead:
 
 | Operation | Ceiling |
 | --- | --- |
@@ -305,8 +311,7 @@ refuses a sum above its ceiling, and so does the SDK before it signs:
 
 The SDK reads `max_operation_gas` from the App metadata's active `policy_revision`, which an
 operation runs only under when it is the grant's own revision; a value that is not a positive
-integer counts as none. The service keeps that value within its platform maximum. A refusal of
-the SDK names the ceiling it applied. The 2,500,000 is provisional: it is projected from an estimate on a deployed account and is to be
+integer counts as none. The service keeps that value within its platform maximum. The 2,500,000 is provisional: it is projected from an estimate on a deployed account and is to be
 replaced by a value measured on a real new account.
 
 The SDK estimates the whole operation at the bundler with a stub in place of the signature, as long
@@ -324,7 +329,7 @@ Each refusal rejects `execute()` with a `FluentAuthError`, and nothing is sent a
 | `code` | When | What the App does |
 | --- | --- | --- |
 | `consent_required` | No Session grant ready for the chain covers the operation, the session, the key, the Widget account or the grant changed while it ran, its `signal` aborted, or the service no longer takes the grant (`grant_absent`, `grant_ended`, `revision_invalid` and the like) | Nothing was sent. When the person acts again, a new `execute()` from their click asks for a grant when none is kept; never retry automatically |
-| `out_of_policy` | A call is outside the App's policy or the grant, the gas is above the ceiling, or the App's Sponsorship rules refuse the target, the gas or the account | Change the call, or the App's policy or rules |
+| `out_of_policy` | The App's Sponsorship rules refuse the target, the gas or the account, or the service refuses the operation as outside the grant. A call outside the App's policy or the grant, or gas above the ceiling, goes to [the Wallet Review](#the-wallet-review) instead | Change the call, or the App's policy or rules |
 | `budget_exhausted` | The grant's cap for the period, the App's budget or one of its limits is used up | Wait for the next period, or raise the budget |
 | `rate_limited` | Too many operations or requests | Wait, then retry |
 | `request_failed` | The chain, the bundler or the service did not answer, refused a request or gave an answer that does not read or contradicts itself, or the included operation reverted | Retry unless the operation was sent; see below |
@@ -361,8 +366,8 @@ while no Session grant is kept for the session key, opens the wallet's consent p
 path of the origin of `walletLoginUrl`, with `window.open` before it returns: call it inside the
 person's click, before any `await`, or the browser blocks the window. One window serves every
 call made while it is open, in this page; another tab opens its own. No URL of the window names
-the session key or the account. A login, a call the policy does not cover, and `signMessage()` or
-`signTypedData()` open no window.
+the session key or the account. A login opens no window; a call the policy does not cover,
+`signMessage()` and `signTypedData()` open [the Wallet Review](#the-wallet-review) instead.
 
 A new session key is generated for each Session grant: the service grants a key once, live or
 ended, so every consent window asks for a key no grant was ever given to. The widget creates it in a
@@ -412,6 +417,55 @@ A logout, or a change of the App, the network, the account or the session key, i
 another, while the window is open settles the call without success, closes the window and keeps
 nothing it returns; a "Click to continue" offered before the change opens nothing after it. No outcome falls back to a
 redirect, a wallet login or root signing.
+
+## The Wallet Review
+
+The Wallet Review is the wallet's own Review of a request of the App account, in the `/review` path
+of the origin of `walletLoginUrl`: the person confirms it there, and the wallet signs with the App
+account's root Signer and, for an operation, sends it paid by the App's Sponsorship. Under the
+opt-in these open it, with `window.open` before the call returns, so call them inside the person's
+click, before any `await`:
+
+- `execute({ confirmation: "prompt" })`, with or without a grant;
+- an `execute()` with a call outside the App's policy, or outside the kept grant;
+- an `execute()` whose gas the SDK finds above [the session ceiling](#session-gas), after its
+  Sponsorship request: that is after an `await`, so the browser usually blocks the window and the
+  notice below opens it;
+- `signMessage()` and `signTypedData()`.
+
+A Gas token, `sponsorship: "never"` and `userOperationGas` keep rejecting with `consent_required`:
+today's Review is always sponsored by the App, so it cannot send an operation the account pays for.
+
+The window follows the version-1 protocol of [the consent window](#the-consent-window), and a
+message counts only from the window this request opened, from the wallet origin, and after the
+request was sent:
+
+1. The wallet page sends `{ "v": 1, "type": "ready" }` to its opener.
+2. The App page answers once, to the wallet origin only:
+   `{ "v": 1, "type": "review_request", "app_id", "chain_id", "account", "calls": [{ "to", "value", "data" }] }`,
+   `value` the native wei as a hex quantity (`0x0` for none) and `data` hex bytes. A signature sends
+   exactly one of `message` (the string, or `{ "raw": hex }`) or `typed_data` (the EIP-712 object,
+   every integer as a decimal string) instead of `calls`.
+3. The wallet answers `{ "v": 1, "type": "reviewed", … }` or `{ "v": 1, "type": "refused", "code": 4001 }`.
+
+How each answer reaches the App:
+
+| What happened | The call settles with |
+| --- | --- |
+| `reviewed` with `user_op_hash` and `transaction_hash` | `execute()` resolves with `hash` and `hashes` the transaction hash, `userOpHash` the user operation hash, `atomic` and `sponsored` `true` |
+| `reviewed` with `signature` | `signMessage()` or `signTypedData()` resolves with it |
+| `reviewed` with `error.code` `sponsorship_refused` | `out_of_policy`: the App's Sponsorship rules refuse it, as they would for the session key |
+| `reviewed` with any other `error.code` (`not_configured`, `not_signed`, `not_sent`, `not_confirmed`, `reverted`), or an answer that does not read | `request_failed`; its `cause` carries `userOpHash` and `transactionHash` when the wallet named them. A `transactionHash` means the operation was included: read the chain before repeating it |
+| `refused`, or the person closed the window | `user_rejected`, with `cause` `4001` |
+| The browser blocked the window | The call stays pending behind a notice with "Click to continue", whose click opens the Review of the same request once and settles the call with its answer. Dismissing the notice rejects with `window_blocked` |
+| The browser cut the window's link to the App page | `opener_lost` |
+| No answer within ten minutes, or the session changed | `consent_required`; the window and any notice close |
+
+Any other refusal of the wallet (an unregistered origin, another account, a request it cannot read)
+is shown in the wallet only: the App learns that the window closed, which settles as
+`user_rejected`. Signing in the Wallet Review needs a wallet that serves it: until it does, the
+wallet shows the request as one it cannot read, and the person's close settles the call as
+`user_rejected`.
 
 ## The Session grant
 
@@ -491,7 +545,9 @@ The one App whose session keys are on for testing:
 | Longest grant | 86400 seconds |
 
 `account` is the App account itself, and the two calls move no value. Any other recipient, amount,
-function or contract is `out_of_policy`.
+function or contract is outside the policy: the session key sends none of them, and `execute()`
+opens [the Wallet Review](#the-wallet-review) for it instead. It rejects with `out_of_policy` only
+when the App's Sponsorship rules refuse it there too.
 
 ## What stays deferred
 
@@ -499,8 +555,10 @@ function or contract is `out_of_policy`.
   chain. [The testnet result](#the-testnet-result) lists what ran against them and what did not.
 - **The default.** The 0.10.0 default is deferred: the opt-in stays off unless the App sets it.
 - **Stage 2b.** Signing messages and typed data with a session key, and consent by redirect for a
-  browser that opens no window. Both are refused today, with `consent_required` and
-  `unsupported_host`.
+  browser that opens no window. Signatures go to [the Wallet Review](#the-wallet-review) today,
+  and a browser that cannot keep a session key is refused with `unsupported_host`.
+- **A Review the account pays for.** The Wallet Review is always paid by the App's Sponsorship, so
+  a Gas token and `sponsorship: "never"` reject with `consent_required`.
 - **Networks.** The opt-in runs on testnet only.
 
 ## The testnet result

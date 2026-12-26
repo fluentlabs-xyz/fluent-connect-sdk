@@ -416,8 +416,8 @@ export type FluentBatchOperation = {
    * @throws `FluentAuthError` only for the App account of the experimental `sessionKeys` opt-in,
    * whose session key signs the operation under a Session grant, silently and paid by the App's
    * Sponsorship. `code` is `consent_required` when no Session grant ready for the chain covers it,
-   * as with every grant while the SDK trusts no module of the chain, when the options ask for a
-   * Review, another Gas payment or fixed gas, when the session, the Widget account or the App's
+   * as with every grant while the SDK trusts no module of the chain, when the options ask for
+   * another Gas payment or fixed gas, when the session, the Widget account or the App's
    * configuration changed before the submission, or when its `signal` aborted;
    * `unsupported_host` when the browser cannot keep the session key, the Session grant or the
    * operation's record. With no grant kept, a call the App's policy covers first opens the wallet's
@@ -425,9 +425,13 @@ export type FluentBatchOperation = {
    * executes the operation and resolves with its result. It rejects with `user_rejected`, whose
    * `cause` is `4001`, when the person refuses or closes the window, `window_blocked` when the
    * browser blocks it, `opener_lost` when the browser cuts the window's link to the page, and
-   * `consent_required` when the window times out; none of them sends anything. `out_of_policy` is
-   * a call outside the App's policy or the grant, which opens no window, or an operation the App's
-   * Sponsorship does not allow, and `budget_exhausted` one its budget no longer covers.
+   * `consent_required` when the window times out; none of them sends anything. An operation with
+   * `confirmation: "prompt"`, a call outside the App's policy or the grant, or gas above the
+   * session ceiling goes to the wallet's own Review instead, opened in the same click, and resolves
+   * with the operation the wallet sent; a blocked Review window keeps the call pending behind a
+   * "Click to continue" notice, and the Review rejects as `signMessage` documents for it.
+   * `out_of_policy` is an operation the App's Sponsorship does not allow, and `budget_exhausted`
+   * one its budget no longer covers.
    * `request_failed` is a chain, bundler or Sponsorship request that failed, or an included
    * operation that reverted, with its `transactionHash` in `cause`. Any other refusal of
    * Sponsorship is `rate_limited`, `internal`, `bad_request`, `service_refused`, `app_mismatch`,
