@@ -892,3 +892,47 @@ describe("the session key opt-in URLs", () => {
     },
   );
 });
+
+describe("the consentAtLogin option", () => {
+  const resolve = (change: Record<string, unknown>) =>
+    resolveFluentWidgetConfig({
+      appId: APP_ID,
+      // Read with sessionKeys off, so a refusal names the option under test and no other.
+      privyClientId: PRIVY_CLIENT_ID,
+      network: "testnet",
+      sessionKeys: true,
+      redirectUri: "https://app.example/",
+      walletLoginUrl: "https://wallet.example/login",
+      ...change,
+    } as FluentWidgetConfig);
+
+  it.each([
+    ["true", { consentAtLogin: true }, true],
+    ["false", { consentAtLogin: false }, false],
+    ["unset", {}, false],
+  ] as const)("resolves %s beside sessionKeys to %s", (_name, change, expected) => {
+    expect(resolve(change).sessionKeys?.consentAtLogin).toBe(expected);
+  });
+
+  it.each([true, false])(
+    "refuses a value that is not a boolean as a non-boolean sessionKeys is refused, sessionKeys %s",
+    (sessionKeys) => {
+      const sessionKeysRefusal = (() => {
+        try {
+          resolve({ sessionKeys: "yes" });
+        } catch (error) {
+          return error;
+        }
+      })();
+      for (const value of ["true", 1, null, {}]) {
+        expect(() => resolve({ sessionKeys, consentAtLogin: value })).toThrow(
+          expect.objectContaining({
+            name: (sessionKeysRefusal as Error).name,
+            code: (sessionKeysRefusal as { code: string }).code,
+            message: expect.stringContaining("consentAtLogin"),
+          }),
+        );
+      }
+    },
+  );
+});

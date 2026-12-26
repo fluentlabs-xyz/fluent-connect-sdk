@@ -22,7 +22,7 @@ applies to: a Fluent ID, an External wallet, or both. The exact types are in [ap
 | `sponsorshipUrl` | `FluentWidgetConfig` | [`sponsorshipUrl`](#sponsorshipurl) |
 | `orderDepositUrl` | `FluentWidgetConfig` | [`orderDepositUrl`](#orderdepositurl) |
 | `privyClientId` | `FluentWidgetConfig` | [`privyClientId`](#privyclientid) |
-| `sessionKeys`, `redirectUri`, `walletLoginUrl` | `FluentWidgetConfig` | [`sessionKeys`](#sessionkeys) |
+| `sessionKeys`, `redirectUri`, `walletLoginUrl`, `consentAtLogin` | `FluentWidgetConfig` | [`sessionKeys`](#sessionkeys) |
 
 ## `privyAdapter`
 
@@ -335,17 +335,20 @@ session key login: a 0.9.x opt-in on testnet, described in full in
 - **Experimental members it adds**: `widget.requestConsent()` asks for the consent alone and sends
   nothing, and `execute({ signal })` withdraws an operation of the App account before it is sent
   ([consent before any operation](session-keys-stage-2a.md#consent-before-any-operation)).
+  `consentAtLogin: true` shows a notice after each Wallet login whose button asks for the consent
+  ([consent after each Wallet login](session-keys-stage-2a.md#consent-after-each-wallet-login)).
 - **What it does not do yet**: the App account cannot sign messages or typed data, and cannot
   execute with a Review, another Gas payment or fixed gas limits. `signMessage()`,
   `signTypedData()` and such an `execute()` reject with `consent_required`
   ([errors.md](errors.md#fluentautherror)). An External wallet works as without the opt-in.
 - **Default**: `false`. `redirectUri` and `walletLoginUrl` have no default and are read only with
-  `sessionKeys: true`.
+  `sessionKeys: true`; `consentAtLogin` defaults to `false`.
 - **Errors**: `<FluentWidget>` throws `FluentWidgetConfigError` with `code` `invalid_option`
   naming `sessionKeys` when `network` is not `"testnet"`, `missing_option` naming `redirectUri`
   or `walletLoginUrl` when either is absent, and `invalid_option` naming it when it is not an
   `https:` URL without credentials and fragment (`redirectUri` also without a query); `http:` is
-  accepted only on `localhost`, `127.0.0.1` and `[::1]`
+  accepted only on `localhost`, `127.0.0.1` and `[::1]`, and `invalid_option` naming
+  `consentAtLogin` when it is set and not a boolean, whether `sessionKeys` is on or off
   ([errors.md](errors.md#fluentwidgetconfigerror)).
 - **When to use it**: to try the wallet login on testnet before it becomes the default. The
   0.10.0 default is deferred.

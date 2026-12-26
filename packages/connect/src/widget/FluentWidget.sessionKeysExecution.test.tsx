@@ -34,6 +34,7 @@
 import { webcrypto } from "node:crypto";
 
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import {
   concat,
   decodeAbiParameters,
@@ -66,7 +67,7 @@ import { storeSessionGrant } from "../core/sessionGrant";
 import { sessionGrantStorageKey } from "../core/sessionGrantCleanup";
 import { buildSessionPermission, type SessionGrant } from "../core/sessionGrantPolicy";
 import { sessionKeySlot } from "../core/sessionKeyStore";
-import { prepareWalletLogin } from "../core/sessionLogin";
+import { FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS, prepareWalletLogin } from "../core/sessionLogin";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -3078,5 +3079,357 @@ describe("a new session key for each Session grant", () => {
     });
     await settle();
     expect(keptGrantRecord()?.pubkey).toBe(rotated);
+  });
+});
+
+describe("consent offered after a Wallet login", () => {
+  const TITLE = "Choose what this App can do without asking";
+  const DESCRIPTION =
+    "Pick the permissions in your wallet. Anything you leave out asks you each time.";
+  const BUTTON = "Choose permissions";
+  // Rendered in the widget's toast layer, which jsdom's closed top-layer dialog hides.
+  const notices = () => screen.queryAllByRole("button", { name: BUTTON, hidden: true });
+  const notice = () => screen.findByRole("button", { name: BUTTON, hidden: true });
+  const optedIn = (change: object = {}) => configOf({ consentAtLogin: true, ...change });
+
+  /** Puts a Wallet login callback in the URL whose attempt holds the canonical session key. */
+  async function returnFromLogin() {
+    const { url, attemptId } = await prepareWalletLogin({
+      appId: APP_ID,
+      method: "email",
+      redirectUri: `${ORIGIN}/`,
+      walletLoginUrl: `${WALLET_ORIGIN}/login`,
+      sessionEnd: null,
+    });
+    keys.set(sessionKeySlot(APP_ID, CHAIN_ID, attemptId), await sessionKeyRecord());
+    const state = new URL(url).searchParams.get("state");
+    window.history.replaceState(null, "", `/?code=${attemptId}&state=${state}`);
+  }
+
+  /** The session a page load restores: the canonical key and the App account. */
+  async function storeSession() {
+    keys.set(sessionKeySlot(APP_ID, CHAIN_ID), await sessionKeyRecord(ACCOUNT));
+    writeCredentials();
+  }
+
+  /** Whether the login code's redemption has left the browser, answered or not. */
+  const redeeming = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.some(([input]) =>
+        String(input instanceof Request ? input.url : input).includes("/auth/token"),
+      );
+
+  /** Holds every service answer whose path ends with `path` until the returned call. */
+  function hold(path: string) {
+    let release = () => {};
+    const released = new Promise<void>((done) => {
+      release = done;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (new URL(url, ORIGIN).pathname.endsWith(path)) await released;
+      return fakeFetch(input, init);
+    });
+    return release;
+  }
+
+  it("shows one notice once the App's rules are read, also when they arrive after the login", async () => {
+    await returnFromLogin();
+    const release = hold(`/wallet/apps/${APP_ID}`);
+    render(await widgetElement(optedIn()));
+    await waitFor(() => expect(context?.widget.account.address).toBe(ACCOUNT));
+    await settle();
+    expect(notices()).toEqual([]);
+    release();
+    await notice();
+    expect(screen.getByText(TITLE)).toBeDefined();
+    expect(screen.getByText(DESCRIPTION)).toBeDefined();
+    await settle();
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("opens the consent window inside the notice's click and keeps the grant", async () => {
+    await returnFromLogin();
+    render(await widgetElement(optedIn()));
+    const button = await notice();
+    walletWindow("allow");
+    act(() => {
+      button.click();
+      // Opened in the click itself, before anything is awaited.
+      expect(window.open).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => expect(keptGrantRecord()).not.toBeNull());
+    await waitFor(() => expect(notices()).toEqual([]));
+    expect(context?.widget.account.address).toBe(ACCOUNT);
+    // The grant it kept runs a covered operation without another window.
+    await executed();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it.each([
+    ["unset", {}],
+    ["false", { consentAtLogin: false }],
+  ])("shows no notice after a Wallet login with consentAtLogin %s", async (_name, change) => {
+    await returnFromLogin();
+    render(await widgetElement(configOf(change)));
+    await connected();
+    await settle();
+    expect(notices()).toEqual([]);
+  });
+
+  it("shows no notice for a restored session", async () => {
+    await storeSession();
+    render(await widgetElement(optedIn()));
+    await connected();
+    await settle();
+    expect(notices()).toEqual([]);
+  });
+
+  it("shows no notice for a callback that came back after its attempt expired", async () => {
+    await storeSession();
+    await returnFromLogin();
+    vi.setSystemTime(NOW_MS + FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS + 1_000);
+    render(await widgetElement(optedIn()));
+    await connected();
+    await screen.findByText("Your login took too long. Log in again to continue.");
+    await settle();
+    expect(notices()).toEqual([]);
+  });
+
+  it("shows no notice when the login cannot be completed", async () => {
+    await storeSession();
+    await returnFromLogin();
+    world.outage = ({ path }) => (path.endsWith("/auth/token") ? "no_response" : null);
+    render(await widgetElement(optedIn()));
+    await connected();
+    await settle();
+    expect(requestsAt("service").some(({ path }) => path.endsWith("/auth/token"))).toBe(true);
+    expect(notices()).toEqual([]);
+  });
+
+  it("shows no notice for a login completed after the widget unmounted", async () => {
+    await returnFromLogin();
+    const release = hold("/auth/token");
+    const view = render(await widgetElement(optedIn()));
+    await waitFor(() => expect(redeeming()).toBe(true));
+    view.unmount();
+    release();
+    await waitFor(() => expect(window.localStorage.getItem(CREDENTIALS)).not.toBeNull());
+    render(await widgetElement(optedIn()));
+    await connected();
+    await settle();
+    expect(notices()).toEqual([]);
+  });
+
+  it("shows no notice for a login completed after the App changed", async () => {
+    await returnFromLogin();
+    const release = hold("/auth/token");
+    const view = render(await widgetElement(optedIn()));
+    await waitFor(() => expect(redeeming()).toBe(true));
+    view.rerender(await widgetElement(optedIn({ appId: OTHER_APP_ID })));
+    release();
+    await waitFor(() => expect(window.localStorage.getItem(CREDENTIALS)).not.toBeNull());
+    await settle();
+    expect(notices()).toEqual([]);
+  });
+
+  it("shows no notice for a login completed while the App was away and back", async () => {
+    await returnFromLogin();
+    const release = hold("/auth/token");
+    const view = render(await widgetElement(optedIn()));
+    await waitFor(() => expect(redeeming()).toBe(true));
+    view.rerender(await widgetElement(optedIn({ appId: OTHER_APP_ID })));
+    await settle();
+    view.rerender(await widgetElement(optedIn()));
+    release();
+    await connected();
+    await settle();
+    expect(notices()).toEqual([]);
+  });
+
+  it("shows no notice when another account replaces the session the login opened", async () => {
+    await storeSession();
+    await returnFromLogin();
+    // The login revokes the session it replaced after it opened its own.
+    const release = hold("/auth/revoke");
+    render(await widgetElement(optedIn()));
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([input]) =>
+            String(input instanceof Request ? input.url : input).includes("/auth/revoke"),
+          ),
+      ).toBe(true),
+    );
+    storeFromAnotherTab(() => writeCredentials({ account: OTHER_ACCOUNT }));
+    release();
+    await waitFor(() => expect(context?.widget.account.address).toBe(OTHER_ACCOUNT));
+    await settle();
+    await settle();
+    expect(notices()).toEqual([]);
+  });
+
+  it("shows the notice under strict mode, which runs the login's effect twice", async () => {
+    await returnFromLogin();
+    render(<StrictMode>{await widgetElement(optedIn())}</StrictMode>);
+    await notice();
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("shows no notice when another account takes the session before the rules are read", async () => {
+    await returnFromLogin();
+    const release = hold(`/wallet/apps/${APP_ID}`);
+    render(await widgetElement(optedIn()));
+    await waitFor(() => expect(context?.widget.account.address).toBe(ACCOUNT));
+    storeFromAnotherTab(() => writeCredentials({ account: OTHER_ACCOUNT }));
+    await waitFor(() => expect(context?.widget.account.address).toBe(OTHER_ACCOUNT));
+    release();
+    await settle();
+    await settle();
+    expect(notices()).toEqual([]);
+  });
+
+  it.each([
+    ["expired", () => storeSessionGrant(endedGrant())],
+    [
+      "of an older revision than the active one",
+      () => {
+        storeSessionGrant(grantOf());
+        world.metadata.policy_revision.revision = 2;
+      },
+    ],
+  ])("shows the notice when the previous key held a grant %s", async (_name, previous) => {
+    await storeSession();
+    previous();
+    await returnFromLogin();
+    render(await widgetElement(optedIn()));
+    await notice();
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("closes the notice when consent keeps a grant for a new key", async () => {
+    await returnFromLogin();
+    render(await widgetElement(optedIn()));
+    await notice();
+    walletWindow("allow");
+    await executed();
+    expect(currentKeyPubkey()).not.toBe(PUBKEY.toLowerCase());
+    await waitFor(() => expect(notices()).toEqual([]));
+  });
+
+  it("closes the notice when grant recovery keeps a grant for the session's key", async () => {
+    world.recoverable = grantOf();
+    const release = hold("/me/grant");
+    await returnFromLogin();
+    render(await widgetElement(optedIn()));
+    await notice();
+    release();
+    await waitFor(() => expect(keptGrantRecord()).not.toBeNull());
+    await waitFor(() => expect(notices()).toEqual([]));
+    expect(credentialsPubkey()).toBe(PUBKEY.toLowerCase());
+  });
+
+  it.each<[string, () => void]>([
+    ["the session ends", () => window.localStorage.removeItem(CREDENTIALS)],
+    ["the consent scope changes", () => writeCredentials({ account: OTHER_ACCOUNT })],
+  ])("closes the notice when %s", async (_name, change) => {
+    await returnFromLogin();
+    render(await widgetElement(optedIn()));
+    await notice();
+    storeFromAnotherTab(change);
+    await waitFor(() => expect(notices()).toEqual([]));
+  });
+
+  it("closes the notice when the widget unmounts", async () => {
+    // Imported as the widget is: an earlier case may have reset the module registry.
+    const { toast } = await import("../components/ui/toast");
+    const add = vi.spyOn(toast, "add");
+    const close = vi.spyOn(toast, "close");
+    await returnFromLogin();
+    const view = render(await widgetElement(optedIn()));
+    await notice();
+    const index = add.mock.calls.findIndex(([options]) => options.title === TITLE);
+    const shown = add.mock.results[index]?.value as string;
+    expect(close).not.toHaveBeenCalledWith(shown);
+    view.unmount();
+    expect(close).toHaveBeenCalledWith(shown);
+  });
+
+  it.each(["refuse", "close"] as const)(
+    "closes the notice and keeps the session signed in when the wallet's window answers %s",
+    async (answer) => {
+      await returnFromLogin();
+      render(await widgetElement(optedIn()));
+      const button = await notice();
+      walletWindow(answer);
+      act(() => button.click());
+      await waitFor(() => expect(consentRequests).toHaveLength(1));
+      // A closed window is noticed on the consent window's own poll.
+      await waitFor(() => expect(notices()).toEqual([]));
+      await settle();
+      expect(keptGrantRecord()).toBeNull();
+      expect(context?.widget.account.address).toBe(ACCOUNT);
+      expect(window.localStorage.getItem(CREDENTIALS)).not.toBeNull();
+    },
+  );
+});
+
+describe("a Session grant of some of the revision's permission groups", () => {
+  const SEND = { ...at(POLICY.rules, 0), group: "send" };
+  const STAKE = { ...at(POLICY.rules, 1), group: "stake" };
+  /** A rule of the group the person leaves out: sending stBLEND to the account itself. */
+  const VOTE = { ...at(POLICY.rules, 0), target: ST_BLEND, group: "vote" };
+  const UNCHOSEN = [
+    {
+      to: ST_BLEND,
+      data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [ACCOUNT, 0n] }),
+    },
+  ] as const;
+
+  /** The canonical grant holding the `send` and `stake` groups, of a revision of three. */
+  function twoOfThree(): SessionGrant {
+    const grant = grantOf();
+    return { ...grant, policy: { ...grant.policy, rules: [SEND, STAKE] } } as SessionGrant;
+  }
+
+  beforeEach(() => {
+    Object.assign(world.metadata.policy_revision, {
+      rules: [SEND, STAKE, VOTE],
+      groups: ["send", "stake", "vote"].map((id) => ({ id, title: id, description: id })),
+    });
+  });
+
+  it("executes a call of a chosen group under the grant the consent window returned", async () => {
+    await openApp("installed", null);
+    walletWindow("allow", twoOfThree());
+    await expect(
+      (context as FluentWidgetRenderContext).widget.requestConsent(),
+    ).resolves.toBeUndefined();
+    expect(keptGrantRecord()?.grant.policy.rules).toEqual([SEND, STAKE]);
+    await executed([DEPOSIT]);
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(submitted()).toHaveLength(1);
+    expect(sessionSignatures).toBe(1);
+  });
+
+  it("executes a call of a chosen group under a recovered grant, with no window", async () => {
+    world.recoverable = twoOfThree();
+    await openApp("installed", null);
+    await waitFor(() => expect(keptGrantRecord()).not.toBeNull());
+    await settle();
+    await executed([TRANSFER]);
+    expect(submitted()).toHaveLength(1);
+    expectNoFallback();
+  });
+
+  it("sends a call of the unchosen group to the Wallet Review", async () => {
+    await openApp("installed", twoOfThree());
+    reviewWindow();
+    await expect(execute(UNCHOSEN)).resolves.toEqual(REVIEWED_RESULT);
+    expect(reviewRequests).toEqual([reviewRequestOf(UNCHOSEN)]);
+    expectOnlyReviewed();
   });
 });

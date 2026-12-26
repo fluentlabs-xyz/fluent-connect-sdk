@@ -179,7 +179,11 @@ sent:
 - a Session grant is kept for that key, is valid now and verifies as in [the Session
   grant](#the-session-grant);
 - the grant is ready for the chain: it repeats the App's active policy revision, and every module
-  of the App's `module_manifest` is one the SDK's table of reviewed modules trusts;
+  of the App's `module_manifest` is one the SDK's table of reviewed modules trusts. A revision
+  with permission groups lets the person choose some of them: the grant then holds the rules of
+  each chosen group whole, in the revision's order and unchanged, and a call of a group left out
+  goes to [the Wallet Review](#the-wallet-review). A revision without groups is one group, so its
+  grant holds every rule;
 - the grant covers every call of the operation.
 
 **The table trusts the nine reviewed modules of chain `20994` and of no other chain, so a covered
@@ -266,6 +270,22 @@ sent after it.
 
 An External wallet connected with the opt-in on is the Widget account as usual, and executes and
 signs as without the opt-in, with no consent window ([errors.md](errors.md#fluentautherror)).
+
+### Consent after each Wallet login
+
+With `consentAtLogin: true` beside `sessionKeys: true`, the widget offers the consent right after a
+Wallet login: once the login has come back to the App page, the App's rules are read and the
+browser keeps the session key, and while no grant ready for the chain is kept for the login's new
+key, it shows the notice "Choose what this App can do without asking" with a "Choose permissions"
+button. The button calls `requestConsent()` inside that click and closes the notice. Each login
+brings a new session key, so the notice is shown after every Wallet login, also when an earlier
+grant expired or was made under an older revision. It is shown once per login and never for a
+session restored on a reload, which asks for consent at its first covered call as above.
+
+The notice closes when a grant is kept, by consent or by recovery, when the consent window answers
+in any other way, when the session ends or changes, and when the widget unmounts. A refused or
+closed window leaves the person signed in with no grant: a covered call opens the window again. A
+blocked window offers the "Click to continue" of the consent window instead.
 
 ### One operation at a time
 

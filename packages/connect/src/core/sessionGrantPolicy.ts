@@ -47,6 +47,8 @@ export type SessionGrantArgument = { name: string; type: string } & (
 export type SessionGrantRule = {
   /** What the call does, in plain language; absent on a revision written without one. */
   label?: string;
+  /** The permission group of the App's revision the rule belongs to; absent on one without groups. */
+  group?: string;
   target: Address;
   signature: string;
   selector: Hex;
