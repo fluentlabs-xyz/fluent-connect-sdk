@@ -442,10 +442,10 @@ export function BridgeWithdrawForm({
   });
   const { refreshBalances } = withdrawal;
   useEffect(() => {
-    if (!execution.sourceConfirmed) return;
+    if (!execution.balanceChangeId) return;
     for (const queryKey of balanceKeys.current) void queryClient.invalidateQueries({ queryKey });
     refreshBalances();
-  }, [execution.sourceConfirmed, queryClient, refreshBalances]);
+  }, [execution.balanceChangeId, queryClient, refreshBalances]);
   const ethReserve = execution.quote
     ? execution.quote.user_fee_atomic + execution.quote.user_gas_atomic
     : (fee ?? 0n) + WITHDRAWAL_GAS_RESERVE_WEI;

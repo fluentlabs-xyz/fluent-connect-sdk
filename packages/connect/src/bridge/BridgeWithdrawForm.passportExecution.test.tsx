@@ -9,6 +9,7 @@
  * - fetch for the Passport API, token prices and the ordinary Withdrawal's JSON-RPC reads.
  * - the smart account's sendCalls rejects an ordinary Withdrawal before broadcast.
  * - Web Locks with one exclusive holder per name and nonblocking acquisition.
+ * - local storage that can refuse the reservation or a later status update.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -66,6 +67,8 @@ const nonce = (BigInt(PROFILE.validator) << 80n) | (7n << 64n);
 const signature: Hex = `0x${"11".repeat(65)}`;
 const sign = vi.fn(async () => signature);
 const sendCalls = vi.fn();
+const refreshBalances = vi.fn();
+const readBalance = vi.fn(() => numberToHex(balance));
 const session = {
   subject: sender,
   api: "https://service.test",
@@ -98,7 +101,7 @@ const rpc = custom(
       if (method === "eth_getCode") return params?.[0] === sender ? "0x1234" : "0x";
       if (method === "eth_getStorageAt")
         return padHex(fault === "wrong implementation" ? recipient : PROFILE.implementation);
-      if (method === "eth_getBalance") return numberToHex(balance);
+      if (method === "eth_getBalance") return readBalance();
       // viem sends the call object as the first RPC parameter.
       if (method === "eth_call" && params) return read((params[0] as { data: Hex }).data);
       throw new Error("Unexpected RPC method");
@@ -344,6 +347,7 @@ beforeEach(async () => {
 
 function receipt(operation_id: string) {
   const confirmed = withdrawStatus === "source_confirmed" || withdrawStatus === "delivered";
+  if (confirmed && balance >= amount + share) balance -= amount + share;
   return {
     operation_id,
     status: withdrawStatus,
@@ -361,6 +365,7 @@ afterEach(() => {
   localStorage.clear();
   vi.useRealTimers();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 afterAll(rainbowKitResizeSettled);
@@ -400,7 +405,7 @@ function Page({ active, control }: { active: Address; control: Control }) {
     network: "testnet",
     gasSymbol: "ETH",
     track: vi.fn(),
-    refreshBalances: vi.fn(),
+    refreshBalances,
   });
   return (
     <BridgeWithdrawForm
@@ -741,11 +746,13 @@ it("resumes a lost submit response by ID and distinguishes source confirmation f
   fireEvent.click(accept());
   await screen.findByText("Source pending");
   view.unmount();
+  expect(refreshBalances).not.toHaveBeenCalled();
   expect(JSON.stringify(localStorage)).not.toContain(signature);
   expect(JSON.stringify(localStorage)).not.toContain("session");
   withdrawStatus = "source_confirmed";
   const resumed = await mount();
   await screen.findByText("Source confirmed");
+  expect(refreshBalances).toHaveBeenCalledOnce();
   screen.getByText("Sepolia delivery pending");
   resumed.unmount();
   withdrawStatus = "delivered";
@@ -761,19 +768,47 @@ it("resumes a lost submit response by ID and distinguishes source confirmation f
   expect(sendCalls).not.toHaveBeenCalled();
 });
 
-it("stops at review_required for a one wei output mismatch even if the service says delivered", async () => {
-  withdrawStatus = "delivered";
-  actualOutput--;
-  const view = await review();
+function fillStorage(before: "reservation" | "update") {
+  const write = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (
+      key.startsWith("fluent.passport.withdrawal.") &&
+      (before === "reservation" || this.getItem(key))
+    )
+      throw new DOMException("Storage full", "QuotaExceededError");
+    write.call(this, key, value);
+  });
+}
+
+it("withholds the signature when storage refuses the reservation", async () => {
+  await review();
+  fillStorage("reservation");
   fireEvent.click(accept());
-  await screen.findByText(/review_required/);
-  view.unmount();
-  actualOutput = amount;
-  await mount();
-  await screen.findByText(/review_required/);
-  expect(screen.queryByText("Delivered on Sepolia")).toBeNull();
-  expect(sign).toHaveBeenCalledOnce();
+  await screen.findByText(/Withdrawal not submitted/);
+  expect(requests.map((r) => r.path)).toEqual(["execution/quote", "execution/confirm"]);
+  expect(refreshBalances).not.toHaveBeenCalled();
 });
+
+it.each(["writable", "full"])(
+  "refreshes balances and keeps a one wei mismatch under review with %s storage",
+  async (storage) => {
+    withdrawStatus = "delivered";
+    actualOutput--;
+    const view = await review();
+    if (storage === "full") fillStorage("update");
+    fireEvent.click(accept());
+    await screen.findByText(/review_required/);
+    expect(refreshBalances).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(readBalance).toHaveLastReturnedWith("0x0"));
+    expect(screen.queryByText("Delivered on Sepolia")).toBeNull();
+    view.unmount();
+    actualOutput = amount;
+    await mount();
+    await screen.findByText(/review_required/);
+    expect(screen.queryByText("Delivered on Sepolia")).toBeNull();
+    expect(sign).toHaveBeenCalledOnce();
+  },
+);
 
 it("offers new terms after status confirms that the refused reservation expired", async () => {
   submitConflict = true;
@@ -798,8 +833,19 @@ it.each([{ user_op_hash: null }, { tx_hash: padHex("0x01") }])(
     fireEvent.click(accept());
     await screen.findByText(/review_required/);
     expect(screen.queryByText("Review new terms")).toBeNull();
+    expect(refreshBalances).toHaveBeenCalledTimes(evidence.tx_hash ? 1 : 0);
   },
 );
+
+it("refreshes balances and stops for review when a reservation already has a source transaction", async () => {
+  lost = true;
+  withdrawStatus = "reserved";
+  statusOverride = { tx_hash: padHex("0x01") };
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  expect(refreshBalances).toHaveBeenCalledOnce();
+});
 
 it("follows a conflicting submit through delivery without another signature", async () => {
   submitConflict = true;

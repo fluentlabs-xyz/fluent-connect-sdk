@@ -331,7 +331,9 @@ The widget needs Web Locks to coordinate confirmation and signing across tabs on
 same origin. Without Web Locks, ordinary pricing and reimbursement remain available.
 Before submission the widget saves the operation ID, hash, principal and status in
 local storage. It needs writable storage to submit. Reopen Withdraw in the same App
-and browser with the same account to resume a pending operation.
+and browser with the same account to resume a pending operation. If storage fills after
+submission, the page keeps the latest status in memory while the saved record remains
+unchanged. A reload resumes status checks from that record.
 
 After handing over the signature, a timeout or HTTP 409 triggers status checks only.
 The quote deadline cannot revoke a Kernel signature. The simulator claims a reservation
@@ -339,7 +341,9 @@ as pending before execution and can expire only an unclaimed reservation. To off
 new Review after expiry, the widget requires a matching operation ID and hash from
 the status endpoint, with no source transaction, message or output. Expiry after a
 pending or confirmed status stops the flow for review, as does a source amount mismatch.
-Source confirmation and Sepolia delivery are separate. Live execution would require
+The widget refreshes balances when the service reports a source transaction for the
+operation, even if the amount requires review. Source confirmation and Sepolia delivery
+are separate. Live execution would require
 independent verification that a released reservation cannot be executed later.
 
 To run the mocked Review from a built checkout, use

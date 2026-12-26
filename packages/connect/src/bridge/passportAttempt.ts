@@ -25,6 +25,7 @@ const marker = z.object({
   user_op_hash: hash,
   amount: atomic,
   status,
+  hasSourceTransaction: z.boolean().optional(),
 });
 type Attempt = z.infer<typeof marker>;
 
@@ -56,19 +57,30 @@ function subscribe(update: () => void) {
   };
 }
 
+// A larger status record may exceed quota after the reservation was saved. Keep the
+// observed result in this page only for as long as that exact stored marker survives.
+const unsaved = new Map<string, { stored: string; updated: string }>();
+
 function read(key: string) {
-  return readStoredValue(resolveLocalStorage(), key);
+  const stored = readStoredValue(resolveLocalStorage(), key);
+  const update = unsaved.get(key);
+  return update && update.stored === stored ? update.updated : stored;
 }
 
 function save(key: string, attempt?: Attempt) {
   const storage = resolveLocalStorage();
-  const written = attempt
-    ? writeStoredValue(
-        storage,
-        key,
-        JSON.stringify({ ...attempt, amount: attempt.amount.toString() }),
-      )
-    : removeStoredValue(storage, key);
+  let written: boolean;
+  if (attempt) {
+    const updated = JSON.stringify({ ...attempt, amount: attempt.amount.toString() });
+    writeStoredValue(storage, key, updated);
+    const stored = readStoredValue(storage, key);
+    written = stored === updated;
+    if (!written && stored && parse(stored)?.operation_id === attempt.operation_id)
+      unsaved.set(key, { stored, updated });
+  } else {
+    written = removeStoredValue(storage, key);
+  }
+  if (written) unsaved.delete(key);
   window.dispatchEvent(new Event("passport-withdrawal"));
   return written;
 }
@@ -90,7 +102,10 @@ function reconcile(key: string, response: unknown, source: "submit" | "status") 
   if (!attempt || terminal(attempt.status) || !parsed.success) return;
   const next = parsed.data;
   if (next.operation_id !== attempt.operation_id) return;
+  // The Kernel can spend ETH even if the gateway pays a different amount on Sepolia.
+  if (next.tx_hash) attempt.hasSourceTransaction = true;
   const hasMessage = next.message_hash !== null || next.actual_output_atomic !== null;
+  const invalidReservation = next.status === "reserved" && (next.tx_hash !== null || hasMessage);
   const invalidExpiry =
     next.status === "expired" &&
     (attempt.status !== "reserved" || !next.user_op_hash || next.tx_hash !== null || hasMessage);
@@ -106,7 +121,7 @@ function reconcile(key: string, response: unknown, source: "submit" | "status") 
       !next.message_hash ||
       !next.user_op_hash ||
       next.actual_output_atomic === null);
-  if (mismatch || missingEvidence || invalidExpiry || invalidFailure) {
+  if (mismatch || missingEvidence || invalidReservation || invalidExpiry || invalidFailure) {
     save(key, { ...attempt, status: "review_required" });
     return;
   }

@@ -228,7 +228,10 @@ export function usePassportExecution({
     awaitingRoute: !!signer && !!sender && (!recipient || fee === undefined),
     quote,
     fundingUnavailable: shown?.mode === "standard" && shown.fundingUnavailable,
-    sourceConfirmed: status === "source_confirmed" || status === "delivered",
+    balanceChangeId:
+      attempt?.hasSourceTransaction || status === "source_confirmed" || status === "delivered"
+        ? attempt?.operation_id
+        : undefined,
     busy,
     loading: !!operation && !shown,
     handles: !!operation && shown?.mode !== "legacy",
