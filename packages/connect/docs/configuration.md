@@ -187,7 +187,7 @@ find it; what it does is in [experimental.md](experimental.md):
 - `sponsorshipUrl`: [experimental.md](experimental.md#sponsorshipurl)
 - `orderDepositUrl`: [experimental.md](experimental.md#orderdepositurl)
 - `privyClientId`, which is required unless `sessionKeys` is on: [experimental.md](experimental.md#privyclientid)
-- `sessionKeys`, `redirectUri` and `walletLoginUrl`: [experimental.md](experimental.md#sessionkeys)
+- `sessionKeys`, `redirectUri`, `walletLoginUrl` and `consentAtLogin`: [experimental.md](experimental.md#sessionkeys)
 
 ### Removed options
 

@@ -379,6 +379,7 @@ export function FluentWidget(props: FluentWidgetProps) {
             chainId: getFluentChainForNetwork(resolvedConfig.network).id,
             redirectUri: resolvedConfig.sessionKeys.redirectUri,
             walletLoginUrl: resolvedConfig.sessionKeys.walletLoginUrl,
+            consentAtLogin: resolvedConfig.sessionKeys.consentAtLogin,
           }
         : null,
     [resolvedConfig],

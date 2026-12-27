@@ -573,6 +573,18 @@ export type FluentWidgetConfig = {
    */
   sessionKeys?: boolean;
   /**
+   * With `sessionKeys` on, offers the person the wallet's consent right after each Wallet login:
+   * once the login has come back to the App page and no Session grant ready for the chain is kept
+   * for the new session key, the widget shows a notice whose button opens the consent window.
+   * Defaults to `false`, when consent is asked at the first covered Batch operation instead. It
+   * has no effect with `sessionKeys` off, where a value that is not a boolean is still refused
+   * with `invalid_option`.
+   *
+   * @experimental May change or be removed in a minor release: the session key login is a
+   * 0.9.x opt-in on testnet.
+   */
+  consentAtLogin?: boolean;
+  /**
    * The absolute HTTPS URL, without a query or a fragment, the wallet returns the person to
    * after a Wallet login, exactly as it is registered for the App; required with `sessionKeys`.
    * `http:` is accepted only on `localhost`, `127.0.0.1` and `[::1]`, for local development.
@@ -728,6 +740,8 @@ export type ResolvedFluentSessionKeys = {
   redirectUri: string;
   /** `FluentWidgetConfig.walletLoginUrl`, trimmed. */
   walletLoginUrl: string;
+  /** `FluentWidgetConfig.consentAtLogin`, `false` when unset. */
+  consentAtLogin: boolean;
 };
 
 export type ResolvedFluentWidgetConfig = {
@@ -843,6 +857,14 @@ function resolveSessionKeys(
   config: FluentWidgetConfig,
   network: FluentWidgetNetwork,
 ): ResolvedFluentSessionKeys | null {
+  const consentAtLogin: unknown = config.consentAtLogin;
+  if (consentAtLogin !== undefined && typeof consentAtLogin !== "boolean") {
+    throw new FluentWidgetConfigError(
+      "invalid_option",
+      `FluentWidgetConfig.consentAtLogin ${describeRejectedValue(consentAtLogin)} is not a ` +
+        "boolean. Pass true to offer consent after each Wallet login, or leave it unset.",
+    );
+  }
   const enabled: unknown = config.sessionKeys;
   if (enabled === undefined || enabled === false) return null;
   if (enabled !== true) {
@@ -864,6 +886,7 @@ function resolveSessionKeys(
     walletLoginUrl: resolveSessionKeysUrl(config.walletLoginUrl, "walletLoginUrl", {
       allowQuery: true,
     }),
+    consentAtLogin: consentAtLogin === true,
   };
 }
 

@@ -31,7 +31,11 @@ import {
   type SessionExecutionContext,
   type SessionExecutionEnvironment,
 } from "../../core/sessionExecution";
-import { fetchSessionGrant, readSessionGrant } from "../../core/sessionGrant";
+import {
+  fetchSessionGrant,
+  readSessionGrant,
+  subscribeSessionGrant,
+} from "../../core/sessionGrant";
 import {
   fetchAppSessionMetadata,
   isSessionGrantReadyForChain,
@@ -50,6 +54,7 @@ import {
   completeWalletLogin,
   endAppSession,
   ensureSessionKey,
+  type FluentOpenedSession,
   getAppAuthToken,
   keepRecoveredSessionGrant,
   readAppCredentials,
@@ -80,6 +85,8 @@ export type SessionKeySettings = {
   chainId: number;
   redirectUri: string;
   walletLoginUrl: string;
+  /** Whether a completed Wallet login is followed by a notice that offers consent. */
+  consentAtLogin: boolean;
 };
 
 /** A Batch operation of the App account, and where it runs. */
@@ -338,7 +345,8 @@ function offerOpenInBrowser() {
  * Returns the App's session under the session key opt-in, or `null` when `settings` is `null`.
  * On mount it completes a Wallet login callback the URL carries for this App, or restores the
  * stored session of the App on its chain and keeps its session key usable; afterwards it follows
- * the session as this page and the origin's other tabs change it.
+ * the session as this page and the origin's other tabs change it. With `consentAtLogin`, a
+ * completed callback is followed by a notice whose button asks for consent.
  */
 export function useSessionKeyAuthState(settings: SessionKeySettings | null): SessionKeyAuth | null {
   const appId = settings?.appId;
@@ -347,6 +355,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   const chainId = settings?.chainId ?? 0;
   const redirectUri = settings?.redirectUri ?? "";
   const walletLoginUrl = settings?.walletLoginUrl ?? "";
+  const consentAtLogin = settings?.consentAtLogin ?? false;
   const [snapshot, setSnapshot] = useState<{ appId?: string; restored: boolean }>({
     restored: false,
   });
@@ -368,6 +377,24 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   const openReviews = useRef(new Set<() => void>());
   /** The session consent may be asked for now; a call or an answer of another one is dropped. */
   const activeScope = useRef<ScopeGeneration | null>(null);
+  /**
+   * The settings the mount effect last ran for. Strict mode runs it twice with the same ones and
+   * keeps this object; only a change of the settings replaces it.
+   */
+  const mountRun = useRef({ key: "" });
+  /**
+   * The Wallet login this page load completed, until its consent notice is offered or dropped.
+   * State, so that a completion settling after its effect run was cleaned up still renders.
+   */
+  const [completedLogin, setCompletedLogin] = useState<
+    ({ appId: string; chainId: number } & FluentOpenedSession) | null
+  >(null);
+  /** The notice that offers consent after a Wallet login, while it is shown. */
+  const loginNotice = useRef<string | null>(null);
+  const closeLoginNotice = useCallback(() => {
+    if (loginNotice.current) toast.close(loginNotice.current);
+    loginNotice.current = null;
+  }, []);
 
   useEffect(() => {
     if (!appId) return;
@@ -379,6 +406,9 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       setPubkey(credentials?.pubkey.toLowerCase());
     };
     const unsubscribe = subscribeAppCredentials(appId, chainId, sync);
+    const key = `${appId}:${chainId}:${publicApiUrl}:${redirectUri}`;
+    if (mountRun.current.key !== key) mountRun.current = { key };
+    const run = mountRun.current;
     void (async () => {
       let expired = false;
       try {
@@ -388,7 +418,12 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           // Shown as a toast too: the connect dialog is closed when the tab comes back.
           setLoginError(LOGIN_EXPIRED);
           toast.add({ type: "error", title: LOGIN_EXPIRED });
-        } else if (callback) await completeWalletLogin({ appId, chainId, publicApiUrl, callback });
+        } else if (callback) {
+          const opened = await completeWalletLogin({ appId, chainId, publicApiUrl, callback });
+          // Not `live`: strict mode re-runs this effect and only the first run reads the callback.
+          // Settings changed meanwhile, even back to these, leave this login unoffered.
+          if (mountRun.current === run) setCompletedLogin({ appId, chainId, ...opened });
+        }
         // An expired callback still leaves the stored session to restore, so its key is repaired.
         if (callback === "expired" || !callback) {
           if (readAppCredentials(appId, chainId)) await ensureSessionKey(appId, chainId);
@@ -465,8 +500,9 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     consent.current = null;
     if (blockedNotice.current) toast.close(blockedNotice.current);
     blockedNotice.current = null;
+    closeLoginNotice();
     for (const end of [...openReviews.current]) end();
-  }, []);
+  }, [closeLoginNotice]);
   useEffect(() => {
     const generation = activeScope.current;
     // A key this hook's own consent put in place has already moved the generation to it.
@@ -745,6 +781,8 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           throw failure ?? consentError(outcome);
         })
         .finally(() => {
+          // Kept, refused, closed or blocked, a consent has answered what the notice offered.
+          closeLoginNotice();
           // A newer request is not this one's to clear.
           if (consent.current?.request === opened) consent.current = null;
           // A key no grant was kept for is discarded; the current key and grant stay as they were.
@@ -791,6 +829,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     refusal,
     stillCurrent,
     readyGrant,
+    closeLoginNotice,
   ]);
 
   /**
@@ -967,6 +1006,68 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       .then(sessionContext(generation, epoch, () => true))
       .then(() => {});
   }, [appId, chainId, connected, awaitConsent, sessionContext]);
+
+  // Offered once per completed Wallet login, when its session's rules are read and the browser
+  // keeps the key: the button opens the consent window, which a browser blocks outside a click.
+  useEffect(() => {
+    if (!consentAtLogin) closeLoginNotice();
+    const login = completedLogin;
+    if (!login) return;
+    if (
+      !consentAtLogin ||
+      login.appId !== appId ||
+      login.chainId !== chainId ||
+      sessionEpoch(login.appId, login.chainId) !== login.epoch ||
+      (connected && !sameHex(login.account, connected)) ||
+      (pubkey && pubkey !== login.pubkey)
+    ) {
+      setCompletedLogin(null);
+      return;
+    }
+    if (!consentScope || !pubkey || durable !== true || !activeRules) return;
+    setCompletedLogin(null);
+    // Each login brings a new session key, which a grant reaches only through recovery or consent.
+    if (readyGrant(pubkey)) return;
+    loginNotice.current = toast.add({
+      type: "info",
+      title: "Choose what this App can do without asking",
+      description:
+        "Pick the permissions in your wallet. Anything you leave out asks you each time.",
+      timeout: 0,
+      actionProps: {
+        children: "Choose permissions",
+        onClick: () => {
+          closeLoginNotice();
+          // Called before any await, so the consent window opens inside this click.
+          requestConsent().catch((error: unknown) =>
+            debugWarn("[fluent widget] the consent after the Wallet login ended", error),
+          );
+        },
+      },
+    });
+  }, [
+    completedLogin,
+    consentAtLogin,
+    appId,
+    chainId,
+    connected,
+    consentScope,
+    pubkey,
+    durable,
+    activeRules,
+    readyGrant,
+    requestConsent,
+    closeLoginNotice,
+  ]);
+
+  // A grant kept for the key, by recovery or consent in this page or another tab, answers the
+  // notice: a grant write changes no credentials, so nothing else re-renders for it.
+  useEffect(() => {
+    if (!appId || !connected || !pubkey) return;
+    return subscribeSessionGrant(appId, connected, chainId, () => {
+      if (readyGrant(pubkey)) closeLoginNotice();
+    });
+  }, [appId, chainId, connected, pubkey, readyGrant, closeLoginNotice]);
 
   const execute = useCallback(
     ({ encodedCalls, isCurrent, confirmation, signal, ...environment }: SessionKeyOperation) => {

@@ -17,6 +17,7 @@ import {
   type FluentExecuteResult,
   type FluentWidgetAccount,
   type FluentWidgetGasPayment,
+  normalizeSigningMode,
 } from "../batchOperation";
 import { createFluentSignApi, type FluentSignatureReview } from "../signRequest";
 import { sendCallsViaExternalWallet } from "../sendCallsViaExternalWallet";
@@ -287,7 +288,11 @@ export function useWidgetExecution(params: {
             const signal = options?.signal;
             return executeAppOperation({
               encodedCalls,
-              confirmation: options?.confirmation ?? "silent",
+              // Only an omitted mode is silent: a JavaScript host's unknown one gets the Review.
+              confirmation:
+                options?.confirmation === undefined
+                  ? "silent"
+                  : normalizeSigningMode(options.confirmation),
               chain,
               sponsorshipUrl,
               isCurrent: () => shownAccount.current === shown && !signal?.aborted,

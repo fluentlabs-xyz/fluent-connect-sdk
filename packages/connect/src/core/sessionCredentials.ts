@@ -440,8 +440,11 @@ async function cleanUpAfterRenewal(params: {
   }
 }
 
+/** The session a Wallet login opened: its account, its session key and the epoch it started. */
+export type FluentOpenedSession = { account: `0x${string}`; pubkey: string; epoch: string };
+
 /** Login completions in flight on this page, by code: two widget instances redeem once. */
-const completions = new Map<string, Promise<void>>();
+const completions = new Map<string, Promise<FluentOpenedSession>>();
 
 /**
  * Redeems a consumed Wallet login callback and opens the App's session on `chainId`: the Service
@@ -451,7 +454,8 @@ const completions = new Map<string, Promise<void>>();
  * one code share one redemption.
  *
  * A callback whose attempt started before the App's session last ended, by a logout in any tab,
- * redeems nothing. A redemption answered after a logout or another completed login opens nothing,
+ * redeems nothing. It resolves with the session it opened, which another tab may have replaced
+ * since. A redemption answered after a logout or another completed login opens nothing,
  * and the refresh credential it returned is revoked: one on this page always, one in another tab
  * once this page's `localStorage` shows it. When `localStorage` does not keep the new credentials,
  * the login opens nothing either and ends the session it would have replaced; both Service
@@ -466,7 +470,7 @@ export function completeWalletLogin(params: {
   chainId: number;
   publicApiUrl: string;
   callback: FluentWalletLoginCallback;
-}): Promise<void> {
+}): Promise<FluentOpenedSession> {
   const { appId, chainId, publicApiUrl, callback } = params;
   const running = completions.get(callback.code);
   if (running) return running;
@@ -495,7 +499,7 @@ export function completeWalletLogin(params: {
     // Typed by a cast so the assignment inside the lock is not narrowed away.
     let replaced = null as FluentAppCredentials | null;
     try {
-      await withLock(`fluent:session-key:${appId}:${chainId}`, async () => {
+      return await withLock(`fluent:session-key:${appId}:${chainId}`, async () => {
         if (sessionEpoch(appId, chainId) !== epoch) throw overtaken();
         const stored = await loadSessionKey(pending);
         const key = stored
@@ -527,6 +531,11 @@ export function completeWalletLogin(params: {
         }
         // The replaced session's key is gone, so a Session grant kept for it is of no use.
         if (replaced) forgetKnownSessionGrant(appId, replaced.account, chainId);
+        return {
+          account: redeemed.account,
+          pubkey: key.pubkey.toLowerCase(),
+          epoch: sessionEpoch(appId, chainId),
+        };
       });
     } catch (error) {
       await revokeAbandoned(publicApiUrl, redeemed.refreshToken);
