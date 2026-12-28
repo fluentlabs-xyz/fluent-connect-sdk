@@ -349,6 +349,12 @@ The service decides the other limits, and the SDK sends the five as answered. An
 leaves one out, gives one wider than its field or names another paymaster than the grant's is
 refused. The fee per gas is the chain's own gas price.
 
+When the service itself refuses the operation with `session_gas_limit_exceeded`, the SDK does the
+same: that one call goes to [the Wallet Review](#the-wallet-review) and the Session grant is kept.
+The SDK never asks Sponsorship for that operation again on its own; the App's next call is tried
+with the session key as usual, so a call that fits is sent and one that does not goes to the Review
+again.
+
 ## Execution refusals
 
 Each refusal rejects `execute()` with a `FluentAuthError`, and nothing is sent afterwards:
@@ -460,9 +466,9 @@ click, before any `await`:
 
 - `execute({ confirmation: "prompt" })`, with or without a grant;
 - an `execute()` with a call outside the App's policy, or outside the kept grant;
-- an `execute()` whose gas the SDK finds above [the session ceiling](#session-gas), after its
-  Sponsorship request: that is after an `await`, so the browser usually blocks the window and the
-  notice below opens it;
+- an `execute()` whose gas the SDK finds above [the session ceiling](#session-gas), or that the
+  service refuses with `session_gas_limit_exceeded`, after its Sponsorship request: that is after
+  an `await`, so the browser usually blocks the window and the notice below opens it;
 - `signMessage()` and `signTypedData()`.
 
 A Gas token, `sponsorship: "never"` and `userOperationGas` keep rejecting with `consent_required`:
