@@ -175,6 +175,11 @@ export type SessionKeyAuth = {
  */
 export const WALLET_LOGIN_STORAGE_TIMEOUT_MS = 10_000;
 
+/** The delay before the App's policy is read again after a read with no answer; it doubles. */
+export const SESSION_POLICY_RETRY_DELAY_MS = 3_000;
+/** The longest delay between two reads of the App's policy after reads with no answer. */
+const SESSION_POLICY_RETRY_MAX_DELAY_MS = 60_000;
+
 /** Settles as `step` does, or rejects once `WALLET_LOGIN_STORAGE_TIMEOUT_MS` has passed. */
 async function withinStorageTimeout<T>(step: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -468,19 +473,31 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   const connected = restored ? account : undefined;
 
   // The App's policy, read once its account is connected, decides which calls ask for consent.
+  // The account cannot open a consent without it, so a read with no answer is tried again.
   useEffect(() => {
     if (!appId || !connected) return;
     let live = true;
-    void fetchAppSessionMetadata({ publicApiUrl, appId, chainId }).then((metadata) => {
-      if (live)
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const read = (delay: number) => {
+      void fetchAppSessionMetadata({ publicApiUrl, appId, chainId }).then((metadata) => {
+        if (!live) return;
         setRules({
           key: rulesKey,
           rules: readActiveSessionRules(metadata, appId, chainId),
           revision: readActiveRevision(metadata, appId, chainId),
         });
-    });
+        if (metadata === null) {
+          retry = setTimeout(
+            () => read(Math.min(delay * 2, SESSION_POLICY_RETRY_MAX_DELAY_MS)),
+            delay,
+          );
+        }
+      });
+    };
+    read(SESSION_POLICY_RETRY_DELAY_MS);
     return () => {
       live = false;
+      clearTimeout(retry);
     };
   }, [appId, chainId, publicApiUrl, rulesKey, connected]);
   const activeRules = rules?.key === rulesKey ? rules.rules : null;

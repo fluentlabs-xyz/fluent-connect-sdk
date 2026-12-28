@@ -197,7 +197,8 @@ describes what execution does with a ready grant.
 and the App's policy read, with or without a grant, so an App that waits for it can send the first
 call, which opens the consent itself; `execute()` does not read it. It stays `false` while no
 consent can open: the App's metadata could not be read or has no active policy, or the browser
-cannot keep a session key.
+cannot keep a session key. Metadata that could not be read is read again, after 3 seconds and then
+at doubling intervals of up to a minute, so the account turns ready once the service answers.
 
 Execution with the session key is always silent and always paid by the App's Sponsorship:
 `execute()` and `execute({ confirmation: "silent" })` show no Review, whatever the widget's Quick
