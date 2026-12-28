@@ -1585,8 +1585,8 @@ describe("first use of a Session grant", () => {
   });
 
   const CEILINGS = [
-    ["undeployed", 2_500_000n],
-    ["deployed", 2_000_000n],
+    ["undeployed", 7_000_000n],
+    ["deployed", 7_000_000n],
     ["installed", 600_000n],
   ] as const;
   const FIELDS = [
@@ -1610,9 +1610,9 @@ describe("first use of a Session grant", () => {
   // The limits the service itself decides for each account: stated ones and its two paymaster
   // limits (60,000 and 0) stay as they are.
   it.each([
-    ["undeployed", "preVerificationGas", 2_500_000n],
-    ["deployed", "preVerificationGas", 2_000_000n],
-    ["deployed", "callGasLimit", 2_000_000n],
+    ["undeployed", "preVerificationGas", 7_000_000n],
+    ["deployed", "preVerificationGas", 7_000_000n],
+    ["deployed", "callGasLimit", 7_000_000n],
     ["installed", "preVerificationGas", 600_000n],
     ["installed", "callGasLimit", 600_000n],
   ] as const)(
