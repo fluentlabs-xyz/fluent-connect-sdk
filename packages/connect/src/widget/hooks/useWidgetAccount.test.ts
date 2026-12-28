@@ -379,6 +379,26 @@ describe("deriveWidgetAccount", () => {
   });
 });
 
+describe("deriveWidgetAccount with the session key opt-in", () => {
+  const APP = "0x3333333333333333333333333333333333333333" as const;
+
+  it("marks a restored App account ready to execute", () => {
+    const { widgetAccount } = derive({ sessionKeyAccount: { restored: true, address: APP } });
+    expect(widgetAccount).toMatchObject({
+      connected: true,
+      type: "smart",
+      address: APP,
+      executionReady: true,
+      executionStatus: "ready",
+    });
+  });
+
+  it("is not ready while the App's session is still being read", () => {
+    const { widgetAccount } = derive({ sessionKeyAccount: { restored: false } });
+    expect(widgetAccount.executionReady).toBe(false);
+  });
+});
+
 /**
  * The three renders a Fluent ID passes through when applying a
  * stored `quickSign: false` changes the `PrivyProvider` key: ready, the rebuilt

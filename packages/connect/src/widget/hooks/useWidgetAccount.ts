@@ -36,9 +36,9 @@ export type DeriveWidgetAccountInput = {
   walletUserPrivySession?: boolean;
   /**
    * The App's session under the session key opt-in, present only with it on: whether it has been
-   * restored, and its App account. It stands in for the Fluent ID: connected while it has an
-   * account, restoring until it is read, and never executing, since the App account's signatures
-   * need a consent this release does not ask for.
+   * restored, and its App account. It stands in for the Fluent ID: restoring until it is read,
+   * then connected and ready to execute while it has an account, with or without a Session grant.
+   * The App account's first covered Batch operation opens the wallet's consent itself.
    */
   sessionKeyAccount?: { restored: boolean; address?: Address };
 };
@@ -156,7 +156,7 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
   const externalReady = Boolean(externalIsAccount && wallet?.hasWalletClient);
   const type: FluentAccountType | undefined =
     fluentAccountReady || appAccountAddress ? "smart" : externalIsAccount ? "eoa" : undefined;
-  const executionReady = fluentAccountReady || externalReady;
+  const executionReady = fluentAccountReady || externalReady || Boolean(appAccountAddress);
   const connected = Boolean(externalIsAccount || executionReady || appAccountAddress);
 
   const widgetAccount: FluentWidgetAccount = {
