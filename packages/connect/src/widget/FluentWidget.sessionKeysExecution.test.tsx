@@ -2489,6 +2489,32 @@ describe("consent in the person's click", () => {
     expect(sentCalls(at(submitted(), 0))).toEqual(asSent([TRANSFER, DEPOSIT]));
   });
 
+  it("is ready to execute only once the App's policy is read, and its first click opens consent", async () => {
+    let answerPolicy = () => {};
+    const policy = new Promise<void>((done) => {
+      answerPolicy = done;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), ORIGIN);
+      if (url.pathname.endsWith(`/wallet/apps/${APP_ID}`)) await policy;
+      return fakeFetch(input, init);
+    });
+    keys.set(sessionKeySlot(APP_ID, CHAIN_ID), await sessionKeyRecord(ACCOUNT));
+    writeCredentials();
+    render(await widgetElement(configOf()));
+    await waitFor(() => expect(context?.widget.account.address).toBe(ACCOUNT));
+    await settle();
+    // A click now would find no policy to ask consent for, so nothing invites it.
+    expect(context?.widget.account).toMatchObject({ connected: true, executionReady: false });
+    answerPolicy();
+    await waitFor(() => expect(context?.widget.account.executionReady).toBe(true));
+    walletWindow("allow");
+    const run = execute();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    await expect(run).resolves.toBeDefined();
+    expect(submitted()).toHaveLength(1);
+  });
+
   it("executes under a ready grant with one send and no window", async () => {
     await openApp("installed");
     await executed();

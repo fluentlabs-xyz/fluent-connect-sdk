@@ -546,7 +546,11 @@ export function FluentWidgetContent({
     sessionSmartAccountAddress: session?.wallet?.smartAccountAddress,
     walletUserPrivySession,
     sessionKeyAccount: sessionKeyAuth
-      ? { restored: sessionKeyAuth.restored, address: sessionKeyAuth.account }
+      ? {
+          restored: sessionKeyAuth.restored,
+          address: sessionKeyAuth.account,
+          settling: sessionKeyAuth.settling,
+        }
       : undefined,
   });
   const walletConnected = Boolean(activeWallet?.connected);

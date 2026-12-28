@@ -193,9 +193,9 @@ before any estimate, Sponsorship request or signature, and a call outside the gr
 [the Wallet Review](#the-wallet-review)
 ([the testnet configuration](#the-testnet-configuration-for-consent)). The rest of this guide
 describes what execution does with a ready grant.
-`widget.account.executionReady` is `true` for the App account once the App's session is restored,
-with or without a grant, so an App that waits for it can send the first call, which opens the
-consent itself; `execute()` does not read it.
+`widget.account.executionReady` is `true` for the App account once the App's session is restored
+and the App's policy read, with or without a grant, so an App that waits for it can send the first
+call, which opens the consent itself; `execute()` does not read it.
 
 Execution with the session key is always silent and always paid by the App's Sponsorship:
 `execute()` and `execute({ confirmation: "silent" })` show no Review, whatever the widget's Quick

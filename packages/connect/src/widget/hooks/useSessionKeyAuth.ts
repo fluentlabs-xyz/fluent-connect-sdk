@@ -110,6 +110,12 @@ export type SessionKeyAuth = {
   restored: boolean;
   /** The App account of the session, while there is one. */
   account: `0x${string}` | undefined;
+  /**
+   * Whether the App's policy or the browser's storage probe has yet to answer for the App account.
+   * A covered call with no kept grant cannot open the consent until both have, so the account is
+   * not ready to execute meanwhile.
+   */
+  settling: boolean;
   /** Why the last Wallet login callback could not be completed, or `null`. */
   loginError: string | null;
   /**
@@ -479,6 +485,8 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   }, [appId, chainId, publicApiUrl, rulesKey, connected]);
   const activeRules = rules?.key === rulesKey ? rules.rules : null;
   const activeRevision = rules?.key === rulesKey ? rules.revision : null;
+  // The metadata request answers `null` on failure, so this ends once its answer has arrived.
+  const settling = Boolean(connected && (rules?.key !== rulesKey || durable === null));
 
   const walletOrigin = useMemo(() => {
     try {
@@ -1140,6 +1148,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         ? {
             restored,
             account: restored ? account : undefined,
+            settling,
             loginError,
             startLogin,
             getAuthToken,
@@ -1154,6 +1163,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       appId,
       restored,
       account,
+      settling,
       loginError,
       startLogin,
       getAuthToken,

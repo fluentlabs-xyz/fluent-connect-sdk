@@ -397,6 +397,18 @@ describe("deriveWidgetAccount with the session key opt-in", () => {
     const { widgetAccount } = derive({ sessionKeyAccount: { restored: false } });
     expect(widgetAccount.executionReady).toBe(false);
   });
+
+  it("connects the App account but is not ready while its policy is being read", () => {
+    const { widgetAccount } = derive({
+      sessionKeyAccount: { restored: true, address: APP, settling: true },
+    });
+    expect(widgetAccount).toMatchObject({
+      connected: true,
+      address: APP,
+      executionReady: false,
+      executionStatus: "unavailable",
+    });
+  });
 });
 
 /**
