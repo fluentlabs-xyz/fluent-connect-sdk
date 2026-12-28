@@ -398,9 +398,9 @@ describe("deriveWidgetAccount with the session key opt-in", () => {
     expect(widgetAccount.executionReady).toBe(false);
   });
 
-  it("connects the App account but is not ready while its policy is being read", () => {
+  it("connects the App account but is not ready while it cannot open a consent", () => {
     const { widgetAccount } = derive({
-      sessionKeyAccount: { restored: true, address: APP, settling: true },
+      sessionKeyAccount: { restored: true, address: APP, consentUnavailable: true },
     });
     expect(widgetAccount).toMatchObject({
       connected: true,

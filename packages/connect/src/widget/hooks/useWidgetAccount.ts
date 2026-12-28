@@ -36,13 +36,14 @@ export type DeriveWidgetAccountInput = {
   walletUserPrivySession?: boolean;
   /**
    * The App's session under the session key opt-in, present only with it on: whether it has been
-   * restored, its App account, and whether the App's policy or the browser's storage probe has yet
-   * to answer for that account (`settling`, defaults to `false`). It stands in for the Fluent ID:
-   * restoring until it is read, connected while it has an account, and ready to execute once it is
-   * no longer settling, with or without a Session grant. The App account's first covered Batch
+   * restored, its App account, and whether that account cannot open a consent yet
+   * (`consentUnavailable`, defaults to `false`): the App's policy is not read or has no active
+   * rules, or the browser has not shown that it keeps a session key. It stands in for the Fluent
+   * ID: restoring until it is read, connected while it has an account, and ready to execute once a
+   * consent can open, with or without a Session grant. The App account's first covered Batch
    * operation opens the wallet's consent itself.
    */
-  sessionKeyAccount?: { restored: boolean; address?: Address; settling?: boolean };
+  sessionKeyAccount?: { restored: boolean; address?: Address; consentUnavailable?: boolean };
 };
 
 export type DerivedWidgetAccount = {
@@ -159,7 +160,9 @@ export function deriveWidgetAccount(input: DeriveWidgetAccountInput): DerivedWid
   const type: FluentAccountType | undefined =
     fluentAccountReady || appAccountAddress ? "smart" : externalIsAccount ? "eoa" : undefined;
   const executionReady = Boolean(
-    fluentAccountReady || externalReady || (appAccountAddress && !sessionKeyAccount?.settling),
+    fluentAccountReady ||
+      externalReady ||
+      (appAccountAddress && !sessionKeyAccount?.consentUnavailable),
   );
   const connected = Boolean(externalIsAccount || executionReady || appAccountAddress);
 
@@ -309,7 +312,7 @@ export function useWidgetAccount(input: DeriveWidgetAccountInput): DerivedWidget
   const sessionKeyOn = input.sessionKeyAccount !== undefined;
   const sessionKeyRestored = input.sessionKeyAccount?.restored ?? false;
   const sessionKeyAddress = input.sessionKeyAccount?.address;
-  const sessionKeySettling = input.sessionKeyAccount?.settling ?? false;
+  const sessionKeyConsentUnavailable = input.sessionKeyAccount?.consentUnavailable ?? false;
   const {
     smartAccountReady,
     smartAccountAddress,
@@ -339,7 +342,7 @@ export function useWidgetAccount(input: DeriveWidgetAccountInput): DerivedWidget
           ? {
               restored: sessionKeyRestored,
               address: sessionKeyAddress,
-              settling: sessionKeySettling,
+              consentUnavailable: sessionKeyConsentUnavailable,
             }
           : undefined,
       }),
@@ -347,7 +350,7 @@ export function useWidgetAccount(input: DeriveWidgetAccountInput): DerivedWidget
       sessionKeyOn,
       sessionKeyRestored,
       sessionKeyAddress,
-      sessionKeySettling,
+      sessionKeyConsentUnavailable,
       smartAccountReady,
       smartAccountAddress,
       error,

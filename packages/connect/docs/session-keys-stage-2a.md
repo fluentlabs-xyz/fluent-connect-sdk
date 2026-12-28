@@ -195,7 +195,9 @@ before any estimate, Sponsorship request or signature, and a call outside the gr
 describes what execution does with a ready grant.
 `widget.account.executionReady` is `true` for the App account once the App's session is restored
 and the App's policy read, with or without a grant, so an App that waits for it can send the first
-call, which opens the consent itself; `execute()` does not read it.
+call, which opens the consent itself; `execute()` does not read it. It stays `false` while no
+consent can open: the App's metadata could not be read or has no active policy, or the browser
+cannot keep a session key.
 
 Execution with the session key is always silent and always paid by the App's Sponsorship:
 `execute()` and `execute({ confirmation: "silent" })` show no Review, whatever the widget's Quick

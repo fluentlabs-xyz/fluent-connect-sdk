@@ -549,7 +549,7 @@ export function FluentWidgetContent({
       ? {
           restored: sessionKeyAuth.restored,
           address: sessionKeyAuth.account,
-          settling: sessionKeyAuth.settling,
+          consentUnavailable: sessionKeyAuth.consentUnavailable,
         }
       : undefined,
   });

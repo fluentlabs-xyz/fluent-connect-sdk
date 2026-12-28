@@ -2515,6 +2515,18 @@ describe("consent in the person's click", () => {
     expect(submitted()).toHaveLength(1);
   });
 
+  it("is not ready to execute when the App's policy cannot be read", async () => {
+    world.outage = (request) =>
+      request.path.endsWith(`/wallet/apps/${APP_ID}`) ? "no_response" : null;
+    await openApp("installed", null);
+    // No consent could open: a click would be refused without a window.
+    expect(context?.widget.account).toMatchObject({
+      connected: true,
+      executionReady: false,
+      executionStatus: "unavailable",
+    });
+  });
+
   it("executes under a ready grant with one send and no window", async () => {
     await openApp("installed");
     await executed();
