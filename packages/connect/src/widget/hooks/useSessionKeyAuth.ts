@@ -110,6 +110,12 @@ export type SessionKeyAuth = {
   restored: boolean;
   /** The App account of the session, while there is one. */
   account: `0x${string}` | undefined;
+  /**
+   * Whether a covered call with no kept grant cannot open the consent for the App account: the
+   * App's policy is not read yet, could not be read or has no active rules, or the browser has not
+   * shown that it keeps a session key. The account is not ready to execute meanwhile.
+   */
+  consentUnavailable: boolean;
   /** Why the last Wallet login callback could not be completed, or `null`. */
   loginError: string | null;
   /**
@@ -168,6 +174,11 @@ export type SessionKeyAuth = {
  * connect modal shows.
  */
 export const WALLET_LOGIN_STORAGE_TIMEOUT_MS = 10_000;
+
+/** The delay before the App's policy is read again after a read with no answer; it doubles. */
+export const SESSION_POLICY_RETRY_DELAY_MS = 3_000;
+/** The longest delay between two reads of the App's policy after reads with no answer. */
+const SESSION_POLICY_RETRY_MAX_DELAY_MS = 60_000;
 
 /** Settles as `step` does, or rejects once `WALLET_LOGIN_STORAGE_TIMEOUT_MS` has passed. */
 async function withinStorageTimeout<T>(step: Promise<T>): Promise<T> {
@@ -462,23 +473,37 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   const connected = restored ? account : undefined;
 
   // The App's policy, read once its account is connected, decides which calls ask for consent.
+  // The account cannot open a consent without it, so a read with no answer is tried again.
   useEffect(() => {
     if (!appId || !connected) return;
     let live = true;
-    void fetchAppSessionMetadata({ publicApiUrl, appId, chainId }).then((metadata) => {
-      if (live)
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const read = (delay: number) => {
+      void fetchAppSessionMetadata({ publicApiUrl, appId, chainId }).then((metadata) => {
+        if (!live) return;
         setRules({
           key: rulesKey,
           rules: readActiveSessionRules(metadata, appId, chainId),
           revision: readActiveRevision(metadata, appId, chainId),
         });
-    });
+        if (metadata === null) {
+          retry = setTimeout(
+            () => read(Math.min(delay * 2, SESSION_POLICY_RETRY_MAX_DELAY_MS)),
+            delay,
+          );
+        }
+      });
+    };
+    read(SESSION_POLICY_RETRY_DELAY_MS);
     return () => {
       live = false;
+      clearTimeout(retry);
     };
   }, [appId, chainId, publicApiUrl, rulesKey, connected]);
   const activeRules = rules?.key === rulesKey ? rules.rules : null;
   const activeRevision = rules?.key === rulesKey ? rules.revision : null;
+  // What `awaitConsent` needs before it can open a window.
+  const consentUnavailable = Boolean(connected && (activeRules === null || durable !== true));
 
   const walletOrigin = useMemo(() => {
     try {
@@ -1140,6 +1165,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         ? {
             restored,
             account: restored ? account : undefined,
+            consentUnavailable,
             loginError,
             startLogin,
             getAuthToken,
@@ -1154,6 +1180,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       appId,
       restored,
       account,
+      consentUnavailable,
       loginError,
       startLogin,
       getAuthToken,

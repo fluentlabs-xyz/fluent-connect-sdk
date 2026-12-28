@@ -68,6 +68,7 @@ import { sessionGrantStorageKey } from "../core/sessionGrantCleanup";
 import { buildSessionPermission, type SessionGrant } from "../core/sessionGrantPolicy";
 import { sessionKeySlot } from "../core/sessionKeyStore";
 import { FLUENT_WALLET_LOGIN_ATTEMPT_TTL_MS, prepareWalletLogin } from "../core/sessionLogin";
+import { SESSION_POLICY_RETRY_DELAY_MS } from "./hooks/useSessionKeyAuth";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -2487,6 +2488,80 @@ describe("consent in the person's click", () => {
       sponsored: true,
     });
     expect(sentCalls(at(submitted(), 0))).toEqual(asSent([TRANSFER, DEPOSIT]));
+  });
+
+  it("is ready to execute only once the App's policy is read, and its first click opens consent", async () => {
+    let answerPolicy = () => {};
+    const policy = new Promise<void>((done) => {
+      answerPolicy = done;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), ORIGIN);
+      if (url.pathname.endsWith(`/wallet/apps/${APP_ID}`)) await policy;
+      return fakeFetch(input, init);
+    });
+    keys.set(sessionKeySlot(APP_ID, CHAIN_ID), await sessionKeyRecord(ACCOUNT));
+    writeCredentials();
+    render(await widgetElement(configOf()));
+    await waitFor(() => expect(context?.widget.account.address).toBe(ACCOUNT));
+    await settle();
+    // A click now would find no policy to ask consent for, so nothing invites it.
+    expect(context?.widget.account).toMatchObject({ connected: true, executionReady: false });
+    answerPolicy();
+    await waitFor(() => expect(context?.widget.account.executionReady).toBe(true));
+    walletWindow("allow");
+    const run = execute();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    await expect(run).resolves.toBeDefined();
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it("is not ready to execute when the App's policy cannot be read", async () => {
+    world.outage = (request) =>
+      request.path.endsWith(`/wallet/apps/${APP_ID}`) ? "no_response" : null;
+    await openApp("installed", null);
+    // No consent could open: a click would be refused without a window.
+    expect(context?.widget.account).toMatchObject({
+      connected: true,
+      executionReady: false,
+      executionStatus: "unavailable",
+    });
+  });
+
+  it("turns ready without a reload once the App's policy is read on a retry", async () => {
+    let down = true;
+    world.outage = (request) =>
+      down && request.path.endsWith(`/wallet/apps/${APP_ID}`) ? "no_response" : null;
+    let fail = () => {};
+    const held = new Promise<void>((done) => {
+      fail = done;
+    });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), ORIGIN);
+      if (down && url.pathname.endsWith(`/wallet/apps/${APP_ID}`)) await held;
+      return fakeFetch(input, init);
+    });
+    keys.set(sessionKeySlot(APP_ID, CHAIN_ID), await sessionKeyRecord(ACCOUNT));
+    writeCredentials();
+    render(await widgetElement(configOf()));
+    await waitFor(() => expect(context?.widget.account.address).toBe(ACCOUNT));
+    await settle();
+    // The first read fails once the clock is fake, so its retry waits on that clock.
+    fakeClock("Date", "setTimeout", "clearTimeout");
+    try {
+      fail();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(context?.widget.account.executionReady).toBe(false);
+      down = false;
+      await act(() => vi.advanceTimersByTimeAsync(SESSION_POLICY_RETRY_DELAY_MS));
+    } finally {
+      fakeClock("Date");
+    }
+    await waitFor(() => expect(context?.widget.account.executionReady).toBe(true));
+    const reads = requestsAt("service").filter(({ path }) =>
+      path.endsWith(`/wallet/apps/${APP_ID}`),
+    );
+    expect(reads).toHaveLength(2);
   });
 
   it("executes under a ready grant with one send and no window", async () => {

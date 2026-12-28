@@ -562,10 +562,12 @@ export type FluentWidgetConfig = {
    * Turns on the Wallet login with a session key in place of Direct login: X, Google and email
    * send the person to `walletLoginUrl` and back to `redirectUri`, the App holds its own Service
    * session, and a non-extractable session key is kept in the browser's IndexedDB. Testnet only;
-   * defaults to `false`. With it on, the login client option is not read. The App account executes
-   * a covered Batch operation only with a Session grant ready for the chain. Signatures, and a
-   * Batch operation whose kept grant is not ready, reject with `FluentAuthError`
-   * `consent_required`, or `unsupported_host` in a browser that cannot keep the key. See
+   * defaults to `false`. With it on, the login client option is not read. Once the App's session
+   * is restored and the App's policy read, the App account is ready to execute (`executionReady`
+   * is `true`) with or without a Session grant: its first covered Batch operation opens the
+   * wallet's consent, and it sends under the grant once given. Signatures, and a Batch operation whose kept grant is not ready,
+   * reject with `FluentAuthError` `consent_required`, or `unsupported_host` in a browser that
+   * cannot keep the key. See
    * [session-keys-stage-2a.md](session-keys-stage-2a.md).
    *
    * @experimental May change or be removed in a minor release: the session key login is a
