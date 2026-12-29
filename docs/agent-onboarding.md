@@ -27,7 +27,7 @@ My goal: <describe your idea, or say which project folder to use and what to add
 Replace the last line with your goal, for example "I want people to sign in to my chess site" or
 "Add login to the app in this folder, and sponsor starting games and moves but not tournaments".
 
-## 2. Connect the dev Connect MCP
+## 2. Install the Fluent package, or connect the dev Connect MCP
 
 The agent configures your Organization and App through one remote MCP server:
 
@@ -36,8 +36,26 @@ https://dashboard.fluent-connect.dev.gblend.xyz/mcp
 ```
 
 It uses Streamable HTTP and signs you in with OAuth under your own Google account and your own
-Dashboard rights. No token or password goes through the chat. Before adding it, check that your
-client does not already list a server with this URL, so you do not create a second entry.
+Dashboard rights. No token or password goes through the chat.
+
+In Claude Code, Codex and Pi, install the Fluent package from this repository. It brings the
+skill and this server, named `fluent-connect-dev`, in one step:
+
+| Client | Install the package | Sign in | Then |
+| --- | --- | --- | --- |
+| Claude Code | `claude plugin marketplace add fluentlabs-xyz/fluent-connect-sdk`, then `claude plugin install fluent-connect@fluentlabs` | Run `/mcp` in the session, pick `fluent-connect-dev`, authenticate | Restart if its tools do not appear; resume with `claude --continue` |
+| Codex | `codex plugin marketplace add fluentlabs-xyz/fluent-connect-sdk`, then `codex plugin add fluent-connect@fluentlabs` | `codex mcp login fluent-connect-dev` | Restart Codex; resume with `codex resume --last` |
+| Pi | `pi install git:github.com/fluentlabs-xyz/fluent-connect-sdk` | Run `/mcp login fluent-connect-dev` in the session | Run `/reload` in the session |
+
+A server you already added as this guide says stays the one connection: Claude Code skips the
+package's server when one with the same URL is configured, and Codex and Pi keep a configured
+server named `fluent-connect-dev` in place of the package's. Codex and Pi keep a server you added
+under another name beside the package's, so `codex mcp list` or `/mcp` in Pi then shows the URL
+twice until you run the one command your agent gives you to remove your older entry. Installing
+the package again changes nothing.
+
+Without the package, add the server by hand. Before adding it, check that your client does not
+already list a server with this URL, so you do not create a second entry:
 
 | Client | Add the server | Sign in | Then |
 | --- | --- | --- | --- |
@@ -47,7 +65,7 @@ client does not already list a server with this URL, so you do not create a seco
 | claude.ai chat | Settings, Connectors, add a custom connector with the URL above | The connector's Connect button | Start a new chat, or continue in the same one |
 | Any other MCP client | A remote Streamable HTTP server with OAuth at the URL above | The client's own OAuth flow | Its own restart, if it needs one |
 
-`claude mcp list`, `codex mcp list` and `pi mcp list` show what is already configured.
+`claude mcp list`, `codex mcp list` and `/mcp` in a Pi session show what is already configured.
 
 **Permissions.** The server asks for scopes at sign-in:
 
@@ -65,6 +83,11 @@ again before it does anything, so nothing is created twice.
 **Chat without local files.** In claude.ai chat the agent can plan from a description or a pasted
 ABI and configure your App, but it cannot edit your project. It ends with the exact changes for
 you, or for a coding agent with access to the folder, to apply.
+
+**Large repositories.** In Claude Code the package also ships `scout`, an optional read-only
+subagent on a smaller model that searches a large repository when your agent hands it one search.
+Nothing starts it automatically, and it decides and writes nothing; your agent keeps the plan and
+every change.
 
 ## 3. What the agent follows
 

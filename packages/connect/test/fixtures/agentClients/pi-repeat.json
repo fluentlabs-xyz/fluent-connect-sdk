@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "docs": {
+      "url": "https://docs.example.com/mcp",
+      "exposure": "deferred"
+    },
+    "fluent-connect-dev": {
+      "url": "https://dashboard.fluent-connect.dev.gblend.xyz/mcp"
+    }
+  }
+}

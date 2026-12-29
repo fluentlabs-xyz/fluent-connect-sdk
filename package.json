@@ -1,7 +1,16 @@
 {
   "name": "fluent-sdk",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
+  "pi": {
+    "skills": [
+      "./skills"
+    ],
+    "extensions": [
+      "./pi/extension.js"
+    ]
+  },
   "scripts": {
     "build": "turbo run build",
     "test": "turbo run test",

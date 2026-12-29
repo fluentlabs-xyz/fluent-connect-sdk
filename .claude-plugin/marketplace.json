@@ -1,0 +1,15 @@
+{
+  "name": "fluentlabs",
+  "description": "Fluent's plugins for coding agents.",
+  "owner": {
+    "name": "Fluent Labs",
+    "url": "https://fluent.xyz"
+  },
+  "plugins": [
+    {
+      "name": "fluent-connect",
+      "source": "./",
+      "description": "Set up Fluent ID login and gas sponsorship on Fluent Testnet, dev environment only."
+    }
+  ]
+}

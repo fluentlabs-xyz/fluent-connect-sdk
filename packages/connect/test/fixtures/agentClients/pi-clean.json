@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "docs": {
+      "url": "https://docs.example.com/mcp",
+      "exposure": "deferred"
+    },
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "server-filesystem", "."]
+    }
+  }
+}

@@ -45,7 +45,8 @@
         // task already fixes. Vite sets import.meta.env.DEV from its own mode, not from the
         // environment. FLUENT_KERNEL_SIGNATURE_TEST and FLUENT_KERNEL_SIGNATURE_FORK_URL opt into
         // the fork test, which skips without them and runs through the test:kernel-signature
-        // script, not a turbo task.
+        // script, not a turbo task. FLUENT_AGENT_CLIENTS_TEST opts into the test against the real
+        // coding-agent CLIs, which runs through the test:agent-clients script.
         "noUndeclaredEnvVars": {
           "level": "on",
           "options": {
@@ -54,7 +55,8 @@
               "npm_lifecycle_event",
               "DEV",
               "FLUENT_KERNEL_SIGNATURE_TEST",
-              "FLUENT_KERNEL_SIGNATURE_FORK_URL"
+              "FLUENT_KERNEL_SIGNATURE_FORK_URL",
+              "FLUENT_AGENT_CLIENTS_TEST"
             ]
           }
         }
