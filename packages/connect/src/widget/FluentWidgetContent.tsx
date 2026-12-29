@@ -2076,15 +2076,16 @@ export function FluentWidgetContent({
   const userGoogleName = displayedPrivyUser?.google?.name || undefined;
   const telegram = displayedPrivyUser?.telegram;
   const userTelegram = useMemo(
-    () => telegram
-      ? {
-          id: telegram.telegramUserId,
-          handle: telegram.username ?? "",
-          firstName: telegram.firstName ?? "",
-          lastName: telegram.lastName ?? "",
-          avatarUrl: telegram.photoUrl ?? "",
-        }
-      : undefined,
+    () =>
+      telegram
+        ? {
+            id: telegram.telegramUserId,
+            handle: telegram.username ?? "",
+            firstName: telegram.firstName ?? "",
+            lastName: telegram.lastName ?? "",
+            avatarUrl: telegram.photoUrl ?? "",
+          }
+        : undefined,
     [telegram],
   );
 

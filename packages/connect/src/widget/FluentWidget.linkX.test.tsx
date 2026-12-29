@@ -149,13 +149,15 @@ const fixture = vi.hoisted(() => {
       twitterHandle: undefined as string | undefined,
       /** The name on the Google account: `user.google.name` in 2.25.0. */
       googleName: undefined as string | undefined,
-      telegram: undefined as {
-        telegramUserId: string;
-        username: string | null;
-        firstName: string | null;
-        lastName: string | null;
-        photoUrl: string | null;
-      } | undefined,
+      telegram: undefined as
+        | {
+            telegramUserId: string;
+            username: string | null;
+            firstName: string | null;
+            lastName: string | null;
+            photoUrl: string | null;
+          }
+        | undefined,
     },
     /** The callbacks `useLinkAccount` was last given, so a case can fire Privy's own onError. */
     linkAccountCallbacks: null as {
@@ -361,7 +363,7 @@ vi.mock("@privy-io/react-auth", async () => {
       },
       state: fixture.oauth,
     }),
-      useLoginWithPasskey: () => ({
+    useLoginWithPasskey: () => ({
       loginWithPasskey: async () => {
         fixture.journal.push("loginWithPasskey");
       },
@@ -1274,20 +1276,26 @@ describe("linkX(): a user who already has X", () => {
   });
 });
 
-describe("the Telegram profile of the displayed person", () => {
-  function TelegramFromHook() {
-    const { userTelegram } = useFluentWidget();
-    return <span data-testid="hook-telegram">{JSON.stringify(userTelegram) ?? "none"}</span>;
-  }
+function TelegramFromHook() {
+  const { userTelegram } = useFluentWidget();
+  return <span data-testid="hook-telegram">{JSON.stringify(userTelegram) ?? "none"}</span>;
+}
 
+describe("the Telegram profile of the displayed person", () => {
   it("exposes Telegram data in every render context and hides it during an account change", () => {
     seedSession();
     fixture.privy.telegram = {
-      telegramUserId: "123456789", username: "alice", firstName: "Alice",
-      lastName: null, photoUrl: "https://t.me/i/userpic/320/alice.jpg",
+      telegramUserId: "123456789",
+      username: "alice",
+      firstName: "Alice",
+      lastName: null,
+      photoUrl: "https://t.me/i/userpic/320/alice.jpg",
     };
     const widget = () => (
-      <FluentWidget config={CONFIG} mode="page" connectButton={false}
+      <FluentWidget
+        config={CONFIG}
+        mode="page"
+        connectButton={false}
         renderConnectButton={({ userTelegram }) => (
           <span data-testid="button-telegram">{JSON.stringify(userTelegram) ?? "none"}</span>
         )}
@@ -1300,8 +1308,13 @@ describe("the Telegram profile of the displayed person", () => {
       />
     );
     const view = render(widget());
-    const expected = JSON.stringify({ id: "123456789", handle: "alice", firstName: "Alice",
-      lastName: "", avatarUrl: "https://t.me/i/userpic/320/alice.jpg" });
+    const expected = JSON.stringify({
+      id: "123456789",
+      handle: "alice",
+      firstName: "Alice",
+      lastName: "",
+      avatarUrl: "https://t.me/i/userpic/320/alice.jpg",
+    });
     for (const id of ["hook-telegram", "page-telegram", "button-telegram"]) {
       expect(screen.getByTestId(id).textContent).toBe(expected);
     }

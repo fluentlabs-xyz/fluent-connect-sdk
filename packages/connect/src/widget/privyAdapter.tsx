@@ -29,7 +29,8 @@ export type FluentPrivyAdapter = Pick<
   | "useLoginWithOAuth"
   | "useLoginWithPasskey"
   | "useLinkWithPasskey"
-> & Partial<Pick<typeof web, "useLoginWithTelegram">>;
+> &
+  Partial<Pick<typeof web, "useLoginWithTelegram">>;
 
 const AdapterContext = createContext<FluentPrivyAdapter | null>(null);
 
@@ -114,10 +115,14 @@ const telegramUnavailable = {
   state: { status: "initial" as const },
 };
 
+const unavailableTelegramHook: typeof web.useLoginWithTelegram = () => telegramUnavailable;
+
 export const useLoginWithTelegram: typeof web.useLoginWithTelegram = (...args) => {
   const adapter = useContext(AdapterContext);
-  if (adapter) return adapter.useLoginWithTelegram?.(...args) ?? telegramUnavailable;
-  return web.useLoginWithTelegram(...args);
+  const useTelegram = adapter
+    ? (adapter.useLoginWithTelegram ?? unavailableTelegramHook)
+    : web.useLoginWithTelegram;
+  return useTelegram(...args);
 };
 
 export const useLoginWithPasskey: typeof web.useLoginWithPasskey = (...args) => {

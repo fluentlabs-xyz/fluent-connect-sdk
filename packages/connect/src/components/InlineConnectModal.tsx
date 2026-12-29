@@ -582,8 +582,8 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       ? [
           walletLoginButton("x"),
           ...authMethods
-            .filter((method): method is "google" | "email" =>
-              method === "google" || method === "email",
+            .filter(
+              (method): method is "google" | "email" => method === "google" || method === "email",
             )
             .map((method) => walletLoginButton(method)),
         ]
@@ -936,7 +936,9 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
 }
 
 /** The headless hook belongs to the login runtime and is mounted only for Telegram Direct login. */
-function TelegramLoginSource({ source }: {
+function TelegramLoginSource({
+  source,
+}: {
   source: React.MutableRefObject<ReturnType<typeof useLoginWithTelegram>["login"] | null>;
 }) {
   const { login } = useLoginWithTelegram();
@@ -944,7 +946,9 @@ function TelegramLoginSource({ source }: {
   React.useEffect(() => {
     // StrictMode replays effects without another render, so setup restores the source too.
     source.current = login;
-    return () => { source.current = null; };
+    return () => {
+      source.current = null;
+    };
   }, [login, source]);
   return null;
 }
