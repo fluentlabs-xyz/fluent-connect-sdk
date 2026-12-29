@@ -1610,7 +1610,8 @@ export type FluentPrivyAdapter = Pick<
   | "useLoginWithOAuth"
   | "useLoginWithPasskey"
   | "useLinkWithPasskey"
-> & Partial<Pick<typeof web, "useLoginWithTelegram">>;
+> &
+  Partial<Pick<typeof web, "useLoginWithTelegram">>;
 ```
 
 ### `FluentExternalWalletState`
