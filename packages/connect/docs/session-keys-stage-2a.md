@@ -173,7 +173,10 @@ refresh credential, and rejects with `unsupported_host`.
 
 A `createBatchOp(...).execute()` of the App account executes with the session key when all of these
 hold, read again before each Sponsorship request, before the signature and before the operation is
-sent:
+sent. The App's metadata, its active policy revision and its `module_manifest`, is read once per
+operation, when it starts: a change made while the operation runs is seen by the next operation,
+and the service still refuses a grant of a revision it no longer takes on every Sponsorship
+request:
 
 - the App's session, its account and its Session key are the ones the operation started with;
 - a Session grant is kept for that key, is valid now and verifies as in [the Session

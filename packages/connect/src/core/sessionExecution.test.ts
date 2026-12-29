@@ -183,6 +183,11 @@ let world: {
   /** The chain's `eth_getLogs` requests, and whether it fails them. */
   logsAsked: number;
   logsFail: boolean;
+  /**
+   * Whether the chain's `eth_getLogs` and the bundler's `eth_getUserOperationReceipt` go
+   * unanswered until the transport gives up on them, as from a network that has gone quiet.
+   */
+  silent: boolean;
   /** Whether the chain included what was submitted, and whether its calls succeeded there. */
   included: "no" | "succeeded" | "reverted";
 };
@@ -205,6 +210,13 @@ async function fakeFetch(url: string | URL, init: RequestInit): Promise<Response
       status,
       headers: { "content-type": "application/json", "retry-after": "1" },
     });
+  // Settles as `fetch` does when the transport's deadline aborts the request: never answered.
+  const unanswered = () =>
+    new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener("abort", () =>
+        reject(new DOMException("The operation was aborted.", "AbortError")),
+      );
+    });
   switch (method) {
     case "eth_getCode":
       return answer(world.deployed ? "0x60" : "0x");
@@ -215,6 +227,7 @@ async function fakeFetch(url: string | URL, init: RequestInit): Promise<Response
     case "eth_getLogs": {
       world.logsAsked += 1;
       if (world.logsFail) return failure({ code: -32000, message: "query timeout" });
+      if (world.silent) return unanswered();
       const [userOpHash] = ((params[0] as { topics: Hex[] }).topics ?? []).slice(1);
       if (world.included === "no" || world.sent.length === 0 || !userOpHash) return answer([]);
       loggedHash = userOpHash;
@@ -259,6 +272,7 @@ async function fakeFetch(url: string | URL, init: RequestInit): Promise<Response
       throw new TypeError("Failed to fetch");
     case "eth_getUserOperationReceipt":
       world.receiptsAsked += 1;
+      if (world.silent) return unanswered();
       return answer(
         world.included !== "no" && world.sent.length > 0
           ? {
@@ -311,10 +325,12 @@ const execute = (current = held) =>
 
 /** Executes an operation whose submission nobody answers, until its inclusion window passes. */
 async function executeUnanswered() {
+  world.silent = true;
   const run = execute().catch((error: unknown) => error);
   const asked = world.logsAsked + world.receiptsAsked;
   await vi.waitFor(() => expect(world.logsAsked + world.receiptsAsked).toBeGreaterThan(asked));
   await vi.advanceTimersByTimeAsync(151_000);
+  world.silent = false;
   return run;
 }
 
@@ -361,6 +377,7 @@ beforeEach(async () => {
     receiptsAsked: 0,
     logsAsked: 0,
     logsFail: false,
+    silent: false,
     included: "no",
   };
   loggedHash = "0x";
@@ -687,6 +704,91 @@ describe("executeSessionCalls reading the account", () => {
       expect(order.indexOf(read)).toBeGreaterThan(order.indexOf("eth_getUserOperationReceipt"));
     }
     await throughDelays(first);
+  });
+
+  it("keeps the record a later operation wrote when an earlier one failed to read the gas price", async () => {
+    // Web Locks as browsers grant them: one holder per name, in request order.
+    const tails = new Map<string, Promise<unknown>>();
+    let holders = 0;
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: (name: string, work: () => Promise<unknown>) => {
+          const turn = (tails.get(name) ?? Promise.resolve()).then(() => {
+            holders += 1;
+            return work();
+          });
+          tails.set(
+            name,
+            turn.catch(() => {}),
+          );
+          return turn;
+        },
+      },
+    });
+    const recordName = `fluent:session-operation:v1:${GRANT.app_id}:${ACCOUNT.toLowerCase()}:${chain.id}`;
+    const sentHash = () =>
+      (JSON.parse(stored.get(recordName) ?? "{}") as { sent?: { hash: string } }).sent?.hash;
+    // A first operation is sent and not yet included: its record holds it.
+    const first = execute().catch((error: unknown) => error);
+    await vi.waitFor(() => expect(world.logsAsked).toBeGreaterThan(0));
+    const firstHash = sentHash();
+    expect(firstHash).toBeDefined();
+    // The chain used its nonce, so the next operation's hash differs.
+    world.sequence = 1n;
+    let releaseReceipt = () => {};
+    const heldReceipt = new Promise<void>((done) => {
+      releaseReceipt = done;
+    });
+    let receipts = 0;
+    let gasPrices = 0;
+    const answer = fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const read = readOf(init);
+      if (read === "eth_getUserOperationReceipt") {
+        receipts += 1;
+        // The second operation's wait for the first one's receipt is held.
+        if (receipts === 1) await heldReceipt;
+        world.included = "succeeded";
+        const response = answer(url, init);
+        world.included = "no";
+        return response;
+      }
+      if (read === "eth_gasPrice") {
+        gasPrices += 1;
+        if (gasPrices === 1) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: (JSON.parse(String(init.body)) as { id: number }).id,
+              error: { code: -32000, message: "gas price unavailable" },
+            }),
+          );
+        }
+      }
+      return answer(url, init);
+    });
+    const second = execute().catch((error: unknown) => error);
+    await vi.waitFor(() => expect(receipts).toBe(1));
+    const third = execute().catch((error: unknown) => error);
+    // A lock the second operation gave up early lets the third one in, and it goes on to record
+    // its submission while the second one's settlement is still pending.
+    for (let step = 0; step < 40 && holders < 3; step += 1) {
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    if (holders === 3) await vi.waitFor(() => expect(world.sent).toHaveLength(2));
+    releaseReceipt();
+    expect(await throughDelays(second)).toMatchObject({ code: "request_failed" });
+    await vi.waitFor(() => expect(world.sent).toHaveLength(2));
+    // Whatever the first operation's settlement wrote, the third one's submission is recorded.
+    const thirdHash = sentHash();
+    expect(thirdHash).toBeDefined();
+    expect(thirdHash).not.toBe(firstHash);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sentHash()).toBe(thirdHash);
+    // Neither operation is included: they end once their inclusion windows pass.
+    world.silent = true;
+    await vi.advanceTimersByTimeAsync(151_000);
+    await Promise.all([first, third]);
   });
 
   it("enables the permission on an account the grant deploys", async () => {

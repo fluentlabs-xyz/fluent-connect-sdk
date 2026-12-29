@@ -860,10 +860,12 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   /**
    * Builds the `current` of `executeSessionCalls`: all an operation of the session may act with,
    * read at one moment, while the session `generation` and `epoch` name is current and `wanted`
-   * holds; otherwise it rejects with `consent_required`. The App's metadata is read once per built
-   * context, on its first call, so one operation asks the service for it once; the service still
-   * checks the grant's revision on every Sponsorship request. The App's active revision it reads is
-   * kept for the next consent, which a grant of another revision then asks for.
+   * holds; otherwise it rejects with `consent_required`. The session, the key and the grant are read
+   * again on every call; the App's metadata, its active revision and module manifest, is read once
+   * per built context, on its first call, so one operation asks the service for it once, and the
+   * service still checks the grant's revision on every Sponsorship request. The App's active
+   * revision that first call reads is kept for the next consent, which a grant of another revision
+   * then asks for.
    */
   const sessionContext = useCallback(
     (generation: ScopeGeneration | null, epoch: string, wanted: () => boolean) => {
@@ -874,10 +876,13 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         if (!appId || !connected || !pubkey) throw consentRequired();
         const heldGrant = () =>
           readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() });
+        const reads = metadataRead === undefined;
         metadataRead ??= fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
         const metadata = await metadataRead;
         const revision = readActiveRevision(metadata, appId, chainId);
-        if (metadata !== null && stillCurrent(generation, epoch)) {
+        // Published by the call that read it only: a later call of a long operation would put
+        // back a revision another operation has since replaced.
+        if (reads && metadata !== null && stillCurrent(generation, epoch)) {
           setRules((known) =>
             known?.key === rulesKey && known.revision !== revision
               ? { key: rulesKey, rules: readActiveSessionRules(metadata, appId, chainId), revision }

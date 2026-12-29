@@ -3771,6 +3771,27 @@ describe("the App's metadata during a session key operation", () => {
     expect(second()).toBe(1);
   });
 
+  it("keeps the revision a later operation read while an earlier one asks again", async () => {
+    await openApp("installed");
+    world.sponsorship = [
+      { body: { error: { code: -32000, message: "call gas estimate unavailable" } } },
+    ];
+    let next: Promise<Refusal> | undefined;
+    world.onRequest = ({ endpoint }) => {
+      if (next || endpoint !== "sponsorship") return;
+      // The App activates revision 2 while the first operation waits to ask again.
+      world.metadata.policy_revision.revision = 2;
+      next = refusalOf(execute([DEPOSIT]));
+    };
+    await throughRetries(() => executed());
+    expect(await next).toMatchObject({ name: "FluentAuthError", code: "consent_required" });
+    expect(submitted()).toHaveLength(1);
+    // The grant is of revision 1, so the next covered call asks for consent to revision 2.
+    walletWindow("refuse");
+    await refusalOf(execute());
+    expect(window.open).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects an operation whose metadata read fails, asking no Sponsorship", async () => {
     await openApp("installed");
     world.outage = (request) =>

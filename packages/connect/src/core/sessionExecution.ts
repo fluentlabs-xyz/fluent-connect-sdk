@@ -311,28 +311,25 @@ async function submit(
       ],
     });
 
-  // The account's state is read only once the last operation is settled: an Enable still being
-  // included changes its code, its permission and its nonce. The gas price and the block the
-  // inclusion wait starts from depend on neither, and the anchor precedes the broadcast.
-  const [{ record, deployed, enables, nonce }, gasPrice, anchorBlockNumber] = await Promise.all([
-    reconcile(key, readRecord(key, permissionId), account, { chainClient, bundler }).then(
-      async (record) => {
-        // Asked together for the common case, a deployed account with the permission installed.
-        const [code, installed, usingNonce] = await Promise.all([
-          chainClient.getCode({ address: account }),
-          settled(permissionInstalled(chainClient, account, permissionId)),
-          settled(readNonce("0x00", record.nonceKey)),
-        ]);
-        const deployed = code !== undefined;
-        // A failed read rejects: taken for "not installed" it would send a second Enable.
-        const enables = !deployed || !installed();
-        const nonce = enables ? await readNonce("0x01", record.nonceKey) : usingNonce();
-        return { record, deployed, enables, nonce };
-      },
-    ),
+  // Settled first and alone: an Enable still being included changes the account's code, its
+  // permission and its nonce, and every write `reconcile` makes to the record happens in the lock.
+  const record = await reconcile(key, readRecord(key, permissionId), account, {
+    chainClient,
+    bundler,
+  });
+  // Asked together for the common case, a deployed account with the permission installed. The
+  // anchor precedes the broadcast.
+  const [code, installed, usingNonce, gasPrice, anchorBlockNumber] = await Promise.all([
+    chainClient.getCode({ address: account }),
+    settled(permissionInstalled(chainClient, account, permissionId)),
+    settled(readNonce("0x00", record.nonceKey)),
     chainClient.getGasPrice(),
     readFluentInclusionAnchor(chainClient),
   ]);
+  const deployed = code !== undefined;
+  // A failed read rejects: taken for "not installed" it would send a second Enable.
+  const enables = !deployed || !installed();
+  const nonce = enables ? await readNonce("0x01", record.nonceKey) : usingNonce();
   if (!deployed && grant.init_code === "0x") {
     throw new FluentAuthError(
       "consent_required",
