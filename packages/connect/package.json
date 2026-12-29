@@ -67,6 +67,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.lock.json && tsc --noEmit -p tsconfig.docs.json",
     "test": "vitest run",
     "test:session-keys-browser": "node test/browser/sessionKeys.runner.mjs --group durable && node test/browser/sessionKeys.runner.mjs --group isolation && node test/browser/sessionKeys.runner.mjs --group login && node test/browser/sessionKeys.runner.mjs --group credentials && node test/browser/sessionKeys.runner.mjs --group fail-closed && node test/browser/sessionKeys.runner.mjs --group matrix && node test/browser/sessionKeys.lifecycle.runner.mjs",
+    "test:agent-clients": "FLUENT_AGENT_CLIENTS_TEST=1 vitest run test/agentPackages.fork.test.ts",
     "test:kernel-signature": "FLUENT_KERNEL_SIGNATURE_TEST=1 vitest run src/widget/kernelSignature.fork.test.ts",
     "docs:api": "node --experimental-strip-types scripts/api-doc.ts",
     "clean": "rm -rf dist",

@@ -1,0 +1,7 @@
+model = "gpt-5"
+
+[mcp_servers.docs]
+url = "https://docs.example.com/mcp"
+
+[mcp_servers.existing-fluent]
+url = "https://dashboard.fluent-connect.dev.gblend.xyz/mcp"

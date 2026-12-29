@@ -64,6 +64,11 @@ too, the packed tarball and an external App using it in Chromium; a change to
 - `packages/connect-sdk` and `packages/registry` are private and bundled into it. A package
   reaches another by its package name, never through its `src` path.
 - `apps/*` are demos: they import packages, and no package imports a demo.
+- `skills/fluent-connect-sdk/` is the setup skill coding agents follow. The repository root is
+  also its package for Claude Code (`.claude-plugin/`, with the scout in `agents/`), Codex
+  (`.codex-plugin/`, `.agents/plugins/`) and Pi (the `pi` key of `package.json`, `pi/`). Each
+  manifest's version, and the root `package.json` version, equal the skill's `metadata.version`;
+  `packages/connect/test/agentPackages.test.ts` checks them.
 - `config/*.env` holds non-secret demo config, loaded by `scripts/with-config.mjs`.
 - `docs/adr/` holds the decisions, `docs/standards/` the coding rules the next section points to.
 - `scripts/release/` holds the release helper that `.github/workflows/release.yml` runs, and its
@@ -101,6 +106,9 @@ Each line below names the one file to read before writing that kind of change:
 - `packages/connect/src/widget/kernelSignature.fork.test.ts` is skipped unless
   `FLUENT_KERNEL_SIGNATURE_TEST=1` is set; the `test:kernel-signature` script of
   `packages/connect` sets it.
+- `packages/connect/test/agentPackages.fork.test.ts` installs the coding-agent package into the
+  real `claude`, `codex` and `pi` and is skipped unless `FLUENT_AGENT_CLIENTS_TEST=1` is set; the
+  `test:agent-clients` script of `packages/connect` sets it.
 
 ## Commits and pull requests
 
