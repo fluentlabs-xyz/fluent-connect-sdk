@@ -73,6 +73,28 @@ port of 127.0.0.1; nothing builds or installs in the checkout, and the run fails
 the Review. Its steps are in `e2e/steps/presentation/`, and `bddgen` writes its specs into
 `.cache/features-gen-presentation/`, outside `.features-gen/`, so neither config runs the other's.
 
+## The published SDK
+
+`e2e/features/published/published-sdk.feature` drives projects that install the published
+`@fluent.xyz/connect` from npm, at the version `skills/fluent-connect-sdk/references/wallet-login.md`
+pins: a React + Vite starter with Wallet login, an existing Vite project and an existing Next.js
+App Router project that gained it, and a Vite project that keeps its Direct login.
+`playwright.published.config.ts` runs it, and `test:e2e` runs it last:
+
+```bash
+pnpm --filter app-e2e-harness exec bddgen -c playwright.published.config.ts
+pnpm --filter app-e2e-harness exec playwright test -c playwright.published.config.ts
+```
+
+Its global setup is `packages/connect/test/publishedSdkHarness.ts`. It copies
+`packages/connect/test/fixtures/published-sdk`, a pnpm workspace with its own lockfile, into the OS
+temp directory, installs it frozen and builds each project there; nothing installs in the checkout.
+A scenario starts the servers it needs on free loopback ports and stops them after it, and the
+scenarios run on one worker because they share that copy. The service and the wallet login page
+are the `Service` and `Wallet` fakes of `packages/connect/test/browser/sessionKeys.runner.mjs`, so
+its steps in `e2e/steps/published/` carry their own fixture instead of `e2e/fixtures.ts`. A new
+pin changes the projects' `package.json` files and their lockfile together.
+
 ## Opening it by hand
 
 `pnpm --filter app-e2e-harness dev` serves it on http://localhost:5190. Without Playwright's
