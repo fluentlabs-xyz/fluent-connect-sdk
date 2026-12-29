@@ -100,8 +100,8 @@ describe("HANDOFF", () => {
 
 const APPROVED_ADR =
   "The SDK previously integrated work on `devel` and published every merge into `main`, " +
-  "coupling the branch switch to npm publication. Use `main` as the only active long-lived " +
-  "branch, kept releasable by required CI, and publish explicitly selected immutable revisions " +
+  "coupling the branch switch to npm publication. Use `main` as the trunk, kept releasable by " +
+  "required CI, and publish explicitly selected immutable revisions " +
   "independently of subsequent merges. This replaces freezing development or maintaining " +
   "release branches during validation with validating and approving a fixed commit, so main " +
   "can advance without changing the release candidate.";

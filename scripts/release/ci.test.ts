@@ -1,5 +1,6 @@
 /**
- * CI runs the release-safe verification commands on pull requests and pushes to main.
+ * CI runs the release-safe verification commands on pull requests into main or a milestone
+ * branch and on pushes to main.
  *
  * Fakes: the registry, Git tags and Releases, and deployment approvals (`test/fakes.ts`).
  */
@@ -12,6 +13,10 @@ import { REPO_ROOT, runEvent, type WorkflowEvent } from "./test/workflow.ts";
 const events: Array<[string, WorkflowEvent]> = [
   ["pull request", { name: "pull_request", ref: "refs/heads/main", sha: A }],
   ["push", { name: "push", ref: "refs/heads/main", sha: A }],
+  [
+    "pull request into a milestone branch",
+    { name: "pull_request", ref: "refs/heads/milestone/session-keys", sha: A },
+  ],
 ];
 
 const required = [
