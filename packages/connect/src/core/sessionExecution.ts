@@ -27,7 +27,7 @@ import {
   WaitForUserOperationReceiptTimeoutError,
 } from "viem/account-abstraction";
 
-import { FluentAuthError, readSessionRefusal } from "./authToken";
+import { FluentAuthError, isSlowEstimateRefusal, readSessionRefusal } from "./authToken";
 import {
   readStoredValue,
   removeStoredValue,
@@ -48,6 +48,10 @@ import { buildSessionPermission, type SessionGrant, sessionRulesCover } from "./
 import type { FluentSessionKey } from "./sessionKeyStore";
 import { SESSION_SIGNATURE_STUB, signSessionUserOperation } from "./sessionUserOperation";
 import { quoteFluentChainFees } from "./userOperationFees";
+import {
+  readFluentInclusionAnchor,
+  waitForFluentUserOperationReceipt,
+} from "./userOperationReceipt";
 import {
   createFluentZeroDevRpcUrl,
   requestSessionSponsorship,
@@ -76,8 +80,9 @@ export type SessionCall = { to: Address; value: bigint; data: Hex };
  * signs it for, and 30 for the bundler and the chain to show it. Measured on this client alone.
  */
 const INCLUSION_WINDOW_MS = 150_000;
+/** How often `reconcile` asks the bundler for the receipt of the last operation sent. */
 const RECEIPT_POLL_MS = 1_000;
-/** A failed estimate of the service is worth asking again, this many times, this far apart. */
+/** A slow estimate of the service is worth asking again, this many times, this far apart. */
 const ESTIMATE_RETRIES = 2;
 const ESTIMATE_RETRY_DELAY_MS = 500;
 
@@ -214,11 +219,16 @@ export async function executeSessionCalls(params: {
     // Held until the submission only: the next operation reads the record and waits by itself.
     const sent = await (requireWebLocks().request(`${key}:${grant.permission_id}`, () =>
       submit(key, submission),
-    ) as unknown as Promise<{ hash: Hash; deadline: number }>);
+    ) as unknown as Promise<Submitted>);
     hash = sent.hash;
-    receipt = await bundler.waitForUserOperationReceipt({
+    // The EntryPoint's event on the chain's own RPC, and the bundler when the chain cannot be read.
+    receipt = await waitForFluentUserOperationReceipt({
+      bundlerClient: bundler,
+      chainClient,
       hash,
-      timeout: Math.max(sent.deadline - Date.now(), RECEIPT_POLL_MS),
+      entryPoint: entryPoint07Address,
+      anchorBlockNumber: sent.anchorBlockNumber,
+      receiptSource: "chain",
     });
   } catch (error) {
     if (error instanceof FluentAuthError) throw error;
@@ -258,23 +268,71 @@ type Submission = {
   bundler: BundlerClient;
 };
 
+/** A sent operation, and the block its inclusion is looked for from, absent when unreadable. */
+type Submitted = { hash: Hash; deadline: number; anchorBlockNumber: bigint | undefined };
+
+/**
+ * Returns a function that returns what `promise` resolved with or throws what it rejected with:
+ * a read made before it is known to be needed, whose failure counts only where it is used.
+ */
+const settled = <T>(promise: Promise<T>) =>
+  promise.then(
+    (value) => () => value,
+    (error: unknown) => (): T => {
+      throw error;
+    },
+  );
+
 /** Builds, sponsors, signs and sends one operation, with no other one of its permission running. */
 async function submit(
   key: string,
   { calls, current, environment, chainClient, bundler }: Submission,
-): Promise<{ hash: Hash; deadline: number }> {
+): Promise<Submitted> {
   const { chain, sponsorshipUrl } = environment;
   // Read again: the turn may have come only after an earlier operation was included.
   const { grant, operationGasCeiling } = await current();
   const { account, permission_id: permissionId, policy } = grant;
-  const record = await reconcile(key, readRecord(key, permissionId), account, {
-    chainClient,
-    bundler,
-  });
+  const readNonce = (mode: Hex, nonceKey: number) =>
+    chainClient.readContract({
+      abi: entryPoint07Abi,
+      address: entryPoint07Address,
+      functionName: "getNonce",
+      args: [
+        account,
+        // Kernel's 24 bytes: the mode, the validation type "permission", its id and our own key.
+        hexToBigInt(
+          concat([
+            mode,
+            "0x02",
+            pad(permissionId, { dir: "right", size: 20 }),
+            numberToHex(nonceKey, { size: 2 }),
+          ]),
+        ),
+      ],
+    });
 
-  // A failed read rejects: taken for "not installed" it would send a second Enable.
-  const deployed = (await chainClient.getCode({ address: account })) !== undefined;
-  const enables = !deployed || !(await permissionInstalled(chainClient, account, permissionId));
+  // The account's state is read only once the last operation is settled: an Enable still being
+  // included changes its code, its permission and its nonce. The gas price and the block the
+  // inclusion wait starts from depend on neither, and the anchor precedes the broadcast.
+  const [{ record, deployed, enables, nonce }, gasPrice, anchorBlockNumber] = await Promise.all([
+    reconcile(key, readRecord(key, permissionId), account, { chainClient, bundler }).then(
+      async (record) => {
+        // Asked together for the common case, a deployed account with the permission installed.
+        const [code, installed, usingNonce] = await Promise.all([
+          chainClient.getCode({ address: account }),
+          settled(permissionInstalled(chainClient, account, permissionId)),
+          settled(readNonce("0x00", record.nonceKey)),
+        ]);
+        const deployed = code !== undefined;
+        // A failed read rejects: taken for "not installed" it would send a second Enable.
+        const enables = !deployed || !installed();
+        const nonce = enables ? await readNonce("0x01", record.nonceKey) : usingNonce();
+        return { record, deployed, enables, nonce };
+      },
+    ),
+    chainClient.getGasPrice(),
+    readFluentInclusionAnchor(chainClient),
+  ]);
   if (!deployed && grant.init_code === "0x") {
     throw new FluentAuthError(
       "consent_required",
@@ -293,23 +351,6 @@ async function submit(
           enableData,
         });
 
-  const nonce = await chainClient.readContract({
-    abi: entryPoint07Abi,
-    address: entryPoint07Address,
-    functionName: "getNonce",
-    args: [
-      account,
-      // Kernel's 24 bytes: the mode, the validation type "permission", its id and our own key.
-      hexToBigInt(
-        concat([
-          enables ? "0x01" : "0x00",
-          "0x02",
-          pad(permissionId, { dir: "right", size: 20 }),
-          numberToHex(record.nonceKey, { size: 2 }),
-        ]),
-      ),
-    ],
-  });
   const unsigned = {
     sender: account,
     nonce,
@@ -317,7 +358,7 @@ async function submit(
       ? {}
       : { factory: slice(grant.init_code, 0, 20), factoryData: slice(grant.init_code, 20) }),
     callData: await encodeCallDataEpV07(calls),
-    ...quoteFluentChainFees(await chainClient.getGasPrice()),
+    ...quoteFluentChainFees(gasPrice),
     signature: await accountSignature(SESSION_SIGNATURE_STUB),
   };
 
@@ -373,7 +414,7 @@ async function submit(
     } catch (error) {
       const reason = readSessionRefusal(error);
       if (reason && GRANT_ENDED.has(reason)) forgetEndedGrant(grant, sessionKey);
-      if (reason !== "call gas estimate unavailable" || attempt >= ESTIMATE_RETRIES) {
+      if (!isSlowEstimateRefusal(error) || attempt >= ESTIMATE_RETRIES) {
         // A conflict is final even when the chain never used the nonce; any other refusal is not.
         if (reason !== "session_nonce_conflict") freeNonceKey();
         // The service's own gas ceiling, the same condition as the SDK's check after approval.
@@ -426,7 +467,7 @@ async function submit(
     }
     // No answer, or one that leaves it open: the bundler may hold it, and its receipt decides.
   }
-  return { hash, deadline };
+  return { hash, deadline, anchorBlockNumber };
 }
 
 const nextNonceKey = (nonceKey: number) => (nonceKey + 1) & 0xffff;

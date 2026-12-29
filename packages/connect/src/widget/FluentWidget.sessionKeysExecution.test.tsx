@@ -10,7 +10,8 @@
  *
  * Fakes, and nothing else:
  * - `fetch`: the widget chain's JSON-RPC and the ZeroDev bundler as `viem` 2.52.0 `http()` calls
- *   them, where a receipt exists only after a submission; fluent-connect-service at `9467e6d2`
+ *   them, where a receipt, and the EntryPoint's `UserOperationEvent` on the chain, exist only after
+ *   a submission; fluent-connect-service at `9467e6d2`
  *   (`docs/session-sponsorship.md`): the App metadata, the login code, the Session grant record
  *   and `POST /paymaster/{app_id}`;
  * - the clock, and the timers too while `throughRetries` runs an operation, so that no case waits
@@ -316,7 +317,7 @@ type World = {
   renewal: { status: number; body: unknown };
   /** A chain or bundler request that fails: without an answer, or with a JSON-RPC error. */
   outage: (request: Sent) => "no_response" | { code: number; message: string } | null;
-  /** While set, no receipt is answered until it resolves. */
+  /** While set, no receipt and no `UserOperationEvent` is answered until it resolves. */
   inclusion: Promise<void> | null;
   requests: Sent[];
   /** Operations the bundler took, by hash, whether or not its answer arrived. */
@@ -409,11 +410,23 @@ function chainCall({ to, data = "0x" }: { to?: string; data?: Hex }): Hex {
   return encodeAbiParameters([{ type: "uint256" }], [0n]);
 }
 
-function answerChain(id: unknown, method: string, params: unknown[]): Response {
+async function answerChain(id: unknown, method: string, params: unknown[]): Promise<Response> {
   if (method === "eth_chainId") return result(id, numberToHex(CHAIN_ID));
   if (method === "eth_gasPrice") return result(id, numberToHex(1_000_000_000n));
   if (method === "eth_blockNumber") return result(id, numberToHex(502n));
-  if (method === "eth_getLogs") return result(id, []);
+  if (method === "eth_getLogs") {
+    const [, hash] = (params[0] as { topics?: Hex[] }).topics ?? [];
+    const op = hash && world.accepted.get(hash);
+    if (!hash || !op) return result(id, []);
+    if (world.inclusion) await world.inclusion;
+    include(hash);
+    return result(id, operationReceipt(hash, op).logs);
+  }
+  if (method === "eth_getTransactionReceipt") {
+    const hash = [...world.included].at(-1);
+    const op = hash && world.accepted.get(hash);
+    return result(id, hash && op ? operationReceipt(hash, op).receipt : null);
+  }
   if (method === "eth_getCode") {
     const [address] = params as [string];
     const code = address.toLowerCase() !== ACCOUNT.toLowerCase() || world.deployed ? "0x60" : "0x";
@@ -915,12 +928,20 @@ function expectNothingSent() {
 }
 
 /** Each way the context an operation started in stops being the current one. */
+/** Changes of the session that a running operation finds before its next step. */
 const CHANGES: Array<[string, (view: ReturnType<typeof render>) => void]> = [
   ["the App session ends", () => window.localStorage.removeItem(CREDENTIALS)],
   ["the account changes", () => writeCredentials({ account: OTHER_ACCOUNT })],
   ["the session key changes", () => writeCredentials({ pubkey: `0x04${"12".repeat(64)}` })],
   ["the grant is dropped", () => window.localStorage.removeItem(GRANT_RECORD)],
   ["the grant expires", () => void vi.setSystemTime(VALID_UNTIL * 1000)],
+];
+
+/**
+ * Changes of the App's metadata, which an operation reads once: the next operation finds them,
+ * and the service still checks the grant's revision on every Sponsorship request.
+ */
+const METADATA_CHANGES: Array<[string, () => void]> = [
   ["the App moves to another chain", () => (world.metadata.chain_id = 1)],
   ["the policy revision changes", () => (world.metadata.policy_revision.revision = 2)],
   [
@@ -1429,6 +1450,25 @@ describe("sponsored session operation", () => {
     expectNothingSent();
   });
 
+  it.each(METADATA_CHANGES)(
+    "sends the running operation and drops the next one when %s",
+    async (_name, change) => {
+      await openApp("installed");
+      let changed = false;
+      world.onRequest = ({ method }) => {
+        if (changed || method !== "eth_estimateUserOperationGas") return;
+        changed = true;
+        change();
+      };
+      await executed();
+      expect(changed, "the operation was estimated").toBe(true);
+      const refusal = await refusalOf(execute([DEPOSIT]));
+      expect(refusal.name).toBe("FluentAuthError");
+      expect(sponsorRequests()).toHaveLength(1);
+      expect(submitted()).toHaveLength(1);
+    },
+  );
+
   it.each(CHANGES)("drops execution before signing when %s", async (_name, change) => {
     const view = await openApp("installed");
     let changed = false;
@@ -1472,10 +1512,9 @@ describe("first use of a Session grant", () => {
   }
   const enables = () => submitted().filter(isEnable);
   const receiptAsked = () =>
-    waitFor(
-      () => expect(requestsAt("bundler", "eth_getUserOperationReceipt").length).toBeGreaterThan(0),
-      { timeout: 10_000 },
-    );
+    waitFor(() => expect(requestsAt("chain", "eth_getLogs").length).toBeGreaterThan(0), {
+      timeout: 10_000,
+    });
 
   it("serializes concurrent operations until the permission is included", async () => {
     await openApp("deployed");
@@ -1900,6 +1939,41 @@ describe("refused session operation", () => {
     });
     expectNothingSent();
   });
+
+  const timedOut = (): SponsorAnswer => ({
+    status: 503,
+    headers: { "retry-after": "1" },
+    body: { error: { code: -32603, message: "call gas estimate timed out, retry" } },
+  });
+
+  it("retries an estimate that timed out at the service while the context is current", async () => {
+    await openApp("installed");
+    world.sponsorship = [timedOut(), timedOut()];
+    await throughRetries(() => executed());
+    expect(sponsorRequests()).toHaveLength(3);
+    expect(new Set(sponsorRequests().map(({ userOp }) => userOp.nonce)).size).toBe(1);
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it.each([
+    ["timed out at the service", timedOut, 503, -32603],
+    ["stays unavailable", () => literal("call gas estimate unavailable"), 200, -32000],
+  ])(
+    "tells the person the network was slow when an estimate %s",
+    async (_name, answer, status, rpcCode) => {
+      await openApp("installed");
+      world.sponsorship = Array.from({ length: 50 }, answer);
+      const refusal = await refusalOf(throughRetries(() => execute()));
+      expect(refusal).toMatchObject({
+        name: "FluentAuthError",
+        code: "request_failed",
+        message: "The network was slow to estimate the operation, so it was not sent. Try again.",
+        cause: { status, rpcCode },
+      });
+      expect(sponsorRequests()).toHaveLength(3);
+      expectNothingSent();
+    },
+  );
 
   it.each(["installed", "deployed"] as const)(
     "moves a terminal nonce conflict of an account that is %s to a fresh nonce key",
@@ -2908,6 +2982,27 @@ describe("consent in the person's click", () => {
     },
   );
 
+  it.each(METADATA_CHANGES)(
+    "sends a continued execution and drops the next one when %s",
+    async (_name, change) => {
+      await openApp("installed", null);
+      walletWindow("allow");
+      let changed = false;
+      world.onRequest = ({ method }) => {
+        if (changed || method !== "eth_estimateUserOperationGas") return;
+        changed = true;
+        change();
+      };
+      await executed();
+      expect(changed, "the operation was estimated").toBe(true);
+      expect(window.open).toHaveBeenCalledTimes(1);
+      const refusal = await refusalOf(execute([DEPOSIT]));
+      expect(refusal.name).toBe("FluentAuthError");
+      expect(sponsorRequests()).toHaveLength(1);
+      expect(submitted()).toHaveLength(1);
+    },
+  );
+
   it("sends the calls encoded when the operation was created", async () => {
     await openApp("installed");
     const input = { calls: [{ ...TRANSFER }] };
@@ -2960,7 +3055,7 @@ describe("consent in the person's click", () => {
     await openApp("installed", null);
     walletWindow("allow");
     world.outage = ({ method }) =>
-      method === "eth_getUserOperationReceipt" ? "no_response" : null;
+      method === "eth_getUserOperationReceipt" || method === "eth_getLogs" ? "no_response" : null;
     expect(await refusalOf(throughRetries(() => execute(), true))).toMatchObject({
       name: "FluentAuthError",
       code: "request_failed",
@@ -3629,5 +3724,64 @@ describe("a Session grant of some of the revision's permission groups", () => {
     await expect(execute(UNCHOSEN)).resolves.toEqual(REVIEWED_RESULT);
     expect(reviewRequests).toEqual([reviewRequestOf(UNCHOSEN)]);
     expectOnlyReviewed();
+  });
+});
+
+describe("the App's metadata during a session key operation", () => {
+  const metadataReads = (requests: readonly Sent[]) =>
+    requests.filter(({ path }) => path.endsWith(`/wallet/apps/${APP_ID}`)).length;
+  /** The App's metadata reads from the next request on to the submission of an operation. */
+  function readsUntilSent() {
+    const from = world.requests.length;
+    return () => {
+      const sent = world.requests.findIndex(
+        (request, index) => index >= from && request.method === "eth_sendUserOperation",
+      );
+      expect(sent).toBeGreaterThan(-1);
+      return metadataReads(world.requests.slice(from, sent));
+    };
+  }
+
+  it("reads the App's metadata once for an operation", async () => {
+    await openApp("installed");
+    const reads = readsUntilSent();
+    await executed();
+    expect(reads()).toBe(1);
+  });
+
+  it("reads the App's metadata once for an operation whose estimate is asked again twice", async () => {
+    await openApp("installed");
+    world.sponsorship = [
+      { body: { error: { code: -32000, message: "call gas estimate unavailable" } } },
+      { body: { error: { code: -32000, message: "call gas estimate unavailable" } } },
+    ];
+    const reads = readsUntilSent();
+    await throughRetries(() => executed());
+    expect(sponsorRequests()).toHaveLength(3);
+    expect(reads()).toBe(1);
+  });
+
+  it("reads the App's metadata again for the next operation", async () => {
+    await openApp("installed");
+    const first = readsUntilSent();
+    await executed();
+    expect(first()).toBe(1);
+    const second = readsUntilSent();
+    await executed([DEPOSIT]);
+    expect(second()).toBe(1);
+  });
+
+  it("rejects an operation whose metadata read fails, asking no Sponsorship", async () => {
+    await openApp("installed");
+    world.outage = (request) =>
+      request.path.endsWith(`/wallet/apps/${APP_ID}`) ? "no_response" : null;
+    const refusal = await refusalOf(execute());
+    expect(refusal).toMatchObject({
+      name: "FluentAuthError",
+      code: "request_failed",
+      message: "The App's configuration could not be read.",
+    });
+    expect(sponsorRequests()).toEqual([]);
+    expectNothingSent();
   });
 });

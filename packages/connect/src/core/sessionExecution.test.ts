@@ -3,14 +3,18 @@
  * answered, and the Session grant a refused Sponsorship request ends.
  *
  * Fakes, offline:
- * - `fetch`: the chain's JSON-RPC, the ZeroDev bundler as `viem@2.52.0` asks it, and
- *   `POST /paymaster/{app_id}` of fluent-connect-service at `9467e6d2`;
+ * - `fetch`: the chain's JSON-RPC, where the EntryPoint's `UserOperationEvent` of an included
+ *   operation is a log, the ZeroDev bundler as `viem@2.52.0` asks it, and
+ *   `POST /paymaster/{app_id}` of fluent-connect-service at `9467e6d2`, which answers a busy or
+ *   timed-out estimate with HTTP 503 and `-32603`;
  * - `localStorage` and Web Locks, which Node lacks;
  * - the clock and the timers, so that an inclusion window passes at once.
  */
 import {
   type Chain,
+  concat,
   encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionData,
   encodeFunctionResult,
   erc20Abi,
@@ -18,9 +22,12 @@ import {
   hexToBigInt,
   numberToHex,
   parseAbi,
+  parseAbiItem,
+  parseAbiParameters,
   slice,
   zeroAddress,
 } from "viem";
+import { entryPoint07Address } from "viem/account-abstraction";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FluentAuthError } from "./authToken";
@@ -105,7 +112,52 @@ const GAS = {
 };
 
 const TRANSACTION_HASH = `0x${"cd".repeat(32)}`;
+const BLOCK_HASH = `0x${"ef".repeat(32)}`;
 const REVERT_REASON = "0x08c379a0 at https://key:secret@bundler.test";
+const SLOW = "The network was slow to estimate the operation, so it was not sent. Try again.";
+
+const userOperationEvent = parseAbiItem(
+  "event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)",
+);
+
+/** The EntryPoint's `UserOperationEvent` of the included operation `userOpHash`. */
+const eventLog = (userOpHash: Hex) => ({
+  address: entryPoint07Address,
+  topics: encodeEventTopics({
+    abi: [userOperationEvent],
+    args: { userOpHash, sender: ACCOUNT, paymaster: PAYMASTER },
+  }),
+  data: encodeAbiParameters(parseAbiParameters("uint256, bool, uint256, uint256"), [
+    0n,
+    world.included === "succeeded",
+    1n,
+    1n,
+  ]),
+  blockNumber: "0x1f4",
+  blockHash: BLOCK_HASH,
+  transactionHash: TRANSACTION_HASH,
+  transactionIndex: "0x0",
+  logIndex: "0x0",
+  removed: false,
+});
+
+/** The transaction that included `userOpHash`, as `eth_getTransactionReceipt` answers it. */
+const transactionReceipt = (userOpHash: Hex) => ({
+  transactionHash: TRANSACTION_HASH,
+  transactionIndex: "0x0",
+  blockHash: BLOCK_HASH,
+  blockNumber: "0x1f4",
+  from: PAYMASTER,
+  to: entryPoint07Address,
+  status: "0x1",
+  type: "0x2",
+  contractAddress: null,
+  cumulativeGasUsed: "0x1",
+  gasUsed: "0x1",
+  effectiveGasPrice: "0x1",
+  logs: [eventLog(userOpHash)],
+  logsBloom: `0x${"00".repeat(256)}`,
+});
 
 /** What the chain, the bundler and the service hold in one case. */
 let world: {
@@ -117,15 +169,26 @@ let world: {
   rejection: { code: number; message: string } | null;
   /** The next EntryPoint sequence of every nonce key. */
   sequence: bigint;
+  /** Whether the App account has code, and whether Kernel holds the permission or cannot say. */
+  deployed: boolean;
+  installed: boolean | "unreadable";
+  /** How many of the next Sponsorship requests the service answers busy, with HTTP 503. */
+  busy: number;
   storageFull: boolean;
   estimates: Operation[];
   sponsored: Operation[];
   sent: Operation[];
+  /** The bundler's `eth_getUserOperationReceipt` requests. */
   receiptsAsked: number;
-  /** Whether the chain included the submission, where its calls reverted. */
-  reverted: boolean;
+  /** The chain's `eth_getLogs` requests, and whether it fails them. */
+  logsAsked: number;
+  logsFail: boolean;
+  /** Whether the chain included what was submitted, and whether its calls succeeded there. */
+  included: "no" | "succeeded" | "reverted";
 };
 let stored: Map<string, string>;
+/** The operation whose `UserOperationEvent` the chain last showed. */
+let loggedHash: Hex;
 
 async function fakeFetch(url: string | URL, init: RequestInit): Promise<Response> {
   const { id, method, params } = JSON.parse(String(init.body)) as {
@@ -137,18 +200,44 @@ async function fakeFetch(url: string | URL, init: RequestInit): Promise<Response
     new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), {
       headers: { "content-type": "application/json" },
     });
+  const failure = (error: { code: number; message: string }, status = 200) =>
+    new Response(JSON.stringify({ jsonrpc: "2.0", id, error }), {
+      status,
+      headers: { "content-type": "application/json", "retry-after": "1" },
+    });
   switch (method) {
     case "eth_getCode":
-      return answer("0x60");
+      return answer(world.deployed ? "0x60" : "0x");
     case "eth_gasPrice":
       return answer("0x3b9aca00");
+    case "eth_blockNumber":
+      return answer("0x1f4");
+    case "eth_getLogs": {
+      world.logsAsked += 1;
+      if (world.logsFail) return failure({ code: -32000, message: "query timeout" });
+      const [userOpHash] = ((params[0] as { topics: Hex[] }).topics ?? []).slice(1);
+      if (world.included === "no" || world.sent.length === 0 || !userOpHash) return answer([]);
+      loggedHash = userOpHash;
+      return answer([eventLog(userOpHash)]);
+    }
+    case "eth_getTransactionReceipt":
+      return answer(transactionReceipt(loggedHash));
     case "eth_call": {
       const { to, data } = params[0] as { to: string; data: Hex };
       if (to.toLowerCase() === ACCOUNT.toLowerCase()) {
+        // A call to an address with no code returns nothing, which does not decode.
+        if (!world.deployed) return answer("0x");
+        if (world.installed === "unreadable") {
+          return failure({ code: -32000, message: "execution reverted" });
+        }
         return answer(
           encodeFunctionResult({
             abi: accountAbi,
-            result: { permissionFlag: "0x0002", signer: WEBAUTHN_SIGNER, policyData: [] },
+            result: {
+              permissionFlag: "0x0002",
+              signer: world.installed ? WEBAUTHN_SIGNER : zeroAddress,
+              policyData: [],
+            },
           }),
         );
       }
@@ -171,21 +260,28 @@ async function fakeFetch(url: string | URL, init: RequestInit): Promise<Response
     case "eth_getUserOperationReceipt":
       world.receiptsAsked += 1;
       return answer(
-        world.reverted
+        world.included !== "no" && world.sent.length > 0
           ? {
               userOpHash: params[0],
-              success: false,
+              entryPoint: entryPoint07Address,
+              sender: ACCOUNT,
+              success: world.included === "succeeded",
               reason: REVERT_REASON,
+              paymaster: PAYMASTER,
               nonce: "0x0",
               actualGasCost: "0x1",
               actualGasUsed: "0x1",
               logs: [],
-              receipt: { transactionHash: TRANSACTION_HASH, status: "0x1", logs: [] },
+              receipt: transactionReceipt(params[0] as Hex),
             }
           : null,
       );
     case "zd_sponsorUserOperation": {
       world.sponsored.push((params[0] as { userOp: Operation }).userOp);
+      if (world.busy > 0) {
+        world.busy -= 1;
+        return failure({ code: -32603, message: "call gas estimate timed out, retry" }, 503);
+      }
       if (world.refusal !== null) {
         return new Response(JSON.stringify({ jsonrpc: "2.0", id, error: world.refusal }));
       }
@@ -216,11 +312,33 @@ const execute = (current = held) =>
 /** Executes an operation whose submission nobody answers, until its inclusion window passes. */
 async function executeUnanswered() {
   const run = execute().catch((error: unknown) => error);
-  const asked = world.receiptsAsked;
-  await vi.waitFor(() => expect(world.receiptsAsked).toBeGreaterThan(asked));
+  const asked = world.logsAsked + world.receiptsAsked;
+  await vi.waitFor(() => expect(world.logsAsked + world.receiptsAsked).toBeGreaterThan(asked));
   await vi.advanceTimersByTimeAsync(151_000);
   return run;
 }
+
+/** Runs `operation` to its end, moving the clock past each delay it waits through. */
+async function throughDelays<T>(operation: Promise<T>): Promise<T> {
+  let ended = false;
+  const run = operation.finally(() => {
+    ended = true;
+  });
+  run.catch(() => {});
+  while (!ended) await vi.advanceTimersByTimeAsync(100);
+  return run;
+}
+
+/** What each request asks for: its JSON-RPC method, or which contract read an `eth_call` is. */
+function readOf(init: RequestInit) {
+  const { method, params } = JSON.parse(String(init.body)) as { method: string; params: unknown[] };
+  if (method !== "eth_call") return method;
+  const { to } = params[0] as { to: string };
+  return to.toLowerCase() === ACCOUNT.toLowerCase() ? "permissionConfig" : "getNonce";
+}
+
+/** The nonce mode byte of an operation: `0x01` enables the permission, `0x00` uses it. */
+const nonceModeOf = (operation: Operation | undefined) => slice(nonceKeyOf(operation), 0, 1);
 
 /** The nonce key of a sponsored operation: Kernel's 24 bytes, the last two the App's own. */
 const nonceKeyOf = (operation: Operation | undefined) =>
@@ -233,13 +351,19 @@ beforeEach(async () => {
     approval: {},
     rejection: null,
     sequence: 0n,
+    deployed: true,
+    installed: true,
+    busy: 0,
     storageFull: false,
     estimates: [],
     sponsored: [],
     sent: [],
     receiptsAsked: 0,
-    reverted: false,
+    logsAsked: 0,
+    logsFail: false,
+    included: "no",
   };
+  loggedHash = "0x";
   stored = new Map();
   key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
     "sign",
@@ -283,7 +407,7 @@ describe("executeSessionCalls", () => {
   });
 
   it("rejects an operation that reverted with its transaction and not the bundler's words", async () => {
-    world.reverted = true;
+    world.included = "reverted";
     const error = await execute().catch((thrown: unknown) => thrown);
     expect(error).toMatchObject({
       name: "FluentAuthError",
@@ -466,5 +590,211 @@ describe("executeSessionCalls", () => {
     expect(world.sponsored).toHaveLength(3);
     expect(new Set(world.sponsored.map(nonceKeyOf)).size).toBe(1);
     expect([...stored.keys()].some((name) => name.startsWith("fluent:session-grant:"))).toBe(true);
+  });
+});
+
+describe("executeSessionCalls waiting for inclusion", () => {
+  it("resolves from the EntryPoint's event on the chain, asking the bundler for no receipt", async () => {
+    world.included = "succeeded";
+    const result = await execute();
+    expect(result).toMatchObject({
+      hash: TRANSACTION_HASH,
+      hashes: [TRANSACTION_HASH],
+      receipt: { transactionHash: TRANSACTION_HASH, blockHash: BLOCK_HASH, status: "success" },
+      userOpHash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
+      atomic: true,
+      sponsored: true,
+      paymaster: PAYMASTER,
+    });
+    expect(world.logsAsked).toBeGreaterThan(0);
+    expect(world.receiptsAsked).toBe(0);
+  });
+
+  it("resolves with what the bundler's receipt gives when the chain's logs fail", async () => {
+    world.included = "succeeded";
+    const fromChain = await execute();
+    // The same operation again, with no record of the first.
+    stored.clear();
+    world.logsFail = true;
+    const fromBundler = await execute();
+    expect(world.receiptsAsked).toBeGreaterThan(0);
+    expect(fromBundler).toEqual(fromChain);
+  });
+
+  it("names the operation when neither the chain nor the bundler shows it in time", async () => {
+    world.logsFail = true;
+    expect(await executeUnanswered()).toMatchObject({
+      name: "FluentAuthError",
+      code: "request_failed",
+      message: expect.stringMatching(
+        /^User operation 0x[0-9a-f]{64} was sent, and whether the chain included it is not known\.$/,
+      ),
+    });
+    expect(world.receiptsAsked).toBeGreaterThan(0);
+  });
+});
+
+describe("executeSessionCalls reading the account", () => {
+  it("asks for the code, the permission, the nonce and the gas price together", async () => {
+    world.included = "succeeded";
+    const together = new Set(["eth_getCode", "permissionConfig", "getNonce", "eth_gasPrice"]);
+    const arrived = new Set<string>();
+    let release = () => {};
+    const allArrived = new Promise<void>((done) => {
+      release = done;
+    });
+    const answer = fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const read = readOf(init);
+      if (together.has(read)) {
+        arrived.add(read);
+        if (arrived.size === together.size) release();
+        // Each answer waits until all four were asked.
+        await allArrived;
+      }
+      return answer(url, init);
+    });
+    await expect(execute()).resolves.toMatchObject({ hash: TRANSACTION_HASH });
+    expect(nonceModeOf(world.sent[0])).toBe("0x00");
+  });
+
+  it("reads the account only once the last operation sent has its receipt", async () => {
+    // A first operation is sent and not yet included: its record holds it.
+    const first = execute().catch((error: unknown) => error);
+    await vi.waitFor(() => expect(world.logsAsked).toBeGreaterThan(0));
+    const order: string[] = [];
+    let release = () => {};
+    const receipt = new Promise<void>((done) => {
+      release = done;
+    });
+    const answer = fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const read = readOf(init);
+      order.push(read);
+      if (read === "eth_getUserOperationReceipt") await receipt;
+      return answer(url, init);
+    });
+    world.included = "succeeded";
+    const second = execute();
+    await vi.waitFor(() => expect(order).toContain("eth_getUserOperationReceipt"));
+    await vi.advanceTimersByTimeAsync(50);
+    for (const read of ["eth_getCode", "permissionConfig", "getNonce"]) {
+      expect(order).not.toContain(read);
+    }
+    release();
+    await expect(throughDelays(second)).resolves.toMatchObject({ hash: TRANSACTION_HASH });
+    for (const read of ["eth_getCode", "permissionConfig", "getNonce"]) {
+      expect(order.indexOf(read)).toBeGreaterThan(order.indexOf("eth_getUserOperationReceipt"));
+    }
+    await throughDelays(first);
+  });
+
+  it("enables the permission on an account the grant deploys", async () => {
+    world.deployed = false;
+    world.included = "succeeded";
+    const factory = "0xd703aaE79538628d27099B8c4f621bE4CCd142d5";
+    const grant = { ...GRANT, init_code: concat([factory, "0xc5265d5d"]) };
+    await execute(async () => ({ ...(await held()), grant }));
+    const [sent] = world.sent;
+    expect(nonceModeOf(sent)).toBe("0x01");
+    expect(sent?.factory?.toLowerCase()).toBe(factory.toLowerCase());
+    expect(sent?.factoryData).toBe("0xc5265d5d");
+    // An undeployed account's call is the bundler's estimate, stated.
+    expect(world.sponsored[0]?.callGasLimit).toBe(GAS.callGasLimit);
+  });
+
+  it("enables the permission on a deployed account that does not hold it", async () => {
+    world.installed = false;
+    world.included = "succeeded";
+    await execute();
+    const [sent] = world.sent;
+    expect(nonceModeOf(sent)).toBe("0x01");
+    expect(sent?.factory ?? null).toBeNull();
+    expect(world.sponsored[0]).not.toHaveProperty("callGasLimit");
+  });
+
+  it("rejects when a deployed account's permission cannot be read", async () => {
+    world.installed = "unreadable";
+    await expect(execute()).rejects.toMatchObject({ code: "request_failed" });
+    expect(world.sponsored).toEqual([]);
+    expect(world.sent).toEqual([]);
+  });
+});
+
+describe("executeSessionCalls asking a slow estimate again", () => {
+  it("resolves on the third Sponsorship request after two busy answers", async () => {
+    world.busy = 2;
+    world.included = "succeeded";
+    await expect(throughDelays(execute())).resolves.toMatchObject({ hash: TRANSACTION_HASH });
+    expect(world.sponsored).toHaveLength(3);
+    expect(new Set(world.sponsored.map(nonceKeyOf)).size).toBe(1);
+  });
+
+  it("waits 500 ms between two Sponsorship requests", async () => {
+    world.busy = 1;
+    world.included = "succeeded";
+    const askedAt: number[] = [];
+    const answer = fetch;
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      if (readOf(init) === "zd_sponsorUserOperation") askedAt.push(Date.now());
+      return answer(url, init);
+    });
+    await throughDelays(execute());
+    const [first = 0, second = 0] = askedAt;
+    expect(askedAt).toHaveLength(2);
+    expect(second - first).toBeGreaterThanOrEqual(500);
+    expect(second - first).toBeLessThan(600);
+  });
+
+  it.each([
+    [
+      "three busy answers",
+      () => {
+        world.busy = 3;
+      },
+      503,
+      -32603,
+    ],
+    [
+      "an estimate that stays unavailable",
+      () => {
+        world.refusal = { code: -32000, message: "call gas estimate unavailable" };
+      },
+      200,
+      -32000,
+    ],
+  ])(
+    "after %s, rejects as a slow network and frees the nonce key",
+    async (_name, slow, status, rpcCode) => {
+      slow();
+      const error = await throughDelays(execute()).catch((thrown: unknown) => thrown);
+      expect(error).toMatchObject({
+        name: "FluentAuthError",
+        code: "request_failed",
+        message: SLOW,
+        cause: { status, rpcCode },
+      });
+      expect(world.sponsored).toHaveLength(3);
+      expect(world.sent).toEqual([]);
+      world.busy = 0;
+      world.refusal = null;
+      world.included = "succeeded";
+      await execute();
+      expect(nonceKeyOf(world.sponsored[3])).toBe(nonceKeyOf(world.sponsored[0]));
+    },
+  );
+
+  it("stops asking again once the session ends", async () => {
+    world.busy = 3;
+    const current = async () => {
+      if (world.sponsored.length > 0) {
+        throw new FluentAuthError("consent_required", "The session ended.");
+      }
+      return held();
+    };
+    await expect(throughDelays(execute(current))).rejects.toMatchObject({
+      code: "consent_required",
+    });
+    expect(world.sponsored).toHaveLength(1);
   });
 });

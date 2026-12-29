@@ -860,18 +860,22 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   /**
    * Builds the `current` of `executeSessionCalls`: all an operation of the session may act with,
    * read at one moment, while the session `generation` and `epoch` name is current and `wanted`
-   * holds; otherwise it rejects with `consent_required`. The App's active revision it reads is kept
-   * for the next consent, which a grant of another revision then asks for.
+   * holds; otherwise it rejects with `consent_required`. The App's metadata is read once per built
+   * context, on its first call, so one operation asks the service for it once; the service still
+   * checks the grant's revision on every Sponsorship request. The App's active revision it reads is
+   * kept for the next consent, which a grant of another revision then asks for.
    */
   const sessionContext = useCallback(
-    (generation: ScopeGeneration | null, epoch: string, wanted: () => boolean) =>
-      async (): Promise<SessionExecutionContext> => {
+    (generation: ScopeGeneration | null, epoch: string, wanted: () => boolean) => {
+      let metadataRead: Promise<unknown> | undefined;
+      return async (): Promise<SessionExecutionContext> => {
         // Read when the context is built: a consent kept for a new key has moved it there.
         const pubkey = generation?.pubkey;
         if (!appId || !connected || !pubkey) throw consentRequired();
         const heldGrant = () =>
           readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() });
-        const metadata = await fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
+        metadataRead ??= fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
+        const metadata = await metadataRead;
         const revision = readActiveRevision(metadata, appId, chainId);
         if (metadata !== null && stillCurrent(generation, epoch)) {
           setRules((known) =>
@@ -915,7 +919,8 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           authToken,
           operationGasCeiling: readActiveOperationGasCeiling(metadata, appId, chainId),
         };
-      },
+      };
+    },
     [appId, chainId, connected, publicApiUrl, renewalOffsetSeconds, rulesKey, stillCurrent],
   );
 
