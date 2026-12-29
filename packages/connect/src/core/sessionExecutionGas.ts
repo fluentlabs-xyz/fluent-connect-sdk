@@ -39,17 +39,17 @@ export function readSessionGasLimits<Field extends SessionGasField>(
 export const DEFAULT_OPERATION_GAS_CEILING = 600_000n;
 
 /**
- * Returns the service's ceiling of the five limits of an operation: 2,500,000 when it deploys the
- * account and enables the permission, 2,000,000 when it only enables the permission, and
- * `operationGasCeiling`, the ceiling of the grant's revision, once the permission is installed.
- * The 2,500,000 is provisional, projected from a deployed account, and is to be replaced by a
- * value measured on a real new account.
+ * Returns the service's ceiling of the five limits of an operation: 7,000,000 when it deploys the
+ * account and enables the permission or only enables it, and `operationGasCeiling`, the ceiling
+ * of the grant's revision, once the permission is installed.
  */
 export function sessionGasCeiling(
   operation: { deploys: boolean; enables: boolean },
   operationGasCeiling: bigint,
 ): bigint {
-  return operation.deploys ? 2_500_000n : operation.enables ? 2_000_000n : operationGasCeiling;
+  // A test lever until install at consent: the service's enable ceiling, under the about 8.22M
+  // verificationGasLimit the bundler on chain 20994 accepts for an enable.
+  return operation.deploys || operation.enables ? 7_000_000n : operationGasCeiling;
 }
 
 /** Reports whether the five limits together pass `ceiling`. */

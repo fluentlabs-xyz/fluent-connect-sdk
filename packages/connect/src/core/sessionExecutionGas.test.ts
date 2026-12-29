@@ -60,8 +60,8 @@ describe("readSessionGasLimits", () => {
 
 describe("sessionGasCeiling", () => {
   it.each([
-    [{ deploys: true, enables: true }, 2_500_000n],
-    [{ deploys: false, enables: true }, 2_000_000n],
+    [{ deploys: true, enables: true }, 7_000_000n],
+    [{ deploys: false, enables: true }, 7_000_000n],
     [{ deploys: false, enables: false }, 900_000n],
   ])(
     "gives an operation that %j the ceiling %s under a revision of 900,000",
@@ -72,7 +72,7 @@ describe("sessionGasCeiling", () => {
 });
 
 describe("exceedsSessionGasCeiling", () => {
-  it.each([2_500_000n, 2_000_000n, 600_000n])(
+  it.each([7_000_000n, 600_000n])(
     "lets the limits reach the ceiling %s and not pass it",
     (ceiling) => {
       const limits: SessionGasLimits = {
