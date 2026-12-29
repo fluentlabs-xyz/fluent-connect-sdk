@@ -2074,6 +2074,19 @@ export function FluentWidgetContent({
   const userXDisplayName = displayedPrivyUser?.twitter?.name || undefined;
   const userXHandle = displayedPrivyUser?.twitter?.username || undefined;
   const userGoogleName = displayedPrivyUser?.google?.name || undefined;
+  const telegram = displayedPrivyUser?.telegram;
+  const userTelegram = useMemo(
+    () => telegram
+      ? {
+          id: telegram.telegramUserId,
+          handle: telegram.username ?? "",
+          firstName: telegram.firstName ?? "",
+          lastName: telegram.lastName ?? "",
+          avatarUrl: telegram.photoUrl ?? "",
+        }
+      : undefined,
+    [telegram],
+  );
 
   // The one projection the App receives: the stored session is not reachable through the API.
   const hostSession = useMemo(() => toFluentWidgetSession(session), [session]);
@@ -2095,6 +2108,7 @@ export function FluentWidgetContent({
       userXDisplayName,
       userXHandle,
       userGoogleName,
+      userTelegram,
       wallet: appWallet,
       widget: appWidgetApi,
       openConnect,
@@ -2134,6 +2148,7 @@ export function FluentWidgetContent({
       userXDisplayName,
       userXHandle,
       userGoogleName,
+      userTelegram,
       appWallet,
       appWidgetApi,
       openConnect,
@@ -2219,6 +2234,7 @@ export function FluentWidgetContent({
                 userXDisplayName={userXDisplayName}
                 userXHandle={userXHandle}
                 userGoogleName={userGoogleName}
+                userTelegram={userTelegram}
                 defaultLogoUrl={defaultLogoUrl}
               />
             }

@@ -86,7 +86,7 @@ The two chains are exported as [`fluentTestnet`](api.md#fluenttestnet) and
 ### Auth methods
 
 **`enabledAuthMethods`**. The Auth methods the connect dialog offers beside X, in the order
-given: any of `"google"`, `"email"` and `"passkey"`. X is always offered and is not a value here.
+given: any of `"google"`, `"email"`, `"passkey"` and `"telegram"`. X is always offered and is not a value here.
 The default is `["google", "email"]`: a passkey is offered only when the list names it, a shorter
 list drops the rest, and `[]` leaves X alone. Unknown values and duplicates are dropped. An Auth
 method also has to be enabled for the App by Fluent: listing it here only decides whether its
@@ -95,6 +95,37 @@ button is drawn.
 - `invalid_option` when it is not a list or another iterable. `null` counts as unset and gives
   the default; a non-empty string is read character by character, so every value is dropped and
   only X is offered.
+
+### Telegram Direct login and profile data
+
+Add `"telegram"` to `enabledAuthMethods` to offer **Continue with Telegram**. It uses the login
+runtime's headless Telegram flow; the default Auth methods remain Google and email. Telegram
+is available for Direct login, not the experimental Wallet login with `sessionKeys: true`.
+
+Fluent must enable Telegram for the App in Privy, configure the Telegram bot and its allowed
+origins, and enable **Return user data in an identity token**. An App supplying `privyAdapter`
+also supplies that runtime's `useLoginWithTelegram`; older adapters remain usable for the other
+Auth methods, and requesting Telegram without the hook reports an actionable error.
+
+`useFluentWidget().userTelegram` and the page and connect-button render contexts expose
+`{ id, handle, firstName, lastName, avatarUrl }` for the displayed person's Direct login.
+The ID is a string; the handle has no leading `@`. Optional fields are empty strings when
+Telegram provides none. These frontend values are for display. A backend uses an Auth token
+from `getAuthToken()` to call `GET /api/v1/me/profile` on the configured service; Fluent must
+grant the App `telegram_identity` for its `telegram` object to be included. An X grant does not
+grant Telegram data. The service binds the response's `subject` and `appId` to the bearer.
+
+Compact identity tokens may omit Telegram photos and names. The service retains those fields
+from verified webhooks for the same Telegram ID. On a first login, backend photo/name data may
+arrive after the ID and handle; allow for that delay before starting photo-based generation.
+
+Telegram-only people need no X link. The service refreshes the Telegram snapshot at Privy token
+exchange, verified identity attachment and verified Privy webhooks; a later snapshot without
+Telegram removes it. `telegram` is absent without the grant or a current link. Do not select a
+person by handle or trust an ID or image URL supplied by the browser for backend generation.
+A backend can download the returned `telegram.avatarUrl` when present. Keep the existing
+image size/type limits, validate each redirect target, and use the generation fallback when no
+usable photo is available. The service returns only HTTPS Telegram image hosts.
 
 ### Gas payment
 

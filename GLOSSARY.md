@@ -171,7 +171,7 @@ The X account the service has bound to a person: at most one per person, used fo
 _Avoid_: Twitter account, social account, Privy linked account
 
 **Auth method**:
-A way a person proves who they are to reach a Fluent ID: X, Google, email or passkey. X is always offered; the App chooses which of the others are.
+A way a person proves who they are to reach a Fluent ID: X, Google, email, passkey or Telegram. X is always offered; the App chooses which of the others are.
 _Avoid_: login method, sign-in method, login provider, OAuth provider
 
 **Sponsorship**:

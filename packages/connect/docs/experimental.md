@@ -353,3 +353,7 @@ session key login: a 0.9.x opt-in on testnet, described in full in
 - **When to use it**: to try the wallet login on testnet before it becomes the default. The
   0.10.0 default is deferred.
 - **Applies to**: a Fluent ID, which becomes the App account. An External wallet is unchanged.
+
+Telegram Direct login additionally requires the adapter's optional `useLoginWithTelegram` hook
+when `enabledAuthMethods` includes `"telegram"`; the hook belongs to the same runtime as its
+`PrivyProvider`. See [Telegram configuration](configuration.md#telegram-direct-login-and-profile-data).

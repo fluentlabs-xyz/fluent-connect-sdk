@@ -149,6 +149,13 @@ const fixture = vi.hoisted(() => {
       twitterHandle: undefined as string | undefined,
       /** The name on the Google account: `user.google.name` in 2.25.0. */
       googleName: undefined as string | undefined,
+      telegram: undefined as {
+        telegramUserId: string;
+        username: string | null;
+        firstName: string | null;
+        lastName: string | null;
+        photoUrl: string | null;
+      } | undefined,
     },
     /** The callbacks `useLinkAccount` was last given, so a case can fire Privy's own onError. */
     linkAccountCallbacks: null as {
@@ -253,6 +260,7 @@ vi.mock("@privy-io/react-auth", async () => {
                   }
                 : undefined,
             google: fixture.privy.googleName ? { name: fixture.privy.googleName } : undefined,
+            telegram: fixture.privy.telegram,
           }
         : null,
       getAccessToken: async () => "privy-access-token",
@@ -353,7 +361,7 @@ vi.mock("@privy-io/react-auth", async () => {
       },
       state: fixture.oauth,
     }),
-    useLoginWithPasskey: () => ({
+      useLoginWithPasskey: () => ({
       loginWithPasskey: async () => {
         fixture.journal.push("loginWithPasskey");
       },
@@ -822,6 +830,7 @@ beforeEach(() => {
   fixture.privy.twitterName = undefined;
   fixture.privy.twitterHandle = undefined;
   fixture.privy.googleName = undefined;
+  fixture.privy.telegram = undefined;
   fixture.identityTokens.value = fixture.mintIdentityToken(false);
   fixture.identityTokens.listeners.clear();
   fixture.linkAccountCallbacks = null;
@@ -1262,6 +1271,47 @@ describe("linkX(): a user who already has X", () => {
       accessToken: "privy-access-token",
       identityToken: token,
     });
+  });
+});
+
+describe("the Telegram profile of the displayed person", () => {
+  function TelegramFromHook() {
+    const { userTelegram } = useFluentWidget();
+    return <span data-testid="hook-telegram">{JSON.stringify(userTelegram) ?? "none"}</span>;
+  }
+
+  it("exposes Telegram data in every render context and hides it during an account change", () => {
+    seedSession();
+    fixture.privy.telegram = {
+      telegramUserId: "123456789", username: "alice", firstName: "Alice",
+      lastName: null, photoUrl: "https://t.me/i/userpic/320/alice.jpg",
+    };
+    const widget = () => (
+      <FluentWidget config={CONFIG} mode="page" connectButton={false}
+        renderConnectButton={({ userTelegram }) => (
+          <span data-testid="button-telegram">{JSON.stringify(userTelegram) ?? "none"}</span>
+        )}
+        renderPage={({ userTelegram }) => (
+          <>
+            <span data-testid="page-telegram">{JSON.stringify(userTelegram) ?? "none"}</span>
+            <TelegramFromHook />
+          </>
+        )}
+      />
+    );
+    const view = render(widget());
+    const expected = JSON.stringify({ id: "123456789", handle: "alice", firstName: "Alice",
+      lastName: "", avatarUrl: "https://t.me/i/userpic/320/alice.jpg" });
+    for (const id of ["hook-telegram", "page-telegram", "button-telegram"]) {
+      expect(screen.getByTestId(id).textContent).toBe(expected);
+    }
+    fixture.privy.userId = "did:privy:another-person";
+    fixture.smartAccountReady = false;
+    fixture.embeddedWalletCount = 0;
+    view.rerender(widget());
+    for (const id of ["hook-telegram", "page-telegram", "button-telegram"]) {
+      expect(screen.getByTestId(id).textContent).toBe("none");
+    }
   });
 });
 

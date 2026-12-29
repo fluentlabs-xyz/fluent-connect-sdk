@@ -5,6 +5,7 @@ import {
   useLoginWithEmail,
   useLoginWithOAuth,
   useLoginWithPasskey,
+  useLoginWithTelegram,
   useModalStatus,
   usePrivy,
   useWallets,
@@ -51,6 +52,7 @@ import {
 const buttonIcons = {
   x: (props: React.SVGProps<SVGSVGElement>) => <Icon {...props} name="x" />,
   google: (props: React.SVGProps<SVGSVGElement>) => <Icon {...props} name="google" />,
+  telegram: Send,
   wallet: Wallet,
   email: Mail,
   passkey: KeyRound,
@@ -150,13 +152,15 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
   // Always mounted, including on the OAuth return URL: this hook finishes login.
   const { initOAuth, state: oauthState } = useLoginWithOAuth();
   const { loginWithPasskey } = useLoginWithPasskey();
+  const telegramLogin = React.useRef<ReturnType<typeof useLoginWithTelegram>["login"] | null>(null);
   const [step, setStep] = React.useState<Step>(() =>
     hasPendingInlineOAuth() ? "oauth" : "choice",
   );
-  const [oauthProvider, setOAuthProvider] = React.useState<InlineOAuthProvider>(
+  const [oauthProvider, setOAuthProvider] = React.useState<InlineOAuthProvider | "telegram">(
     () => getPendingInlineOAuth()?.provider ?? "twitter",
   );
-  const oauthName = oauthProvider === "google" ? "Google" : "X";
+  const oauthName =
+    oauthProvider === "telegram" ? "Telegram" : oauthProvider === "google" ? "Google" : "X";
   const [showWallets, setShowWallets] = React.useState(false);
   const [walletChoice, setWalletChoice] = React.useState<FluentWalletChoice | null>(null);
   const [email, setEmail] = React.useState("");
@@ -468,6 +472,24 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
         throw failure;
       }
     });
+  const telegram = () =>
+    run(async (current) => {
+      const gate = chooseFluent();
+      if (gate) {
+        await gate;
+        if (!current()) return;
+      }
+      setOAuthProvider("telegram");
+      setStep("oauth");
+      try {
+        if (!telegramLogin.current) throw new Error("Telegram sign-in is not ready yet.");
+        await telegramLogin.current();
+        if (current()) setStep("connecting");
+      } catch (failure) {
+        if (current()) setStep("choice");
+        throw failure;
+      }
+    });
   const connectWallet = (choice: FluentWalletChoice) =>
     run(async (current) => {
       track("connect_method_selected", {
@@ -524,6 +546,8 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
     });
   };
   const authMethodButton = (method: FluentWidgetAuthMethod) => {
+    if (method === "telegram")
+      return fluentMethod("telegram", "Continue with Telegram", telegram, { icon: "telegram" });
     if (method === "google")
       return fluentMethod("google", "Continue with Google", () => oauth("google"), {
         icon: "google",
@@ -558,7 +582,9 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       ? [
           walletLoginButton("x"),
           ...authMethods
-            .filter((method): method is "google" | "email" => method !== "passkey")
+            .filter((method): method is "google" | "email" =>
+              method === "google" || method === "email",
+            )
             .map((method) => walletLoginButton(method)),
         ]
       : [
@@ -816,6 +842,9 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
         if (!next) close();
       }}
     >
+      {authMethods.includes("telegram") && !onWalletLogin ? (
+        <TelegramLoginSource source={telegramLogin} />
+      ) : null}
       <DialogContent
         aria-describedby={undefined}
         initialFocus={heading}
@@ -904,4 +933,18 @@ export function InlineConnectModal(props: InlineConnectModalProps) {
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The headless hook belongs to the login runtime and is mounted only for Telegram Direct login. */
+function TelegramLoginSource({ source }: {
+  source: React.MutableRefObject<ReturnType<typeof useLoginWithTelegram>["login"] | null>;
+}) {
+  const { login } = useLoginWithTelegram();
+  source.current = login;
+  React.useEffect(() => {
+    // StrictMode replays effects without another render, so setup restores the source too.
+    source.current = login;
+    return () => { source.current = null; };
+  }, [login, source]);
+  return null;
 }

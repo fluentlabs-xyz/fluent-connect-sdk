@@ -372,13 +372,14 @@ export function toFluentWidgetSession(
  * An Auth method the connect dialog can offer beside X. X is not on this list: it is always
  * offered and cannot be switched off.
  */
-export type FluentWidgetAuthMethod = "google" | "email" | "passkey";
+export type FluentWidgetAuthMethod = "google" | "email" | "passkey" | "telegram";
 
 /** Every method `enabledAuthMethods` accepts; anything else is dropped as unknown. */
 const FLUENT_CONNECT_AUTH_METHODS = [
   "google",
   "email",
   "passkey",
+  "telegram",
 ] as const satisfies readonly FluentWidgetAuthMethod[];
 
 /**
@@ -605,7 +606,8 @@ export type FluentWidgetConfig = {
   walletLoginUrl?: string;
   /**
    * The Auth methods the connect dialog offers beside X, in the order given: any of `"google"`,
-   * `"email"` and `"passkey"`. Defaults to `["google", "email"]`; name `"passkey"` to offer it, a
+   * `"email"`, `"passkey"` and `"telegram"`. Defaults to `["google", "email"]`; passkey and
+   * Telegram are opt-in for Direct login. Use a
    * shorter set to drop the rest, or `[]` to leave X as the only one. X is always offered and is
    * not a value here.
    *

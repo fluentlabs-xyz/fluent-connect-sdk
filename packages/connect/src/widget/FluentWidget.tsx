@@ -89,6 +89,18 @@ export type FluentWidgetRenderContext = {
    */
   userGoogleName?: string;
   /**
+   * Telegram data for the current Direct login, absent while another person is displayed or
+   * for an External wallet. Optional profile fields are empty when Telegram provides none.
+   * For backend authorization, read /me/profile with an Auth token and telegram_identity.
+   */
+  userTelegram?: {
+    id: string;
+    handle: string;
+    firstName: string;
+    lastName: string;
+    avatarUrl: string;
+  };
+  /**
    * The External wallet as the App is told of it, a `FluentExternalWalletState` whose inline
    * choices are `FluentWalletChoice`s, or `null`. A wallet connected beside a Fluent ID funds
    * Deposits and is not the Widget account: once the Fluent ID's account is ready, and on a
@@ -232,6 +244,12 @@ export type FluentWidgetConnectButtonRenderContext = {
   userXHandle?: string;
   /** The person's Google name, the render context's `userGoogleName`. */
   userGoogleName?: string;
+  /**
+   * Telegram data for the current Direct login, absent while another person is displayed or
+   * for an External wallet. Optional profile fields are empty when Telegram provides none.
+   * For backend authorization, read /me/profile with an Auth token and telegram_identity.
+   */
+  userTelegram?: FluentWidgetRenderContext["userTelegram"];
   /** What the widget's own button does on a click: toggles the drawer or opens sign-in. */
   onClick: () => void;
   /** The render context's `openConnect`. */

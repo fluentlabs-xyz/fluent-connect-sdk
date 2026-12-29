@@ -24,6 +24,7 @@ vi.mock("@privy-io/react-auth", () => ({
   useWallets: () => walletState,
   useLoginWithEmail: () => ({ sendCode, loginWithCode }),
   useLoginWithOAuth: () => ({ initOAuth, state: oauthState }),
+  useLoginWithTelegram: () => ({ login: loginWithTelegram, state: { status: "initial" } }),
   useLoginWithPasskey: () => ({ loginWithPasskey }),
   useCreateWallet: () => ({ createWallet }),
   useModalStatus: () => ({ isOpen: securityPromptOpen }),
@@ -102,6 +103,7 @@ let sendCode: AnyMock;
 let loginWithCode: AnyMock;
 let initOAuth: AnyMock;
 let loginWithPasskey: AnyMock;
+let loginWithTelegram: AnyMock;
 let createWallet: AnyMock;
 let dialogMounts: number;
 let securityPromptOpen: boolean;
@@ -192,6 +194,7 @@ beforeEach(() => {
   loginWithCode = vi.fn().mockResolvedValue(undefined);
   initOAuth = vi.fn().mockResolvedValue(undefined);
   loginWithPasskey = vi.fn().mockResolvedValue(undefined);
+  loginWithTelegram = vi.fn().mockResolvedValue(undefined);
   createWallet = vi.fn().mockResolvedValue(undefined);
   dialogMounts = 0;
   securityPromptOpen = false;
@@ -227,6 +230,43 @@ afterEach(() => {
 });
 
 describe("Fluent inline login", () => {
+  it("offers Telegram only when enabled and starts its headless login", async () => {
+    props.config = { enabledAuthMethods: ["telegram"] };
+    setup();
+    expect(button("Continue with Telegram")).toBeTruthy();
+    expect(button("Continue with Google")).toBeUndefined();
+    await click("Continue with Telegram");
+    expect(loginWithTelegram).toHaveBeenCalledTimes(1);
+    expect(initOAuth).not.toHaveBeenCalled();
+    expect(props.onFluentLogin).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Telegram login ready after StrictMode replays its effects", async () => {
+    props.config = { enabledAuthMethods: ["telegram"] };
+    view = renderDom(
+      <React.StrictMode>
+        {/* The wallet fake has the same reduced external-boundary shape as setup(). */}
+        <InlineConnectModal
+          {...(props as unknown as React.ComponentProps<typeof InlineConnectModal>)}
+        />
+      </React.StrictMode>,
+    );
+    await click("Continue with Telegram");
+    expect(loginWithTelegram).toHaveBeenCalledTimes(1);
+    expect(errorToasts()).toEqual([]);
+  });
+
+  it("lets a canceled Telegram login be retried in the same dialog", async () => {
+    props.config = { enabledAuthMethods: ["telegram"] };
+    loginWithTelegram.mockRejectedValueOnce(new Error("Telegram login canceled"));
+    setup();
+    await click("Continue with Telegram");
+    expect(button("Continue with Telegram")?.disabled).toBe(false);
+    expect(errorToasts()).toContain("Telegram login canceled");
+    await click("Continue with Telegram");
+    expect(loginWithTelegram).toHaveBeenCalledTimes(2);
+  });
+
   it("lists passkey after email, logs in with it once, and prepares the Signer", async () => {
     const render = setup();
     expect(loginWithPasskey).not.toHaveBeenCalled();
