@@ -24,7 +24,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FluentAuthError } from "./authToken";
-import { executeSessionCalls, forgetSessionOperations } from "./sessionExecution";
+import {
+  executeSessionCalls,
+  forgetSessionOperations,
+  OutsideSessionError,
+} from "./sessionExecution";
 import { readSessionGrant, storeSessionGrant } from "./sessionGrant";
 import type { SessionGrant } from "./sessionGrantPolicy";
 
@@ -371,6 +375,28 @@ describe("executeSessionCalls", () => {
     const [first, second] = world.sponsored.map(nonceKeyOf);
     expect(second).toBe(first);
     expect(world.sent).toEqual([]);
+  });
+
+  it("sends a call the service refuses for gas to the Review once, keeping the grant", async () => {
+    storeSessionGrant(GRANT);
+    world.refusal = { code: -32000, message: "session_gas_limit_exceeded" };
+    await expect(execute()).rejects.toBeInstanceOf(OutsideSessionError);
+    expect(world.sponsored).toHaveLength(1);
+    const kept = readSessionGrant({
+      appId: "app_test",
+      account: ACCOUNT,
+      chainId: 20994,
+      pubkey: PUBKEY,
+      now: NOW,
+    });
+    expect(kept?.permission_id).toBe(GRANT.permission_id);
+    expect(world.sent).toEqual([]);
+    // The next call is tried with the session key again, on the nonce key the refusal freed.
+    world.refusal = null;
+    await executeUnanswered();
+    const [refused, next] = world.sponsored.map(nonceKeyOf);
+    expect(next).toBe(refused);
+    expect(world.sent).toHaveLength(1);
   });
 
   it.each([

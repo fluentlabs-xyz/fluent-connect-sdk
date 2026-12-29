@@ -89,9 +89,10 @@ const rejectedByValidation = (error: unknown) =>
   error instanceof RpcRequestError && error.code >= -32508 && error.code <= -32500;
 
 /**
- * An `out_of_policy` refusal the SDK itself found: a call outside the Session grant, or gas above
- * the session ceiling. The wallet's Review can still send such an operation, unlike one the App's
- * Sponsorship refused.
+ * An `out_of_policy` refusal of the session key alone: a call outside the Session grant, or gas
+ * above the session ceiling, whether the SDK found it or the service refused it with
+ * `session_gas_limit_exceeded`. The wallet's Review can still send such an operation, unlike one
+ * the App's Sponsorship rules refused, which reaches the App as a plain `FluentAuthError`.
  */
 export class OutsideSessionError extends FluentAuthError {
   constructor(message: string) {
@@ -375,6 +376,12 @@ async function submit(
       if (reason !== "call gas estimate unavailable" || attempt >= ESTIMATE_RETRIES) {
         // A conflict is final even when the chain never used the nonce; any other refusal is not.
         if (reason !== "session_nonce_conflict") freeNonceKey();
+        // The service's own gas ceiling, the same condition as the SDK's check after approval.
+        if (reason === "session_gas_limit_exceeded") {
+          throw new OutsideSessionError(
+            "The service found the gas of the operation above the ceiling of this session key operation.",
+          );
+        }
         throw error;
       }
       await new Promise((resolve) => setTimeout(resolve, ESTIMATE_RETRY_DELAY_MS));

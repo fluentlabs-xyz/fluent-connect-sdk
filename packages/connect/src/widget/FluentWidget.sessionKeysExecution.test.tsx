@@ -1709,7 +1709,6 @@ describe("refused session operation", () => {
     ...[
       "out_of_policy",
       "paymaster_mismatch",
-      "session_gas_limit_exceeded",
       "unsupported_operation",
       "not_session_operation",
     ].map((name): [string, SponsorAnswer, string] => [name, literal(name), "out_of_policy"]),
@@ -1784,6 +1783,22 @@ describe("refused session operation", () => {
     expect(refusal.cause).toMatchObject({ status, ...causeOf(answer) });
     expect(sponsorRequests()).toHaveLength(1);
     expectNothingSent();
+  });
+
+  it("sends a call the service refuses for gas to the Wallet Review and keeps the grant", async () => {
+    await openApp("installed");
+    world.sponsorship = [literal("session_gas_limit_exceeded")];
+    reviewWindow();
+    await expect(execute()).resolves.toEqual(REVIEWED_RESULT);
+    expect(reviewRequests).toEqual([reviewRequestOf([TRANSFER])]);
+    expect(sponsorRequests()).toHaveLength(1);
+    expect(window.localStorage.getItem(GRANT_RECORD)).not.toBeNull();
+    expectOnlyReviewed();
+    // The next call asks for session sponsorship again, and is sent once approved.
+    await executed();
+    expect(sponsorRequests()).toHaveLength(2);
+    expect(submitted()).toHaveLength(1);
+    expect(reviewRequests).toHaveLength(1);
   });
 
   it("rejects malformed and conflicting refusal fields as request_failed", async () => {
