@@ -291,6 +291,11 @@ describe("INPUT", () => {
       "0.6.0",
       { ref: "refs/heads/feature", inputs: publishInputs("0.6.0") },
     ],
+    [
+      "a dispatch from a milestone branch",
+      "0.6.0",
+      { ref: "refs/heads/milestone/session-keys/phase-1", inputs: publishInputs("0.6.0") },
+    ],
     ["a missing expected_version", "0.6.0", { inputs: { dry_run: false } }],
     [
       "an expected_version that differs from the manifest",
@@ -308,6 +313,7 @@ describe("INPUT", () => {
   ] as const)("%s produces blocked", async (_, version, options) => {
     const world = createWorld({ version, approvals: ["approve", "approve"] });
     world.branches.set("feature", A);
+    world.branches.set("milestone/session-keys/phase-1", A);
     const run = await dispatch(world, { ...options, inputs: { ...options.inputs } });
     expectBlocked(world, run);
   });

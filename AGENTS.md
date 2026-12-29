@@ -112,10 +112,12 @@ repo-wide change. The types are `feat`, `fix`, `docs`, `refactor`, `test` and `c
 lowercase, imperative and carries no trailing period; a breaking public change marks its type
 with `!`.
 
-`main` is the only active long-lived integration branch (ADR 0007). A pull request targets `main`:
-it starts from `main` and stays small and coherent, and its body follows
+`main` is the trunk (ADR 0007). A pull request targets `main`, or a temporary `milestone/<name>`
+branch that gathers one milestone's pull requests before it merges into `main`, and CI runs on both:
+it starts from the branch it targets and stays small and coherent, and its body follows
 `.github/pull_request_template.md`. Merging publishes nothing: a version reaches npm only when a
-maintainer dispatches the release workflow for it, as `RELEASING.md` describes. A red `main` is
+maintainer dispatches the release workflow for it on `main`, as `RELEASING.md` describes, and
+nothing is released from a milestone branch. A red `main` is
 fixed or reverted before further feature work. `devel` is a retired, read-only reference.
 
 ## Reviewing

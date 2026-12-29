@@ -15,7 +15,7 @@ const events: Array<[string, WorkflowEvent]> = [
   ["push", { name: "push", ref: "refs/heads/main", sha: A }],
   [
     "pull request into a milestone branch",
-    { name: "pull_request", ref: "refs/heads/milestone/session-keys", sha: A },
+    { name: "pull_request", ref: "refs/heads/milestone/session-keys/phase-1", sha: A },
   ],
 ];
 
