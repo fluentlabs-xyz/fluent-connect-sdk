@@ -1,6 +1,8 @@
 # Releasing `@fluent.xyz/connect`
 
-`main` is the only active long-lived branch ([ADR 0007](docs/adr/0007-main-is-the-sdk-trunk.md)).
+`main` is the trunk ([ADR 0007](docs/adr/0007-main-is-the-sdk-trunk.md)). A temporary
+`milestone/<name>` branch may gather one milestone's pull requests before it merges into `main`; a
+pull request into it runs the same CI as one into `main`, and nothing is released from it.
 Merging into `main` runs CI and publishes nothing. A version reaches npm only when a maintainer
 dispatches `.github/workflows/release.yml` on `main` for the version the manifest already carries.
 The run freezes the dispatched commit, called A below: every job checks out A, also on a re-run.

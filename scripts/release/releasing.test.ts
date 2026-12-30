@@ -38,11 +38,23 @@ const requiredCheck = (name: string) =>
   );
 
 describe("BRANCH", () => {
-  it("AGENTS.md names main as the only active long-lived integration branch", () => {
+  it("AGENTS.md names main as the trunk and allows pull requests into milestone branches", () => {
     const agents = flat(read("AGENTS.md"));
-    expect(agents).toMatch(/`main` is the (?:only|sole) active long-lived integration branch/);
-    expect(agents).toMatch(/pull request targets `main`/i);
+    expect(agents).toMatch(/`main` is the trunk/);
+    expect(agents).toMatch(
+      /pull request targets `main`, or a temporary `milestone\/<name>` branch/i,
+    );
+    expect(agents).toMatch(/dispatches the release workflow for it on `main`/);
+    expect(agents).toMatch(/nothing is released from a milestone branch/);
+    expect(agents).not.toMatch(/only active long-lived/);
     expect(agents).not.toMatch(/targets `devel`/);
+  });
+
+  it("RELEASING.md names main as the trunk and releases nothing from a milestone branch", () => {
+    const text = flat(releasing);
+    expect(text).toMatch(/`main` is the trunk/);
+    expect(text).toMatch(/`milestone\/<name>` branch .*nothing is released from it/);
+    expect(text).not.toMatch(/only active long-lived/);
   });
 });
 
@@ -100,8 +112,8 @@ describe("HANDOFF", () => {
 
 const APPROVED_ADR =
   "The SDK previously integrated work on `devel` and published every merge into `main`, " +
-  "coupling the branch switch to npm publication. Use `main` as the only active long-lived " +
-  "branch, kept releasable by required CI, and publish explicitly selected immutable revisions " +
+  "coupling the branch switch to npm publication. Use `main` as the trunk, kept releasable by " +
+  "required CI, and publish explicitly selected immutable revisions " +
   "independently of subsequent merges. This replaces freezing development or maintaining " +
   "release branches during validation with validating and approving a fixed commit, so main " +
   "can advance without changing the release candidate.";
