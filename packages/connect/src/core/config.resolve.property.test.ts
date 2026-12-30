@@ -51,6 +51,7 @@ const configObject = fc.record(
     privyClientId: mostlyValid(fc.constant(PRIVY_CLIENT_ID)),
     network: mostlyValid(fc.constantFrom("testnet", "mainnet")),
     passportSubsidies: anyValue,
+    passportTestnetSafe: anyValue,
     clientId: anyValue,
     partnerId: anyValue,
     authMode: anyValue,

@@ -398,6 +398,7 @@ export type FluentWidgetConfig = {
   partnerId?: never;
   network: FluentWidgetNetwork;
   passportSubsidies?: boolean;
+  passportTestnetSafe?: Address;
   appName?: string;
   customOAuthRedirectUrl?: string;
   sessionKeys?: boolean;
@@ -443,7 +444,8 @@ export type FluentWidgetConfig = {
 | `clientId` | `never` | yes | no | Not an option: typed so that a config passing it is refused with a message naming `appId`. |
 | `partnerId` | `never` | yes | no | Not an option: typed so that a config passing it is refused with a message naming `appId`. |
 | `network` | `FluentWidgetNetwork` | no | no | The Network the widget runs on. It picks the chain, the funds, the login app, the account project and the service, so the App names it: the widget reads no environment variable for it and has no default. |
-| `passportSubsidies` | `boolean` | yes | no | Requests Passport subsidies for this App's authorized sessions. Defaults to false. |
+| `passportSubsidies` | `boolean` | yes | no | Enables Passport reimbursement and testnet execution simulation. Defaults to false. |
+| `passportTestnetSafe` | `Address` | yes | no | The operator-approved Safe proxy for funded Passport ETH Withdrawals on testnet. Funding is off when omitted. Leave `passportSubsidies` unset with this option. |
 | `appName` | `string` | yes | no | The App's name, shown in the connect dialog and on the Review. |
 | `customOAuthRedirectUrl` | `string` | yes | **yes** | An HTTPS URL passed to the provider behind Direct login as its OAuth redirect URL. When to use it: [experimental.md](experimental.md#customoauthredirecturl). **Experimental.** May change or be removed in a minor release: it configures the redirect of the login provider the widget runs on. |
 | `sessionKeys` | `boolean` | yes | **yes** | Turns on the Wallet login with a session key in place of Direct login: X, Google and email send the person to `walletLoginUrl` and back to `redirectUri`, the App holds its own Service session, and a non-extractable session key is kept in the browser's IndexedDB. Testnet only; defaults to `false`. With it on, the login client option is not read. Once the App's session is restored and the App's policy read, the App account is ready to execute (`executionReady` is `true`) with or without a Session grant: its first covered Batch operation opens the wallet's consent, and it sends under the grant once given. Signatures, and a Batch operation whose kept grant is not ready, reject with `FluentAuthError` `consent_required`, or `unsupported_host` in a browser that cannot keep the key. See [session-keys-stage-2a.md](session-keys-stage-2a.md). **Experimental.** May change or be removed in a minor release: the session key login is a 0.9.x opt-in on testnet. |

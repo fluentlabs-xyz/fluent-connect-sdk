@@ -146,12 +146,13 @@ function reconcile(key: string, response: unknown, source: "submit" | "status") 
 const inactive = () => () => {};
 
 export function usePassportAttemptSnapshot(
-  session: Pick<Session, "api" | "subject"> | undefined,
+  session: Pick<Session, "api" | "subject" | "funded"> | undefined,
   sender: string | undefined,
 ) {
+  // Keep the simulation key stable. A funded operation survives rotation of its Safe.
   const key =
     session && sender
-      ? "fluent.passport.withdrawal." +
+      ? (session.funded ? "fluent.passport.withdrawal.funded." : "fluent.passport.withdrawal.") +
         keccak256(
           stringToHex(JSON.stringify([session.api, session.subject, 20994, sender.toLowerCase()])),
         )

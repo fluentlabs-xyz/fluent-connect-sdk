@@ -1196,9 +1196,14 @@ export function FluentWidgetContent({
     }),
     [depositSwap, setWalletMenuTab],
   );
+  const funded = resolvedConfig.passportTestnetSafe !== undefined;
   const passport =
-    resolvedConfig.passportSubsidies && hasConnectedAccount && widgetAccount.address
+    (resolvedConfig.passportSubsidies ||
+      (funded && !sessionKeyAuth && authenticated && widgetAccount.type === "smart")) &&
+    hasConnectedAccount &&
+    widgetAccount.address
       ? {
+          funded,
           subject: JSON.stringify([
             resolvedConfig.appId,
             widgetAccount.type,
@@ -1332,7 +1337,7 @@ export function FluentWidgetContent({
   // Keep the signing capability private. Apps can inspect the props of renderBridge's element.
   const passportSigner = useMemo(
     () =>
-      resolvedConfig.passportSubsidies &&
+      (resolvedConfig.passportSubsidies || resolvedConfig.passportTestnetSafe) &&
       resolvedConfig.network === "testnet" &&
       !sessionKeyAuth &&
       authenticated &&
@@ -1340,10 +1345,15 @@ export function FluentWidgetContent({
       widgetAccount.executionReady &&
       widgetAccount.address &&
       smartAccount.kernel
-        ? passportWithdrawalSigner(smartAccount.kernel, widgetAccount.address)
+        ? passportWithdrawalSigner(
+            smartAccount.kernel,
+            widgetAccount.address,
+            resolvedConfig.passportTestnetSafe,
+          )
         : undefined,
     [
       resolvedConfig.passportSubsidies,
+      resolvedConfig.passportTestnetSafe,
       resolvedConfig.network,
       sessionKeyAuth,
       authenticated,

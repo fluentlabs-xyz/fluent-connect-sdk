@@ -287,10 +287,52 @@ export function App() {
 
 ## Passport subsidies
 
-`passportSubsidies` defaults to `false`. Set it to `true` only for an App authorized by
-the Passport service on the selected Network. The widget uses the connected Widget account's
-Auth token. The service determines eligibility. Without a session or a usable quote, the
-ordinary fee applies.
+Leave both options unset for ordinary pricing. Only an App authorized by the Passport
+service should opt in. The widget uses the Widget account's Auth token and the service
+determines eligibility.
+
+| Option | Scope |
+| --- | --- |
+| `passportSubsidies: true` | Reimbursement and testnet execution simulation. Defaults to `false`. |
+| `passportTestnetSafe` | Funded canonical ETH Withdrawals from Fluent testnet to Sepolia. Defaults to unset. |
+
+### Funded testnet configuration
+
+Pass the operator-approved public Safe proxy from the dedicated Wallet testnet build.
+Leave `passportSubsidies` unset, including on clients that ignore the Safe option. This
+keeps reimbursement off even on an older SDK. The widget rejects both options together,
+a non-testnet Network, malformed addresses, zero, the simulation address and the
+Safe 1.4.1 singleton, SafeL2 singleton and proxy factory addresses.
+
+```ts
+import type { FluentWidgetConfig } from "@fluent.xyz/connect";
+import type { Address } from "viem";
+
+export function fundedTestnetConfig(
+  appId: string,
+  privyClientId: string,
+  approvedProxy: Address,
+): FluentWidgetConfig {
+  return { appId, privyClientId, network: "testnet", passportTestnetSafe: approvedProxy };
+}
+```
+
+Use the authorized Wallet AppId and the matching Privy client. Keep the existing
+`renderBridge(onClose)` modal. The pin enables no Deposit, Order withdrawal, reimbursement
+or gas Sponsorship requests. An External wallet can receive the ETH. An External wallet
+as the Widget account and an App account using a session key cannot sign this Withdrawal.
+
+Before activation, check service readiness, the approved proxy and the testnet funding
+limits with the operator. The SDK checks the deployed SafeProxy and canonical Safe 1.4.1
+runtime code, `masterCopy()` and the owner threshold. It requires the same proxy in the
+configuration, confirmation and WETH transfer. The service alone authorizes funding,
+signs for the Safe, pays outer gas, broadcasts and settles. The person needs no WETH
+or approval. A supervised testnet transfer requires separate operator approval.
+
+To roll back, pause new funding at the service first. Keep reconciliation running and
+the funded build available to resolve pending operations. After reconciliation, omit
+`passportTestnetSafe` and leave `passportSubsidies` unset. Do not clear browser storage
+or repeat an uncertain Withdrawal.
 
 ### Reimbursement
 
@@ -311,34 +353,42 @@ the transfer and settles it independently.
 
 ### Execution on testnet
 
-With the same opt-in, the Bridge page checks for execution coverage on canonical ETH
+With either opt-in, the Bridge page checks for execution coverage on canonical ETH
 Withdrawals from a Fluent ID using Direct login on Fluent testnet (20994) to Sepolia
-(11155111). A service missing the execution endpoints can still offer reimbursement.
-An execution quote requires its own Review, even with Quick sign on. Before submitting,
-the person can choose **Review full fee** to see ordinary pricing separately.
+(11155111). Without an eligible execution quote, ordinary pricing is available before
+acceptance. Only `passportSubsidies: true` can offer reimbursement when the execution
+endpoints are missing. An execution quote requires its own Review, even with Quick sign
+on. Before acceptance the person can choose **Review full fee**. Once a funded quote
+is accepted, a failed requote blocks that Withdrawal until fresh coverage is reviewed.
 Cancelling or editing the amount during confirmation or signing discards the result.
 The person can review another amount while the request finishes. Acceptance for the
 same Fluent ID waits for the lock to be released, even after reopening Withdraw.
 
-The Review shows the original fee, Fluent's contribution, the person's share, gas and
-estimated receipt. Max and the balance check reserve the person's share plus their gas.
+The Review shows the original fee, Fluent's contribution, the person's share, gas,
+estimated receipt, recipient, expiry and remaining monthly uses. Max and the balance
+check reserve the person's share plus their gas.
 Max checks coverage before filling the field. If the fees and gas leave no spendable
 ETH or the final quote changes or loses coverage, the field keeps its previous value.
 Typing an amount while Max checks coverage cancels the automatic fill.
-The test configuration requires zero user-paid gas. For example, with a principal of
+Execution requires zero user-paid gas. For example, with a principal of
 0.001 ETH, a fee of 115,425,200,000 wei and a contribution of 92,340,160,000 wei, the
 Fluent ID needs 1,000,023,085,040,000 wei. The gateway deducts the live fee at execution,
 so the amount received can change. A known fee change requires another Review.
 
-This flow is for simulation. It accepts a deployed Kernel 0.3.3 with the ECDSA validator,
-EntryPoint 0.7, the testnet WETH and native gateway, and the simulation Safe
-`0x3333333333333333333333333333333333333333`. Only the service submits the signed operation.
+Both modes require a deployed Kernel 0.3.3 with the ECDSA validator, EntryPoint 0.7,
+testnet WETH and the native gateway. Only simulation uses
+`0x3333333333333333333333333333333333333333`. The widget rebuilds the exact calls to pull
+and unwrap the covered amount and send the principal plus the full quoted fee to the
+gateway. It signs the matching operation in Prompt mode.
 The widget needs Web Locks to coordinate confirmation and signing across tabs on the
-same origin. Without Web Locks, ordinary pricing and reimbursement remain available.
+same origin. Without Web Locks, ordinary pricing remains available and only the boolean
+opt-in permits reimbursement.
 Max then uses the ordinary fee and gas reserve even before a receiving wallet connects.
 Before submission the widget saves the operation ID, hash, principal and status in
 local storage. It needs writable storage to submit. Reopen Withdraw in the same App
-and browser with the same account to resume a pending operation. If storage fills after
+and browser with the same account to resume a pending operation. Simulation and funded
+records are separate. A new approved proxy on the same origin and service still recovers
+an unresolved funded Withdrawal by operation ID. If storage fills after
 submission, the page keeps the latest status in memory while the saved record remains
 unchanged. A reload resumes status checks from that record.
 
@@ -352,15 +402,10 @@ The widget refreshes balances once per operation when the service reports a sour
 transaction, even if the amount requires review. Closing Withdraw stops further status
 checks. A response already on its way still refreshes balances if the same Fluent ID
 and Network remain active. Source confirmation and Sepolia delivery are separate.
-Live execution would require independent verification that a released reservation
-cannot be executed later.
+A `review_required` status stops polling and blocks a new attempt. Contact support
+with the operation ID. The service must prove that a released reservation cannot
+execute later.
 
 To run the mocked Review from a built checkout, use
 `pnpm --filter @fluent.xyz/connect exec vitest run src/bridge/BridgeWithdrawForm.passportExecution.test.tsx`.
 The test uses a mock Signer, chain reads and Passport service. It sends no transaction.
-
-Standalone Wallet can pin the published `@fluent.xyz/connect` release containing this option,
-keep the existing `ctx.renderBridge(onClose)` in its modal and enable the option behind its
-Passport rollout flag after service verification. For local checks intercept HTTP in tests.
-Before enabling funded routes, compare the user's actual cost, reimbursement and remaining
-uses with the quote and service settlement.

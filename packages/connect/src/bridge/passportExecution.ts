@@ -5,9 +5,11 @@ import {
   getAddress,
   isAddress,
   isAddressEqual,
+  isHex,
   maxUint256,
   padHex,
   parseAbi,
+  verifyMessage,
   zeroAddress,
   type Address,
   type Hash,
@@ -16,6 +18,7 @@ import {
 import { entryPoint07Address, getUserOperationHash } from "viem/account-abstraction";
 import { z } from "zod";
 
+import { simulationSafe, verifyPassportSafe } from "../core/passportSafe";
 import { kernelAbi, predictedAccount, PROFILE, rootValidator } from "../recovery/profile";
 import { encodeBatchCall } from "../widget/batchOperation";
 import { readFluentSignerChainCheck, type FluentZeroDevKernel } from "../widget/zerodevSession";
@@ -24,8 +27,6 @@ import { getFluentBridgeRoute } from "./route";
 import { getBridgeToken } from "./tokens";
 import { buildFluentWithdrawalCalls, readCanonicalWithdrawalFee } from "./withdrawal";
 
-// The Safe is the isolated simulation's account. A live payer needs a reviewed deployment.
-const sponsor = getAddress("0x3333333333333333333333333333333333333333");
 const weth = getAddress("0x927c469e58daab257ea60b2d8c37bedd2a203a54");
 const route = getFluentBridgeRoute("testnet");
 const token = getBridgeToken("testnet", "ETH");
@@ -59,7 +60,7 @@ const terms = z.object({
   covered_atomic: atomic,
   user_fee_atomic: atomic,
   expected_output_atomic: atomic,
-  // The simulation's outer caller pays gas. No user gas debit is authorized.
+  // The outer caller pays gas. No user gas debit is authorized.
   user_gas_atomic: atomic.default("0").pipe(z.literal(0n)),
 });
 
@@ -189,19 +190,26 @@ async function verifyAccount(
     nonce !== currentNonce
   )
     throw new Error("Unsupported Fluent ID");
+  return owner;
 }
 
 export class InsufficientBalance extends Error {}
 
-export function passportWithdrawalSigner(kernel: FluentZeroDevKernel, sender: Address) {
+export function passportWithdrawalSigner(
+  kernel: FluentZeroDevKernel,
+  sender: Address,
+  testnetSafe?: Address,
+) {
   if (
     !route?.withdrawal ||
     kernel.chain.id !== 20994 ||
     kernel.signerMode !== "prompt" ||
     kernel.signerSource !== "privy" ||
+    !isAddressEqual(kernel.smartAccountAddress, sender) ||
     !isAddressEqual(kernel.account.address, sender)
   )
     return;
+  const sponsor = testnetSafe ?? simulationSafe;
   const trustedRoute = route;
   const { nativeGateway: gateway, bridge } = route.withdrawal;
   const readFee = () => readCanonicalWithdrawalFee(kernel.publicClient, bridge);
@@ -267,7 +275,10 @@ export function passportWithdrawalSigner(kernel: FluentZeroDevKernel, sender: Ad
         user_op_hash !== confirmed.user_op_hash.toLowerCase()
       )
         throw new Error("Invalid operation");
-      await verifyAccount(kernel, sender, op.nonce);
+      const [owner] = await Promise.all([
+        verifyAccount(kernel, sender, op.nonce),
+        testnetSafe && verifyPassportSafe(kernel.publicClient, testnetSafe),
+      ]);
       if (!current()) throw new RequoteRequired();
       await readFluentSignerChainCheck(kernel.account)?.();
       const [fee, balance] = await Promise.all([
@@ -276,10 +287,20 @@ export function passportWithdrawalSigner(kernel: FluentZeroDevKernel, sender: Ad
       ]);
       if (balance < intent.amount + quote.user_fee_atomic + quote.user_gas_atomic)
         throw new InsufficientBalance();
-      if (!current() || fee !== intent.fee || Date.parse(quote.expires_at) <= Date.now())
+      if (
+        !current() ||
+        !isAddressEqual(kernel.account.address, sender) ||
+        fee !== intent.fee ||
+        Date.parse(quote.expires_at) <= Date.now()
+      )
         throw new RequoteRequired();
       const signature: unknown = await kernel.account.signUserOperation(userOperation);
-      if (typeof signature !== "string" || !/^0x[\da-fA-F]{130}$/.test(signature))
+      if (
+        !isHex(signature) ||
+        !/^0x[\da-fA-F]{130}$/.test(signature) ||
+        (testnetSafe &&
+          !(await verifyMessage({ address: owner, message: { raw: user_op_hash }, signature })))
+      )
         throw new Error("Invalid signature");
       return {
         authorization_id: confirmed.authorization_id,

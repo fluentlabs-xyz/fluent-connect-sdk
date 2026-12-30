@@ -40,6 +40,14 @@ export function usePassportExecution({
   const api = session?.api;
   const signer = native ? session?.signer : undefined;
   const subject = session?.subject;
+  const funded = session?.funded;
+  // Keep the accepted Withdrawal on execution pricing across fee changes and failed requotes.
+  const draft = useMemo(
+    () => (funded && native && !attempt ? { api, subject, sender, recipient, amount } : undefined),
+    [funded, native, attempt, api, subject, sender, recipient, amount],
+  );
+  const [accepted, setAccepted] = useState<typeof draft>();
+  const requiresCoverage = !!draft && draft === accepted;
   const getToken = session?.getAuthToken;
   const enabled = !!(
     api &&
@@ -58,13 +66,14 @@ export function usePassportExecution({
     const intent = { sender, recipient, fee, amount };
     return {
       api,
+      funded,
       subject,
       getToken,
       signer,
       intent,
       body: executionBody(intent),
     };
-  }, [enabled, signer, api, subject, getToken, sender, recipient, fee, amount]);
+  }, [enabled, signer, api, funded, subject, getToken, sender, recipient, fee, amount]);
 
   type Operation = NonNullable<typeof operation>;
   type Preview = { operation: Operation } & (
@@ -80,6 +89,7 @@ export function usePassportExecution({
   const accepting = useRef<{ cancelled: boolean }>();
   const shown = preview?.operation === operation ? preview : undefined;
   const quote = shown?.mode === "execution" ? shown.quote : undefined;
+  const unavailable = requiresCoverage && (!operation || shown?.mode === "standard");
   useLayoutEffect(() => {
     const last = previous.current;
     previous.current = operation;
@@ -133,7 +143,11 @@ export function usePassportExecution({
         }
       } catch (error) {
         // Services without the execution endpoints may still offer reimbursement.
-        if (error instanceof CapabilityMissing && retry?.operation !== operation)
+        if (
+          !operation.funded &&
+          error instanceof CapabilityMissing &&
+          retry?.operation !== operation
+        )
           return { operation, mode: "legacy" };
       }
       return { operation, mode: "standard" };
@@ -166,6 +180,7 @@ export function usePassportExecution({
       return;
     const press = { cancelled: false };
     accepting.current = press;
+    setAccepted(draft);
     setPhase("preparing");
     setNotice(undefined);
     const { api, getToken, body, intent, signer } = operation;
@@ -216,7 +231,7 @@ export function usePassportExecution({
   };
 
   const confirmStandard: ConfirmSubsidy = async (finalFee) => {
-    if (!operation || active.current !== operation || pending()) return;
+    if (requiresCoverage || !operation || active.current !== operation || pending()) return;
     if (finalFee !== operation.intent.fee) {
       await reviewAgain(operation, "Terms changed. Review the fee again.");
       return;
@@ -234,8 +249,9 @@ export function usePassportExecution({
     balanceChangeId,
     phase: waiting ? "waiting" : phase,
     loading: !!operation && !shown,
+    unavailable,
     handles: !!operation && shown?.mode !== "legacy",
-    confirmStandard: shown?.mode === "standard" ? confirmStandard : undefined,
+    confirmStandard: !requiresCoverage && shown?.mode === "standard" ? confirmStandard : undefined,
     accept,
     status: attempt && (
       <div role="status" className="flex flex-col gap-3 text-sm">
@@ -287,11 +303,14 @@ export function usePassportExecution({
             <span>Estimated receipt {formatEther(quote.expected_output_atomic)} ETH</span>
             <span>The amount received can change with the bridge fee at execution.</span>
             <span className="break-all">Sepolia recipient {recipient}</span>
+            <span>Quote expires {new Date(quote.expires_at).toLocaleString()}</span>
             <span>
               {quote.remaining} monthly {quote.remaining === 1 ? "use" : "uses"} left · Resets{" "}
               {new Date(quote.resets_at).toLocaleString()}
             </span>
           </>
+        ) : unavailable ? (
+          <span>Passport coverage unavailable. Check again before signing.</span>
         ) : (
           <span>Standard fee {formatEther(operation.intent.fee)} ETH · Gas separate</span>
         )}
@@ -310,8 +329,13 @@ export function usePassportExecution({
         >
           Cancel withdrawal
         </Button>
+      ) : unavailable && operation ? (
+        <Button variant="ghost" onClick={() => reviewAgain(operation, "Review the fee again.")}>
+          Check coverage again
+        </Button>
       ) : (
-        quote && (
+        quote &&
+        !requiresCoverage && (
           <Button
             variant="ghost"
             onClick={() => operation && setPreview({ operation, mode: "standard" })}

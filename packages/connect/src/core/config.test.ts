@@ -325,6 +325,46 @@ describe("resolveFluentWidgetConfig", () => {
     );
   });
 
+  describe("passportTestnetSafe", () => {
+    const base = { appId: APP_ID, privyClientId: PRIVY_CLIENT_ID, network: "testnet" as const };
+    const proxy = "0x1234567890123456789012345678901234567890";
+
+    it("keeps funding and reimbursement off by default and enables funding independently", () => {
+      expect(resolveFluentWidgetConfig(base).passportTestnetSafe).toBeUndefined();
+      expect(resolveFluentWidgetConfig({ ...base, passportTestnetSafe: proxy })).toMatchObject({
+        passportSubsidies: false,
+        passportTestnetSafe: proxy,
+      });
+    });
+
+    it.each([
+      null,
+      1,
+      {},
+      "",
+      "0x1234",
+      "0x0000000000000000000000000000000000000000",
+      "0x3333333333333333333333333333333333333333",
+      "0x41675C099F32341bf84BFc5382aF534df5C7461a",
+      "0x29fcb43b46531bca003ddc8fcb67ffe91900c762",
+      "0x4e1dcf7ad4e460cfd30791ccc4f9c8a4f820ec67",
+    ])("refuses a value that cannot be the funded Safe proxy (%j)", (passportTestnetSafe) => {
+      // JavaScript Apps can supply values outside the declared Address type.
+      const config = { ...base, passportTestnetSafe } as FluentWidgetConfig;
+      expect(() => resolveFluentWidgetConfig(config)).toThrow(/passportTestnetSafe/);
+    });
+
+    it.each([
+      { network: "mainnet" as const },
+      { passportSubsidies: true },
+      { passportSubsidies: false },
+    ])("refuses the funded pin with %j", (options) => {
+      expect(() =>
+        resolveFluentWidgetConfig({ ...base, ...options, passportTestnetSafe: proxy }),
+      ).toThrow(/passportTestnetSafe/);
+    });
+  });
+
   it.each([null, "true", 1, {}, []])(
     "rejects a passportSubsidies value that is not a boolean (%s)",
     (passportSubsidies) => {
