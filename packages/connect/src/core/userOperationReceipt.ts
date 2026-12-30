@@ -127,7 +127,8 @@ type FluentInclusionBundlerClient<receipt> = {
  * `anchorBlockNumber`, and assembles the receipt in the shape of the bundler's
  * `eth_getUserOperationReceipt`, so the rest of a send cannot tell the two apart. A missing
  * anchor, or a chain read that fails after the transport's own retries, hands the wait to the
- * bundler for what is left of one 120 s deadline, which bounds requests in flight too. Throws
+ * bundler for what is left of one deadline, `timeout` after the wait starts, which bounds requests
+ * in flight too. Throws
  * viem's `WaitForUserOperationReceiptTimeoutError`, as `waitForUserOperationReceipt` does, when
  * no receipt is found in time.
  */
@@ -144,6 +145,8 @@ export async function waitForFluentUserOperationReceipt<
   /** From `readFluentInclusionAnchor`. Absent means the chain could not be anchored. */
   anchorBlockNumber: bigint | undefined;
   receiptSource: FluentReceiptSource;
+  /** How long the whole wait may take, in milliseconds. Defaults to `FLUENT_INCLUSION_TIMEOUT_MS`. */
+  timeout?: number;
   /** Called with the source that produced the receipt, for this send's diagnostics. */
   onReceiptSource?: (source: FluentReceiptSource) => void;
   /** `Date.now`, replaced only by tests that control time. */
@@ -151,7 +154,8 @@ export async function waitForFluentUserOperationReceipt<
 }): Promise<receipt> {
   const { bundlerClient, chainClient, hash, entryPoint, anchorBlockNumber, receiptSource } = params;
   const now = params.now ?? (() => Date.now());
-  const deadlineAt = now() + FLUENT_INCLUSION_TIMEOUT_MS;
+  const timeout = params.timeout ?? FLUENT_INCLUSION_TIMEOUT_MS;
+  const deadlineAt = now() + timeout;
   const reportSource = (source: FluentReceiptSource) => {
     try {
       params.onReceiptSource?.(source);
@@ -160,14 +164,14 @@ export async function waitForFluentUserOperationReceipt<
       // nor the wait the error it is about to raise.
     }
   };
-  // `timeout` is the whole 120 s when the wait starts on the bundler, and what is left of it
+  // `msLeft` is the whole `timeout` when the wait starts on the bundler, and what is left of it
   // after a chain-side failure: a fallback does not restart the deadline.
-  const waitOnBundler = (timeout = FLUENT_INCLUSION_TIMEOUT_MS) => {
+  const waitOnBundler = (msLeft = timeout) => {
     reportSource("bundler");
     return bundlerClient.waitForUserOperationReceipt({
       hash,
       pollingInterval: FLUENT_INCLUSION_POLL_INTERVAL_MS,
-      timeout,
+      timeout: msLeft,
     });
   };
   const remainingMs = () => Math.max(1, deadlineAt - now());

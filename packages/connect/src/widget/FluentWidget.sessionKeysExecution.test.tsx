@@ -3114,6 +3114,36 @@ describe("a new session key for each Session grant", () => {
     expect(keptGrantRecord()?.pubkey).toBe(requested);
   });
 
+  it("keeps the newer active revision when an older operation's metadata answers last", async () => {
+    await openApp("installed");
+    let answerFirst = () => {};
+    const first = new Promise<void>((done) => {
+      answerFirst = done;
+    });
+    let held = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), ORIGIN);
+      if (held || !url.pathname.endsWith(`/wallet/apps/${APP_ID}`)) return fakeFetch(input, init);
+      held = true;
+      // Answered with the revision of the moment it was asked, delivered once released.
+      const response = await fakeFetch(input, init);
+      await first;
+      return response;
+    });
+    const older = refusalOf(execute());
+    await waitFor(() => expect(held).toBe(true));
+    world.metadata.policy_revision.revision = 2;
+    expect(await refusalOf(execute())).toMatchObject({ code: "consent_required" });
+    answerFirst();
+    await older;
+    await settle();
+    // Revision 2 is still the active one, so the kept revision-1 grant asks for consent.
+    walletWindow("refuse");
+    const next = refusalOf(execute());
+    expect(window.open).toHaveBeenCalledTimes(1);
+    await next;
+  });
+
   it.each(["grant_ended", "grant_absent", "revision_invalid"])(
     "asks consent for a new key after an execution refused with %s",
     async (reason) => {

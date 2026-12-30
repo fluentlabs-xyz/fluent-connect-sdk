@@ -638,6 +638,15 @@ describe("executeSessionCalls waiting for inclusion", () => {
     expect(fromBundler).toEqual(fromChain);
   });
 
+  it("resolves when the bundler shows the receipt after 120 seconds but inside the operation's window", async () => {
+    world.logsFail = true;
+    const run = execute().catch((error: unknown) => error);
+    await vi.waitFor(() => expect(world.receiptsAsked).toBeGreaterThan(0));
+    await vi.advanceTimersByTimeAsync(125_000);
+    world.included = "succeeded";
+    expect(await throughDelays(run)).toMatchObject({ hash: TRANSACTION_HASH });
+  });
+
   it("names the operation when neither the chain nor the bundler shows it in time", async () => {
     world.logsFail = true;
     expect(await executeUnanswered()).toMatchObject({

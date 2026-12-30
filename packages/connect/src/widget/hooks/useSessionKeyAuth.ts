@@ -380,7 +380,11 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     key: string;
     rules: SessionGrantRule[] | null;
     revision: number | null;
+    /** The `metadataRequests` number of the read these came from. */
+    request: number;
   } | null>(null);
+  /** Numbers each read of the App's metadata as it starts, so that an older answer never wins. */
+  const metadataRequests = useRef(0);
   const consent = useRef<PendingConsent | null>(null);
   /** The "Click to continue" notice of a blocked window, while it is offered. */
   const blockedNotice = useRef<string | null>(null);
@@ -479,13 +483,19 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const read = (delay: number) => {
+      const request = ++metadataRequests.current;
       void fetchAppSessionMetadata({ publicApiUrl, appId, chainId }).then((metadata) => {
         if (!live) return;
-        setRules({
-          key: rulesKey,
-          rules: readActiveSessionRules(metadata, appId, chainId),
-          revision: readActiveRevision(metadata, appId, chainId),
-        });
+        setRules((known) =>
+          known?.key === rulesKey && known.request > request
+            ? known
+            : {
+                key: rulesKey,
+                rules: readActiveSessionRules(metadata, appId, chainId),
+                revision: readActiveRevision(metadata, appId, chainId),
+                request,
+              },
+        );
         if (metadata === null) {
           retry = setTimeout(
             () => read(Math.min(delay * 2, SESSION_POLICY_RETRY_MAX_DELAY_MS)),
@@ -870,6 +880,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   const sessionContext = useCallback(
     (generation: ScopeGeneration | null, epoch: string, wanted: () => boolean) => {
       let metadataRead: Promise<unknown> | undefined;
+      let request = 0;
       return async (): Promise<SessionExecutionContext> => {
         // Read when the context is built: a consent kept for a new key has moved it there.
         const pubkey = generation?.pubkey;
@@ -877,17 +888,26 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
         const heldGrant = () =>
           readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() });
         const reads = metadataRead === undefined;
-        metadataRead ??= fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
+        if (reads) {
+          request = ++metadataRequests.current;
+          metadataRead = fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
+        }
         const metadata = await metadataRead;
         const revision = readActiveRevision(metadata, appId, chainId);
-        // Published by the call that read it only: a later call of a long operation would put
-        // back a revision another operation has since replaced.
+        // Published by the call that read it only, and only over an older read's answer: a read
+        // that started earlier and answered later would put back a revision since replaced.
         if (reads && metadata !== null && stillCurrent(generation, epoch)) {
-          setRules((known) =>
-            known?.key === rulesKey && known.revision !== revision
-              ? { key: rulesKey, rules: readActiveSessionRules(metadata, appId, chainId), revision }
-              : known,
-          );
+          setRules((known) => {
+            if (known?.key !== rulesKey || known.request > request) return known;
+            return known.revision === revision
+              ? { ...known, request }
+              : {
+                  key: rulesKey,
+                  rules: readActiveSessionRules(metadata, appId, chainId),
+                  revision,
+                  request,
+                };
+          });
         }
         const key = await loadSessionKey(sessionKeySlot(appId, chainId));
         const grant = await verifySessionGrant(heldGrant(), {

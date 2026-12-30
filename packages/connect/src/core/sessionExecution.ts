@@ -229,6 +229,8 @@ export async function executeSessionCalls(params: {
       entryPoint: entryPoint07Address,
       anchorBlockNumber: sent.anchorBlockNumber,
       receiptSource: "chain",
+      // The operation's own window, so that `reconcile` and this wait give up at the same time.
+      timeout: Math.max(sent.deadline - Date.now(), RECEIPT_POLL_MS),
     });
   } catch (error) {
     if (error instanceof FluentAuthError) throw error;
