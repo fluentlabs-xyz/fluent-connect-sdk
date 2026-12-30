@@ -1,0 +1,5 @@
+{
+  "name": "published-sdk-fixtures",
+  "private": true,
+  "packageManager": "pnpm@9.15.4"
+}

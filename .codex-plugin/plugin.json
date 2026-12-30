@@ -1,0 +1,22 @@
+{
+  "name": "fluent-connect",
+  "version": "0.1.0",
+  "description": "Set up Fluent ID login and gas sponsorship on Fluent Testnet, dev environment only, through the dev Connect MCP.",
+  "author": { "name": "Fluent Labs", "url": "https://fluent.xyz" },
+  "homepage": "https://github.com/fluentlabs-xyz/fluent-connect-sdk/blob/main/docs/agent-onboarding.md",
+  "repository": "https://github.com/fluentlabs-xyz/fluent-connect-sdk",
+  "license": "Apache-2.0",
+  "skills": "./skills/",
+  "mcpServers": {
+    "fluent-connect-dev": {
+      "type": "http",
+      "url": "https://dashboard.fluent-connect.dev.gblend.xyz/mcp"
+    }
+  },
+  "interface": {
+    "displayName": "Fluent Connect",
+    "shortDescription": "Fluent ID login and gas sponsorship on Fluent Testnet",
+    "developerName": "Fluent Labs",
+    "category": "Developer Tools"
+  }
+}

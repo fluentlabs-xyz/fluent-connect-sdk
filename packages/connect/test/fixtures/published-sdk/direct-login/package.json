@@ -1,0 +1,25 @@
+{
+  "name": "direct-login",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@fluent.xyz/connect": "0.10.1",
+    "@tanstack/react-query": "5.109.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "viem": "2.58.16",
+    "wagmi": "2.19.5"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "4.7.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.4"
+  }
+}

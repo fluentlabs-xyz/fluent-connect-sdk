@@ -27,7 +27,7 @@
  *   back with a one-time `code` and the App's `state` in the query.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -672,14 +672,20 @@ const STORAGE_FAULTS = {
   },
 };
 
-main().then(
-  (code) => process.exit(code),
-  (error) => {
-    if (error instanceof SetupError) {
-      console.error(`SETUP FAILURE: ${error.message}`);
+// Runs only as a script, so that the published-SDK steps of `apps/e2e-harness` can import the fakes.
+if (
+  process.argv[1] &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+) {
+  main().then(
+    (code) => process.exit(code),
+    (error) => {
+      if (error instanceof SetupError) {
+        console.error(`SETUP FAILURE: ${error.message}`);
+        process.exit(2);
+      }
+      console.error(`SETUP FAILURE: ${error?.stack ?? error}`);
       process.exit(2);
-    }
-    console.error(`SETUP FAILURE: ${error?.stack ?? error}`);
-    process.exit(2);
-  },
-);
+    },
+  );
+}

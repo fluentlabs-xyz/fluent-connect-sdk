@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "docs": {
+      "type": "http",
+      "url": "https://docs.example.com/mcp"
+    },
+    "fluent-connect-dev": {
+      "type": "http",
+      "url": "https://dashboard.fluent-connect.dev.gblend.xyz/mcp"
+    }
+  }
+}

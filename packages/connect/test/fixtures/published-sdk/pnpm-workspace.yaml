@@ -1,0 +1,5 @@
+packages:
+  - starter
+  - existing-vite
+  - existing-next
+  - direct-login
