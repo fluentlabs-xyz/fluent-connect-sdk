@@ -17,7 +17,9 @@ export default defineConfig({
     pool: "threads",
     // The session key browser scenarios run in real Chromium through their own runner
     // (`test/browser/sessionKeys.runner.mjs`); they are not Vitest files.
-    exclude: [...configDefaults.exclude, "test/browser/**"],
+    // The published-SDK projects carry their own tests, which their own install runs
+    // (`test/publishedSdkHarness.ts`).
+    exclude: [...configDefaults.exclude, "test/browser/**", "test/fixtures/published-sdk/**"],
     setupFiles: ["./test/jsdomPolyfills.ts"],
     server: {
       deps: {
