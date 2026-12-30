@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { keccak256, stringToHex } from "viem";
 import { z } from "zod";
 
@@ -40,12 +40,7 @@ const result = z.object({
 });
 
 function terminal(value: Attempt["status"]) {
-  return (
-    value === "delivered" ||
-    value === "expired" ||
-    value === "failed" ||
-    value === "review_required"
-  );
+  return value === "delivered" || value === "expired" || value === "failed";
 }
 
 function subscribe(update: () => void) {
@@ -104,15 +99,30 @@ function parse(raw: string | null) {
 
 // The service can expire only an unclaimed reservation. Neither a quote deadline nor
 // a submit conflict revokes a Kernel signature that has already left the browser.
-function reconcile(key: string, response: unknown, source: "submit" | "status") {
+function reconcile(key: string, response: unknown, source: "submit" | "status", funded: boolean) {
   const attempt = parse(read(key));
   const parsed = result.safeParse(response);
   if (!attempt || terminal(attempt.status) || !parsed.success) return;
   const next = parsed.data;
   if (next.operation_id !== attempt.operation_id) return;
+  const invalidated = next.reason === "authorization_invalidated";
   // The Kernel can spend ETH even if the gateway pays a different amount on Sepolia.
   if (next.tx_hash) attempt.hasSourceTransaction = true;
   const hasMessage = next.message_hash !== null || next.actual_output_atomic !== null;
+  // The service can prove a Safe cancellation after initially requesting review. A
+  // missing transaction alone cannot release a signature or undo a known source spend.
+  if (invalidated || attempt.status === "review_required") {
+    const cancelled =
+      funded &&
+      next.status === "failed" &&
+      invalidated &&
+      next.user_op_hash?.toLowerCase() === attempt.user_op_hash &&
+      attempt.status !== "source_confirmed" &&
+      !attempt.hasSourceTransaction &&
+      !hasMessage;
+    save(key, { ...attempt, status: cancelled ? "failed" : "review_required" });
+    return;
+  }
   const invalidReservation = next.status === "reserved" && (next.tx_hash !== null || hasMessage);
   const invalidExpiry =
     next.status === "expired" &&
@@ -175,8 +185,11 @@ export function usePassportAttemptSnapshot(
 export function usePassportAttempt(session: Session | undefined, sender: string | undefined) {
   const api = session?.api;
   const getToken = session?.getAuthToken;
+  const funded = session?.funded === true;
   const { key, raw, attempt, balanceChangeId } = usePassportAttemptSnapshot(session, sender);
   const locks = key ? globalThis.navigator?.locks : undefined;
+  const [requested, setRequested] = useState<Attempt>();
+  const checking = !!attempt && requested === attempt;
   const localBusy = useSyncExternalStore(
     key ? subscribe : inactive,
     () => !!key && localRequests.has(key),
@@ -184,6 +197,7 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
   );
   useEffect(() => {
     if (!api || !getToken || !key || !locks || !attempt || terminal(attempt.status)) return;
+    if (attempt.status === "review_required" && !checking) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -191,7 +205,7 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
         await locks.request(key, async () => {
           if (!active || read(key) !== raw) return;
           const token = await getToken();
-          if (!active) return;
+          if (!active || read(key) !== raw) return;
           const response = await passportRequest(
             api,
             token,
@@ -199,23 +213,30 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
           );
           // Closing Withdraw stops future polls. An outstanding receipt still belongs
           // to the original account's operation if its marker is unchanged.
-          if (read(key) === raw) reconcile(key, response, "status");
+          if (read(key) === raw) reconcile(key, response, "status", funded);
         });
       } catch {
         // A timeout cannot rule out inclusion. Only status is safe to retry.
       }
-      if (active) timer = setTimeout(poll, 5000);
+      if (!active) return;
+      if (checking) setRequested(undefined);
+      else timer = setTimeout(poll, 5000);
     };
     void poll();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [key, api, getToken, attempt, locks, raw]);
+  }, [key, api, getToken, attempt, locks, raw, checking, funded]);
 
   return {
     attempt,
     balanceChangeId,
+    checking,
+    checkStatus:
+      funded && locks && attempt?.status === "review_required"
+        ? () => setRequested(attempt)
+        : undefined,
     canLock: !!locks,
     localBusy,
     pending: () => !!key && !!read(key),
@@ -237,14 +258,7 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
       }
     },
     reset: async () => {
-      if (
-        !key ||
-        !locks ||
-        !attempt ||
-        !terminal(attempt.status) ||
-        attempt.status === "review_required"
-      )
-        return;
+      if (!key || !locks || !attempt || !terminal(attempt.status)) return;
       try {
         await locks.request(key, () => {
           if (read(key) === raw) save(key);
@@ -278,7 +292,7 @@ export function usePassportAttempt(session: Session | undefined, sender: string 
         throw new Error("Cannot track withdrawal");
       try {
         const response = await passportRequest(api, token, "execution/submit", body, 202);
-        reconcile(key, response, "submit");
+        reconcile(key, response, "submit", funded);
       } catch {
         // Even a 409 needs an authenticated status read for this operation before retry.
       }

@@ -7,8 +7,8 @@
  * - SafeProxy and Safe runtime bytecode from @safe-global/safe-contracts@1.4.1.
  * - viem@2.52.0 disposable Signer behind @zerodev/sdk@5.5.10's ECDSA validator.
  * - @wagmi/core@2.22.1 mock connector for the recipient on Sepolia.
- * - fetch for token prices, App balances and the service's withdrawal-execution.json at 44b191c.
- *   The funded variant uses a separate proxy, live nonce sequence and freshly encoded batch.
+ * - fetch for prices, App balances and the service's withdrawal-execution.json.
+ * - passportFunded.json uses the service's buildWithdrawal and withdrawalStatus for a mock Safe.
  * - the smart account's sendCalls rejects an ordinary Withdrawal before broadcast.
  * - Web Locks with one exclusive holder per name, including a holder in another tab.
  * - local storage that can refuse the reservation or a later status update.
@@ -46,6 +46,7 @@ import { WagmiProvider, createConfig } from "wagmi";
 import { connect, disconnect } from "wagmi/actions";
 import { mock } from "wagmi/connectors";
 
+import funded from "../../test/fixtures/passportFunded.json";
 import runtime from "../../test/fixtures/safe141.json";
 import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
 import { predictedAccount, PROFILE, rootValidator } from "../recovery/profile";
@@ -79,7 +80,9 @@ const recipient = getAddress("0x291FDE751a065F3f11De9ba471A551a644614b0E");
 const entryPoint = getEntryPoint("0.7");
 const amount = 1000000000000000n;
 const fee = 115425200000n;
-const nonce = (BigInt(PROFILE.validator) << 80n) | (7n << 64n);
+const simulationNonce = (BigInt(PROFILE.validator) << 80n) | (7n << 64n);
+const fundedNonce = (BigInt(PROFILE.validator) << 80n) | (32768n << 64n) | 1n;
+const noHook = getAddress("0x0000000000000000000000000000000000000001");
 const sign = vi.fn(disposable.signMessage);
 const sendCalls = vi.fn();
 const refreshBalances = vi.fn();
@@ -119,9 +122,15 @@ function read(data: Hex, to?: string) {
     return padHex(rootValidator, { dir: "right" });
   if (selector === toFunctionSelector("ecdsaValidatorStorage(address)")) return padHex(owner);
   if (selector === toFunctionSelector("validationConfig(bytes21)"))
-    return encodeAbiParameters([{ type: "uint32" }, { type: "address" }], [1, zeroAddress]);
-  if (selector === toFunctionSelector("getNonce(address,uint192)"))
-    return numberToHex((BigInt(`0x${data.slice(-64)}`) << 64n) + (pin ? 2n : 0n), { size: 32 });
+    return encodeAbiParameters(
+      [{ type: "uint32" }, { type: "address" }],
+      [1, pin ? noHook : zeroAddress],
+    );
+  if (selector === toFunctionSelector("getNonce(address,uint192)")) {
+    const nonce = pin ? fundedNonce : simulationNonce;
+    if (BigInt(`0x${data.slice(-64)}`) !== nonce >> 64n) throw new Error("Unexpected nonce key");
+    return numberToHex(nonce, { size: 32 });
+  }
   throw new Error("Unexpected call");
 }
 
@@ -155,18 +164,9 @@ const rpc = custom(
 
 function terms() {
   return {
-    eligible: true,
-    mode: "execution",
-    quote_id: "q1",
-    policy_version: 3,
-    config_version: 7,
-    remaining: 1,
-    expires_at: "2027-01-15T12:01:00Z",
-    resets_at: "2027-02-01T00:00:00Z",
-    fee_atomic: fee.toString(),
+    ...funded.quote,
     covered_atomic: (fee - share).toString(),
     user_fee_atomic: share.toString(),
-    expected_output_atomic: amount.toString(),
   };
 }
 
@@ -211,6 +211,8 @@ let hold: Promise<void> | undefined;
 let holdReceipt: Promise<void> | undefined;
 let changeAtConfirm: () => void;
 async function prepared(operation_id: string) {
+  if (pin && !fault && share === BigInt(funded.quote.user_fee_atomic))
+    return { ...funded.confirm, operation_id };
   const sponsor = pin ? proxy : simulation;
   const calls = [
     {
@@ -257,7 +259,7 @@ async function prepared(operation_id: string) {
     fault === "non-reverting batch" ? `0x${data.slice(2, 12)}01${data.slice(14)}` : data;
   const operation = {
     sender,
-    nonce: nonce + (pin ? 2n : 0n) + (fault === "wrong nonce" ? 1n : 0n),
+    nonce: (pin ? fundedNonce : simulationNonce) + (fault === "wrong nonce" ? 1n : 0n),
     callData,
     callGasLimit: 2500000n,
     verificationGasLimit: 900000n,
@@ -270,7 +272,7 @@ async function prepared(operation_id: string) {
     policy_version: fault === "policy change" ? 4 : 3,
     source_chain_id: fault === "wrong chain" ? 1 : chain.id,
     operation_id,
-    authorization_id: "a1",
+    authorization_id: pin ? funded.confirm.authorization_id : "a1",
     entry_point: entryPoint.address,
     sponsor_address: fault === "wrong Safe" ? simulation : sponsor,
     weth_address: weth,
@@ -417,6 +419,11 @@ beforeEach(async () => {
 });
 
 function receipt(operation_id: string) {
+  if (pin && lastHash === funded.confirm.user_op_hash) {
+    if (withdrawStatus === "pending") return { ...funded.pending, operation_id };
+    if (withdrawStatus === "review_required") return { ...funded.review, operation_id };
+    if (withdrawStatus === "failed") return { ...funded.invalidated, operation_id };
+  }
   const confirmed = withdrawStatus === "source_confirmed" || withdrawStatus === "delivered";
   if (confirmed && balance >= amount + share) balance -= amount + share;
   return {
@@ -1146,6 +1153,167 @@ it("resumes a lost submit response by ID and distinguishes source confirmation f
   expect(sendCalls).not.toHaveBeenCalled();
 });
 
+it.each(["submit", "status"])(
+  "offers a new Review only after the funded Safe cancellation is proven by %s",
+  async (source) => {
+    pin = proxy;
+    lost = source === "status";
+    withdrawStatus = "failed";
+    await review();
+    fireEvent.click(accept());
+    await screen.findByText(/Withdrawal failed/);
+    expect(requests[0]?.body).toEqual(funded.request);
+    expect(requests[2]?.body).toEqual({
+      operation_id: expect.any(String),
+      authorization_id: funded.confirm.authorization_id,
+      user_op_hash: funded.confirm.user_op_hash,
+      signature: await sign.mock.results[0]?.value,
+    });
+    expect(requests.at(-1)?.path).toContain(`execution/${source}`);
+    expect(refreshBalances).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Review new terms"));
+    await screen.findByText("Passport subsidy at execution");
+    expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+    expect(sign).toHaveBeenCalledOnce();
+    expect(sendCalls).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { reason: null },
+  { reason: "execution_failed" },
+  { user_op_hash: null },
+  { user_op_hash: padHex("0x07") },
+  { tx_hash: padHex("0x08") },
+  { message_hash: padHex("0x09") },
+  { actual_output_atomic: "0" },
+  { actual_output_atomic: amount.toString() },
+])("keeps a contradictory funded cancellation under review with %j", async (evidence) => {
+  pin = proxy;
+  lost = true;
+  withdrawStatus = "failed";
+  statusOverride = evidence;
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  expect(screen.queryByText("Review new terms")).toBeNull();
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
+it("keeps a failure without a transaction under review in simulation", async () => {
+  lost = true;
+  withdrawStatus = "failed";
+  statusOverride = { reason: "authorization_invalidated" };
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  expect(screen.queryByText("Check status")).toBeNull();
+  expect(screen.queryByText("Review new terms")).toBeNull();
+});
+
+it.each(modes)(
+  "accepts a proven inner failure with a source transaction ($mode)",
+  async ({ safe }) => {
+    pin = safe;
+    lost = true;
+    withdrawStatus = "failed";
+    statusOverride = { reason: "execution_failed", tx_hash: padHex("0x08") };
+    await review();
+    fireEvent.click(accept());
+    await screen.findByText(/Withdrawal failed/);
+    screen.getByText("Review new terms");
+    expect(refreshBalances).toHaveBeenCalledOnce();
+    expect(sign).toHaveBeenCalledOnce();
+    expect(sendCalls).not.toHaveBeenCalled();
+  },
+);
+
+it("checks only the original funded operation after closing Withdraw, reloading and rotating the Safe", async () => {
+  pin = proxy;
+  lost = true;
+  withdrawStatus = "review_required";
+  const first = await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  const path = requests.at(-1)?.path;
+  expect(path).toMatch(/^execution\/status\//);
+  const count = requests.length;
+  first.close();
+  first.reopen();
+  await screen.findByText(/review_required/);
+  first.changeAccount();
+  expect(screen.queryByText(/review_required/)).toBeNull();
+  first.unmount();
+
+  pin = getAddress("0x0123456789012345678901234567890123456789");
+  const wallet = await mount();
+  await screen.findByText(/review_required/);
+  expect(requests).toHaveLength(count);
+  expect(screen.queryByText("Review new terms")).toBeNull();
+  withdrawStatus = "failed";
+  let release = () => {};
+  holdReceipt = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fireEvent.click(screen.getByText("Check status"));
+  await vi.waitFor(() => expect(requests).toHaveLength(count + 1));
+  expect(requests.at(-1)).toEqual({ path, body: null, auth: "Bearer session" });
+  expect(screen.getByRole("button", { name: "Checking status…" }).hasAttribute("disabled")).toBe(
+    true,
+  );
+  wallet.close();
+  await act(async () => {
+    release();
+    await holdReceipt;
+  });
+  wallet.unmount();
+  await mount();
+  await screen.findByText(/Withdrawal failed/);
+  screen.getByText("Review new terms");
+  expect(requests).toHaveLength(count + 1);
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
+it("keeps a funded review locked until a matching final status arrives", async () => {
+  pin = proxy;
+  withdrawStatus = "review_required";
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  withdrawStatus = "failed";
+  for (const response of [
+    { status: "review_required" },
+    { status: "pending", reason: null },
+    { status: "expired", reason: null },
+    { operation_id: "different" },
+    { tx_hash: undefined },
+    { actual_output_atomic: undefined },
+    { message_hash: undefined },
+    { user_op_hash: padHex("0x07") },
+    { user_op_hash: null },
+    { reason: "execution_failed" },
+  ]) {
+    statusOverride = response;
+    const count = requests.length;
+    await act(async () => {
+      fireEvent.click(screen.getByText("Check status"));
+    });
+    await vi.waitFor(() => expect(requests).toHaveLength(count + 1));
+    await screen.findByText("Check status");
+    screen.getByText(/review_required/);
+    expect(screen.queryByText("Review new terms")).toBeNull();
+    expect(requests.at(-1)?.path).toMatch(/^execution\/status\//);
+  }
+  statusOverride = {};
+  fireEvent.click(screen.getByText("Check status"));
+  await screen.findByText(/Withdrawal failed/);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
 it("recovers a lost funded submit across Safe rotation without exposing it in simulation", async () => {
   pin = proxy;
   lost = true;
@@ -1186,6 +1354,12 @@ it("recovers a lost funded submit across Safe rotation without exposing it in si
   await mount();
   await screen.findByText(/review_required/);
   expect(requests).toHaveLength(count);
+  withdrawStatus = "failed";
+  fireEvent.click(screen.getByText("Check status"));
+  await vi.waitFor(() => expect(requests).toHaveLength(count + 1));
+  await screen.findByText("Check status");
+  screen.getByText(/review_required/);
+  expect(screen.queryByText("Review new terms")).toBeNull();
   expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
   expect(sign).toHaveBeenCalledOnce();
   expect(sendCalls).not.toHaveBeenCalled();

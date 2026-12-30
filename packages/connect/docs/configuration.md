@@ -402,9 +402,16 @@ The widget refreshes balances once per operation when the service reports a sour
 transaction, even if the amount requires review. Closing Withdraw stops further status
 checks. A response already on its way still refreshes balances if the same Fluent ID
 and Network remain active. Source confirmation and Sepolia delivery are separate.
-A `review_required` status stops polling and blocks a new attempt. Contact support
-with the operation ID. The service must prove that a released reservation cannot
-execute later.
+A `review_required` status stops automatic polling and blocks a new attempt. In funded
+mode, **Check status** makes one authenticated status request for the original operation.
+It works after reopening Withdraw or rotating the Safe. It never signs or submits again.
+
+The service can prove a Safe cancellation after initially requesting review. It reports
+`failed` with reason `authorization_invalidated`. The widget requires the original
+operation ID and UserOperation hash, no known source transaction and explicit nulls for
+the transaction hash, message hash and output. Only then can **Review new terms** start
+another Review after this cancellation. If the operation stays under review, contact
+support with the operation ID.
 
 To run the mocked Review from a built checkout, use
 `pnpm --filter @fluent.xyz/connect exec vitest run src/bridge/BridgeWithdrawForm.passportExecution.test.tsx`.

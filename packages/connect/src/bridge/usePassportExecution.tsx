@@ -35,8 +35,18 @@ export function usePassportExecution({
   refreshFee,
 }: Input) {
   const session = useContext(PassportSession);
-  const { attempt, balanceChangeId, canLock, localBusy, exclusive, pending, reset, submit } =
-    usePassportAttempt(session, native ? sender : undefined);
+  const {
+    attempt,
+    balanceChangeId,
+    canLock,
+    checking,
+    checkStatus,
+    localBusy,
+    exclusive,
+    pending,
+    reset,
+    submit,
+  } = usePassportAttempt(session, native ? sender : undefined);
   const api = session?.api;
   const signer = native ? session?.signer : undefined;
   const subject = session?.subject;
@@ -277,6 +287,11 @@ export function usePassportExecution({
           </>
         )}
         <span className="break-all">Operation ID {attempt.operation_id}</span>
+        {checkStatus && (
+          <Button onClick={checkStatus} disabled={checking}>
+            {checking ? "Checking status…" : "Check status"}
+          </Button>
+        )}
         {canLock && (status === "delivered" || status === "failed" || status === "expired") && (
           <Button onClick={reset}>
             {status === "delivered" ? "Make another withdrawal" : "Review new terms"}
