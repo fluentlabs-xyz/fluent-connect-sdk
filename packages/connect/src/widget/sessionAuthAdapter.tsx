@@ -60,6 +60,7 @@ export const sessionAuthAdapter = {
   useLoginWithEmail: () => EMAIL,
   useLoginWithOAuth: () => OAUTH,
   useLoginWithPasskey: () => PASSKEY,
+  useLoginWithTelegram: () => ({ login: refuse, state: { status: "initial" } }),
 } as unknown as FluentPrivyAdapter;
 
 /** Holds the App's session under the session key opt-in for the widget below it. */

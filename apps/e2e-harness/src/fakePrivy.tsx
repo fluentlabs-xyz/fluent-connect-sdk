@@ -208,6 +208,7 @@ export function createFakePrivyAdapter(options: FakePrivyOptions): FluentPrivyAd
       },
     }),
     useLoginWithOAuth: () => ({ state: { status: "initial" }, initOAuth: asyncNoop }),
+    useLoginWithTelegram: () => ({ login: asyncNoop, state: { status: "initial" } }),
     useLoginWithPasskey: () => ({ loginWithPasskey: asyncNoop }),
     useSignMessage: () => ({
       signMessage: async ({ message }: { message: string }) => ({

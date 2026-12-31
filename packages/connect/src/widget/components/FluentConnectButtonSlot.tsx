@@ -1,3 +1,4 @@
+import type { FluentWidgetRenderContext } from "../FluentWidget";
 import { createContext, type ReactNode, useContext } from "react";
 
 import { FluentWidgetConnectButton } from "../../components/FluentWidgetConnectButton";
@@ -30,6 +31,7 @@ interface FluentConnectButtonSlotProps {
   userXDisplayName?: string;
   userXHandle?: string;
   userGoogleName?: string;
+  userTelegram?: FluentWidgetRenderContext["userTelegram"];
   defaultLogoUrl?: string | null;
 }
 
@@ -53,6 +55,7 @@ export function FluentConnectButtonSlot({
   userXDisplayName,
   userXHandle,
   userGoogleName,
+  userTelegram,
   defaultLogoUrl,
 }: FluentConnectButtonSlotProps): ReactNode {
   const connectAddressLabel = hasConnectedAccount
@@ -84,6 +87,7 @@ export function FluentConnectButtonSlot({
     userXDisplayName,
     userXHandle,
     userGoogleName,
+    userTelegram,
     onClick: onTopConnectClick,
     openConnect,
     openAccount,

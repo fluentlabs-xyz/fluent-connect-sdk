@@ -6,7 +6,7 @@ import * as web from "@privy-io/react-auth";
  * `@privy-io/react-auth`. Its `PrivyProvider` owns session restoration, login and wallet RPC; an
  * App on the web passes none. Keep one stable adapter per runtime: a change of its
  * `PrivyProvider` remounts everything below it, so hooks of two SDKs never share a component
- * lifetime.
+ * lifetime. Apps enabling Telegram also supply the optional `useLoginWithTelegram` hook.
  *
  * @experimental May change or be removed in a minor release: the one provider seam of the
  * widget, kept for Apps that run a native login SDK.
@@ -29,7 +29,8 @@ export type FluentPrivyAdapter = Pick<
   | "useLoginWithOAuth"
   | "useLoginWithPasskey"
   | "useLinkWithPasskey"
->;
+> &
+  Partial<Pick<typeof web, "useLoginWithTelegram">>;
 
 const AdapterContext = createContext<FluentPrivyAdapter | null>(null);
 
@@ -104,6 +105,24 @@ export const useLoginWithEmail: typeof web.useLoginWithEmail = (...args) => {
 export const useLoginWithOAuth: typeof web.useLoginWithOAuth = (...args) => {
   const adapter = useContext(AdapterContext);
   return (adapter?.useLoginWithOAuth ?? web.useLoginWithOAuth)(...args);
+};
+
+// An older adapter can still mount; Telegram alone requires its own runtime's hook.
+const telegramUnavailable = {
+  login: async () => {
+    throw new Error("Telegram sign-in requires useLoginWithTelegram in privyAdapter.");
+  },
+  state: { status: "initial" as const },
+};
+
+const unavailableTelegramHook: typeof web.useLoginWithTelegram = () => telegramUnavailable;
+
+export const useLoginWithTelegram: typeof web.useLoginWithTelegram = (...args) => {
+  const adapter = useContext(AdapterContext);
+  const useTelegram = adapter
+    ? (adapter.useLoginWithTelegram ?? unavailableTelegramHook)
+    : web.useLoginWithTelegram;
+  return useTelegram(...args);
 };
 
 export const useLoginWithPasskey: typeof web.useLoginWithPasskey = (...args) => {

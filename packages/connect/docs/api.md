@@ -120,6 +120,13 @@ export type FluentWidgetRenderContext = {
   userXDisplayName?: string;
   userXHandle?: string;
   userGoogleName?: string;
+  userTelegram?: {
+    id: string;
+    handle: string;
+    firstName: string;
+    lastName: string;
+    avatarUrl: string;
+  };
   wallet: FluentExternalWalletState | null;
   widget: FluentBatchApi;
   openConnect: () => void;
@@ -141,6 +148,12 @@ export type FluentWidgetRenderContext = {
 | `userXDisplayName` | `string` | yes | no | The display name of the person's linked X account, the name X shows above the handle, not the handle. Absent when no X account is linked or X reports no name for it, while an External wallet is connected without a Fluent ID, and while `session` is still another person's than the one signing in. `avatar.forceDefault` does not hide it. |
 | `userXHandle` | `string` | yes | no | The handle of the person's linked X account, without the leading `@`. Absent when no X account is linked or X reports no handle for it, while an External wallet is connected without a Fluent ID, and while `session` is still another person's than the one signing in. `avatar.forceDefault` does not hide it. |
 | `userGoogleName` | `string` | yes | no | The name on the Google account linked to the person's Direct login. Absent when none is linked or Google reports no name for it, while an External wallet is connected without a Fluent ID, and while `session` is still another person's than the one signing in. `avatar.forceDefault` does not hide it. |
+| `userTelegram` | `{ id: string; handle: string; firstName: string; lastName: string; avatarUrl: string; }` | yes | no | Telegram data for the current Direct login, absent while another person is displayed or for an External wallet. Optional profile fields are empty when Telegram provides none. For backend authorization, read /me/profile with an Auth token and telegram_identity. |
+| `userTelegram.id` | `string` | no | no |  |
+| `userTelegram.handle` | `string` | no | no |  |
+| `userTelegram.firstName` | `string` | no | no |  |
+| `userTelegram.lastName` | `string` | no | no |  |
+| `userTelegram.avatarUrl` | `string` | no | no |  |
 | `wallet` | `FluentExternalWalletState \| null` | no | **yes** | The External wallet as the App is told of it, a `FluentExternalWalletState` whose inline choices are `FluentWalletChoice`s, or `null`. A wallet connected beside a Fluent ID funds Deposits and is not the Widget account: once the Fluent ID's account is ready, and on a page load while its stored Widget session is restored, this reads `connected: false` with no `address`, `chainId` or `walletClient`. **Experimental.** May change or be removed in a minor release: an App that brings its own wallet connection is not a 0.6.0 commitment. |
 | `widget` | `FluentBatchApi` | no | no | The Widget API: the account, Batch operations, signatures and the current Gas payment. |
 | `openConnect` | `() => void` | no | no | Opens the sign-in dialog, the same one the connect button opens. A click event passed to it is ignored, so it can be handed straight to `onClick`. |
@@ -168,6 +181,7 @@ export type FluentWidgetConnectButtonRenderContext = {
   userXDisplayName?: string;
   userXHandle?: string;
   userGoogleName?: string;
+  userTelegram?: FluentWidgetRenderContext["userTelegram"];
   onClick: () => void;
   openConnect: () => void;
   openAccount: () => void;
@@ -184,6 +198,12 @@ export type FluentWidgetConnectButtonRenderContext = {
 | `userXDisplayName` | `string` | yes | no | The person's X display name, the render context's `userXDisplayName`. |
 | `userXHandle` | `string` | yes | no | The person's X handle, the render context's `userXHandle`. |
 | `userGoogleName` | `string` | yes | no | The person's Google name, the render context's `userGoogleName`. |
+| `userTelegram` | `FluentWidgetRenderContext["userTelegram"]` | yes | no | Telegram data for the current Direct login, absent while another person is displayed or for an External wallet. Optional profile fields are empty when Telegram provides none. For backend authorization, read /me/profile with an Auth token and telegram_identity. |
+| `userTelegram.id` | `string` | no | no |  |
+| `userTelegram.handle` | `string` | no | no |  |
+| `userTelegram.firstName` | `string` | no | no |  |
+| `userTelegram.lastName` | `string` | no | no |  |
+| `userTelegram.avatarUrl` | `string` | no | no |  |
 | `onClick` | `() => void` | no | no | What the widget's own button does on a click: toggles the drawer or opens sign-in. |
 | `openConnect` | `() => void` | no | no | The render context's `openConnect`. |
 | `openAccount` | `() => void` | no | no | The render context's `openAccount`. |
@@ -450,7 +470,7 @@ export type FluentWidgetConfig = {
 | `consentAtLogin` | `boolean` | yes | **yes** | With `sessionKeys` on, offers the person the wallet's consent right after each Wallet login: once the login has come back to the App page and no Session grant ready for the chain is kept for the new session key, the widget shows a notice whose button opens the consent window. Defaults to `false`, when consent is asked at the first covered Batch operation instead. It has no effect with `sessionKeys` off, where a value that is not a boolean is still refused with `invalid_option`. **Experimental.** May change or be removed in a minor release: the session key login is a 0.9.x opt-in on testnet. |
 | `redirectUri` | `string` | yes | **yes** | The absolute HTTPS URL, without a query or a fragment, the wallet returns the person to after a Wallet login, exactly as it is registered for the App; required with `sessionKeys`. `http:` is accepted only on `localhost`, `127.0.0.1` and `[::1]`, for local development. **Experimental.** May change or be removed in a minor release: the session key login is a 0.9.x opt-in on testnet. |
 | `walletLoginUrl` | `string` | yes | **yes** | The absolute HTTPS URL of the wallet's login page a Wallet login starts at; required with `sessionKeys`. `http:` is accepted only on `localhost`, `127.0.0.1` and `[::1]`. **Experimental.** May change or be removed in a minor release: the session key login is a 0.9.x opt-in on testnet. |
-| `enabledAuthMethods` | `FluentWidgetAuthMethod[]` | yes | no | The Auth methods the connect dialog offers beside X, in the order given: any of `"google"`, `"email"` and `"passkey"`. Defaults to `["google", "email"]`; name `"passkey"` to offer it, a shorter set to drop the rest, or `[]` to leave X as the only one. X is always offered and is not a value here. A method still has to be enabled for the App by Fluent: listing it here only decides whether its button is drawn. |
+| `enabledAuthMethods` | `FluentWidgetAuthMethod[]` | yes | no | The Auth methods the connect dialog offers beside X, in the order given: any of `"google"`, `"email"`, `"passkey"` and `"telegram"`. Defaults to `["google", "email"]`; passkey and Telegram are opt-in for Direct login. Use a shorter set to drop the rest, or `[]` to leave X as the only one. X is always offered and is not a value here. A method still has to be enabled for the App by Fluent: listing it here only decides whether its button is drawn. |
 | `swapper` | `{ enabled?: boolean; integratorId?: string; dstChainId?: string; dstTokenAddress?: string; }` | yes | **yes** | The USDnr on-ramp, run by Swapper Finance, that the account drawer offers. It is offered only when `enabled` is `true` and the other three fields are non-empty. **Experimental.** May change or be removed in a minor release while the defaults are measured; the defaults are the recommended setting. |
 | `swapper.enabled` | `boolean` | yes | no | Whether the on-ramp is offered. Defaults to `true`. |
 | `swapper.integratorId` | `string` | yes | no | The Swapper Finance integrator id. Defaults to Fluent's own. |
@@ -496,10 +516,10 @@ An Auth method the connect dialog can offer beside X. X is not on this list: it 
 offered and cannot be switched off.
 
 ```ts declaration
-export type FluentWidgetAuthMethod = "google" | "email" | "passkey";
+export type FluentWidgetAuthMethod = "google" | "email" | "passkey" | "telegram";
 ```
 
-Literals: `email`, `google`, `passkey`.
+Literals: `email`, `google`, `passkey`, `telegram`.
 
 ### `FluentWidgetAssets`
 
@@ -1566,7 +1586,7 @@ The Privy runtime an App that runs a native Privy SDK passes as `privyAdapter`, 
 `@privy-io/react-auth`. Its `PrivyProvider` owns session restoration, login and wallet RPC; an
 App on the web passes none. Keep one stable adapter per runtime: a change of its
 `PrivyProvider` remounts everything below it, so hooks of two SDKs never share a component
-lifetime.
+lifetime. Apps enabling Telegram also supply the optional `useLoginWithTelegram` hook.
 
 **Experimental.** May change or be removed in a minor release: the one provider seam of the
 widget, kept for Apps that run a native login SDK.
@@ -1590,7 +1610,8 @@ export type FluentPrivyAdapter = Pick<
   | "useLoginWithOAuth"
   | "useLoginWithPasskey"
   | "useLinkWithPasskey"
->;
+> &
+  Partial<Pick<typeof web, "useLoginWithTelegram">>;
 ```
 
 ### `FluentExternalWalletState`
