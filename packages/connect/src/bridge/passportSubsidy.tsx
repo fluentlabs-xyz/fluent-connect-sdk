@@ -6,6 +6,7 @@ import { getOrderSolverFee } from "./orderDeposit";
 
 export type Session = {
   signer?: PassportWithdrawalSigner;
+  funded?: boolean;
   subject: string;
   api: string;
   getAuthToken: () => Promise<string>;
@@ -130,7 +131,8 @@ export function usePassportSubsidy(input: Input) {
     : input.fee;
   const providerId = order?.providerQuoteId;
   const route = order ? "m0" : fast ? "fast_path" : "canonical";
-  const api = session?.api;
+  // A funded session authorizes execution requests only, even without a usable Signer.
+  const api = session?.funded ? undefined : session?.api;
   const subject = session?.subject;
   const getToken = session?.getAuthToken;
   const operation = useMemo(() => {

@@ -8,13 +8,13 @@
  * asks for another quote and another press.
  */
 import { act, cleanup, render } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Hash } from "viem";
 
 import type { OrderDepositQuote } from "./orderDepositApi";
-import { PassportSession, usePassportSubsidy } from "./passportSubsidy";
+import { PassportSession, usePassportSubsidy, type Session } from "./passportSubsidy";
 
 const sender = "0x8077c0aa108B77A4c0848471B88f97f4fB8fA4Df";
 const recipient = "0x1ccF23916C572379630b067e9a0CbBddb56C5e72";
@@ -23,7 +23,6 @@ const hash = `0x${"4".repeat(64)}` as Hash;
 const API = "https://service.test";
 
 type Params = Parameters<typeof usePassportSubsidy>[0];
-type Session = { subject: string; api: string; getAuthToken: () => Promise<string> };
 type QuoteBody = Record<string, unknown>;
 
 const terms = {
@@ -90,7 +89,10 @@ type Slot = { current?: ReturnType<typeof usePassportSubsidy> };
 
 function Probe({ params, slot }: { params: Params; slot: Slot }) {
   const subsidy = usePassportSubsidy(params);
-  slot.current = subsidy;
+  // The hook activates the quote in its effect. A render can yield before that happens.
+  useEffect(() => {
+    slot.current = subsidy;
+  }, [slot, subsidy]);
   return <>{subsidy.details}</>;
 }
 
@@ -144,6 +146,19 @@ afterEach(() => {
 });
 
 describe("the Passport subsidy quote", () => {
+  it.each<Partial<Params>>([
+    {},
+    { order },
+    { direction: "withdrawal", fast: true },
+    { direction: "withdrawal", asset: "native" },
+  ])("skips reimbursement with a funded session for %o", (params) => {
+    const getAuthToken = vi.fn(async () => "session-token");
+    const view = mount(params, { ...defaultSession, getAuthToken, funded: true });
+    expect(view.current.confirm).toBeUndefined();
+    expect(view.current.details).toBeNull();
+    expect(getAuthToken).not.toHaveBeenCalled();
+  });
+
   it("leaves ordinary pricing alone without a session", () => {
     const { calls } = stubPassport(() => Response.json(terms));
     const view = mount({}, null);

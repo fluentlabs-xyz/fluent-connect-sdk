@@ -4,9 +4,11 @@
  * Passport execution on the testnet Withdrawal form.
  * Fakes:
  * - viem@2.52.0 custom transports for the chain reads and the unused bundler.
- * - viem@2.52.0 local Signer behind @zerodev/sdk@5.5.10's ECDSA validator.
+ * - SafeProxy and Safe runtime bytecode from @safe-global/safe-contracts@1.4.1.
+ * - viem@2.52.0 disposable Signer behind @zerodev/sdk@5.5.10's ECDSA validator.
  * - @wagmi/core@2.22.1 mock connector for the recipient on Sepolia.
- * - fetch for the Passport API, token prices and JSON-RPC reads including the App's balances.
+ * - fetch for prices, App balances and the service's withdrawal-execution.json.
+ * - passportFunded.json uses the service's buildWithdrawal and withdrawalStatus for a mock Safe.
  * - the smart account's sendCalls rejects an ordinary Withdrawal before broadcast.
  * - Web Locks with one exclusive holder per name, including a holder in another tab.
  * - local storage that can refuse the reservation or a later status update.
@@ -24,6 +26,10 @@ import {
   encodeFunctionData,
   erc20Abi,
   getAddress,
+  keccak256,
+  stringToHex,
+  verifyMessage,
+  isHex,
   numberToHex,
   padHex,
   parseAbi,
@@ -34,12 +40,14 @@ import {
   type Hex,
 } from "viem";
 import { getUserOperationHash, formatUserOperationRequest } from "viem/account-abstraction";
-import { toAccount } from "viem/accounts";
+import { privateKeyToAccount, toAccount } from "viem/accounts";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WagmiProvider, createConfig } from "wagmi";
 import { connect, disconnect } from "wagmi/actions";
 import { mock } from "wagmi/connectors";
 
+import funded from "../../test/fixtures/passportFunded.json";
+import runtime from "../../test/fixtures/safe141.json";
 import { rainbowKitResizeSettled } from "../../test/rainbowKitResize";
 import { predictedAccount, PROFILE, rootValidator } from "../recovery/profile";
 import { FluentBalanceObserver } from "../widget/FluentBalanceObserver";
@@ -57,16 +65,25 @@ const route = testnet;
 const chain = route.destination;
 const gateway = testnet.withdrawal.nativeGateway;
 const weth = getAddress("0x927c469e58daab257ea60b2d8c37bedd2a203a54");
-const sponsor = getAddress("0x3333333333333333333333333333333333333333");
-const owner = getAddress("0x1111111111111111111111111111111111111111");
+const simulation = getAddress("0x3333333333333333333333333333333333333333");
+const proxy = getAddress("0x1122334455667788990011223344556677889900");
+const singleton = getAddress("0x41675C099F32341bf84BFc5382aF534df5C7461a");
+const disposable = privateKeyToAccount(keccak256(stringToHex("Passport Withdrawal test only")));
+const owner = disposable.address;
+let pin: Address | undefined;
+const modes = [
+  { mode: "simulation", safe: undefined },
+  { mode: "funded", safe: proxy },
+];
 const sender = predictedAccount(owner);
 const recipient = getAddress("0x291FDE751a065F3f11De9ba471A551a644614b0E");
 const entryPoint = getEntryPoint("0.7");
 const amount = 1000000000000000n;
 const fee = 115425200000n;
-const nonce = (BigInt(PROFILE.validator) << 80n) | (7n << 64n);
-const signature: Hex = `0x${"11".repeat(65)}`;
-const sign = vi.fn(async () => signature);
+const simulationNonce = (BigInt(PROFILE.validator) << 80n) | (7n << 64n);
+const fundedNonce = (BigInt(PROFILE.validator) << 80n) | (32768n << 64n) | 1n;
+const noHook = getAddress("0x0000000000000000000000000000000000000001");
+const sign = vi.fn(disposable.signMessage);
 const sendCalls = vi.fn();
 const refreshBalances = vi.fn();
 const onBalancesChange = vi.fn();
@@ -81,7 +98,21 @@ let currentFee: bigint;
 let share: bigint;
 let kernel: FluentZeroDevKernel;
 
-function read(data: Hex) {
+function read(data: Hex, to?: string) {
+  if (to?.toLowerCase() === proxy.toLowerCase()) {
+    if (fault === "failed Safe read") throw new Error("RPC unavailable");
+    if (data === toFunctionSelector("masterCopy()"))
+      return padHex(fault === "wrong singleton" ? recipient : singleton);
+    if (data === toFunctionSelector("getThreshold()"))
+      return padHex(
+        fault === "zero threshold" ? "0x00" : fault === "impossible threshold" ? "0x03" : "0x02",
+      );
+    if (data === toFunctionSelector("getOwners()"))
+      return encodeAbiParameters(
+        [{ type: "address[]" }],
+        [[recipient, fault === "duplicate owners" ? recipient : simulation]],
+      );
+  }
   const selector = data.slice(0, 10);
   if (selector === toFunctionSelector("balanceOf(address)")) return padHex("0x00");
   if (selector === toFunctionSelector("getSentMessageFee()"))
@@ -91,22 +122,40 @@ function read(data: Hex) {
     return padHex(rootValidator, { dir: "right" });
   if (selector === toFunctionSelector("ecdsaValidatorStorage(address)")) return padHex(owner);
   if (selector === toFunctionSelector("validationConfig(bytes21)"))
-    return encodeAbiParameters([{ type: "uint32" }, { type: "address" }], [1, zeroAddress]);
-  if (selector === toFunctionSelector("getNonce(address,uint192)"))
-    return numberToHex(BigInt(`0x${data.slice(-64)}`) << 64n, { size: 32 });
+    return encodeAbiParameters(
+      [{ type: "uint32" }, { type: "address" }],
+      [1, pin ? noHook : zeroAddress],
+    );
+  if (selector === toFunctionSelector("getNonce(address,uint192)")) {
+    const nonce = pin ? fundedNonce : simulationNonce;
+    if (BigInt(`0x${data.slice(-64)}`) !== nonce >> 64n) throw new Error("Unexpected nonce key");
+    return numberToHex(nonce, { size: 32 });
+  }
   throw new Error("Unexpected call");
 }
 
 const rpc = custom(
   {
     async request({ method, params }: { method: string; params?: unknown[] }) {
-      if (method === "eth_chainId") return numberToHex(chain.id);
-      if (method === "eth_getCode") return params?.[0] === sender ? "0x1234" : "0x";
+      if (method === "eth_chainId") return numberToHex(fault === "wrong RPC chain" ? 1 : chain.id);
+      if (method === "eth_getCode") {
+        const address = String(params?.[0]).toLowerCase();
+        if (address === proxy.toLowerCase()) {
+          if (fault === "undeployed proxy") return "0x";
+          return fault === "wrong proxy code" ? "0x1234" : runtime.proxy;
+        }
+        if (address === singleton.toLowerCase())
+          return fault === "wrong singleton code" ? "0x1234" : runtime.singleton;
+        return address === sender.toLowerCase() ? "0x1234" : "0x";
+      }
       if (method === "eth_getStorageAt")
         return padHex(fault === "wrong implementation" ? recipient : PROFILE.implementation);
       if (method === "eth_getBalance") return readBalance();
-      // viem sends the call object as the first RPC parameter.
-      if (method === "eth_call" && params) return read((params[0] as { data: Hex }).data);
+      if (method === "eth_call" && params) {
+        // viem sends the call object as the first RPC parameter.
+        const call = params[0] as { data: Hex; to: string };
+        return read(call.data, call.to);
+      }
       throw new Error("Unexpected RPC method");
     },
   },
@@ -115,18 +164,9 @@ const rpc = custom(
 
 function terms() {
   return {
-    eligible: true,
-    mode: "execution",
-    quote_id: "q1",
-    policy_version: 3,
-    config_version: 7,
-    remaining: 1,
-    expires_at: "2027-01-15T12:01:00Z",
-    resets_at: "2027-02-01T00:00:00Z",
-    fee_atomic: fee.toString(),
+    ...funded.quote,
     covered_atomic: (fee - share).toString(),
     user_fee_atomic: share.toString(),
-    expected_output_atomic: amount.toString(),
   };
 }
 
@@ -143,7 +183,19 @@ type Fault =
   | "policy change"
   | "wrong contribution"
   | "wrong implementation"
-  | "wrong chain";
+  | "wrong chain"
+  | "wrong RPC chain"
+  | "wrong Safe"
+  | "wrong transfer source"
+  | "wrong spender"
+  | "failed Safe read"
+  | "undeployed proxy"
+  | "wrong proxy code"
+  | "wrong singleton code"
+  | "wrong singleton"
+  | "zero threshold"
+  | "impossible threshold"
+  | "duplicate owners";
 let fault: Fault | undefined;
 let quoteOverride: Record<string, unknown>;
 let refuse: number | undefined;
@@ -153,19 +205,26 @@ let checkFunding: boolean;
 let lost: boolean;
 let submitConflict: boolean;
 let statusOverride: Record<string, unknown>;
-let lastHash: string;
+let lastHash: Hex;
 let holdQuote: Promise<void> | undefined;
 let hold: Promise<void> | undefined;
 let holdReceipt: Promise<void> | undefined;
 let changeAtConfirm: () => void;
 async function prepared(operation_id: string) {
+  if (pin && !fault && share === BigInt(funded.quote.user_fee_atomic))
+    return { ...funded.confirm, operation_id };
+  const sponsor = pin ? proxy : simulation;
   const calls = [
     {
       to: weth,
       data: encodeFunctionData({
         abi: erc20Abi,
         functionName: "transferFrom",
-        args: [sponsor, sender, fee - share + (fault === "wrong contribution" ? 1n : 0n)],
+        args: [
+          fault === "wrong transfer source" ? simulation : sponsor,
+          fault === "wrong spender" ? recipient : sender,
+          fee - share + (fault === "wrong contribution" ? 1n : 0n),
+        ],
       }),
     },
     {
@@ -200,7 +259,7 @@ async function prepared(operation_id: string) {
     fault === "non-reverting batch" ? `0x${data.slice(2, 12)}01${data.slice(14)}` : data;
   const operation = {
     sender,
-    nonce: fault === "wrong nonce" ? nonce + 1n : nonce,
+    nonce: (pin ? fundedNonce : simulationNonce) + (fault === "wrong nonce" ? 1n : 0n),
     callData,
     callGasLimit: 2500000n,
     verificationGasLimit: 900000n,
@@ -213,9 +272,9 @@ async function prepared(operation_id: string) {
     policy_version: fault === "policy change" ? 4 : 3,
     source_chain_id: fault === "wrong chain" ? 1 : chain.id,
     operation_id,
-    authorization_id: "a1",
+    authorization_id: pin ? funded.confirm.authorization_id : "a1",
     entry_point: entryPoint.address,
-    sponsor_address: sponsor,
+    sponsor_address: fault === "wrong Safe" ? simulation : sponsor,
     weth_address: weth,
     gateway_address: fault === "wrong deployment" ? owner : gateway,
     user_op_hash:
@@ -262,6 +321,7 @@ beforeEach(async () => {
   Object.defineProperty(navigator, "locks", { configurable: true, value: fakeLocks() });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+  pin = undefined;
   fault = undefined;
   quoteOverride = {};
   refuse = undefined;
@@ -359,6 +419,11 @@ beforeEach(async () => {
 });
 
 function receipt(operation_id: string) {
+  if (pin && lastHash === funded.confirm.user_op_hash) {
+    if (withdrawStatus === "pending") return { ...funded.pending, operation_id };
+    if (withdrawStatus === "review_required") return { ...funded.review, operation_id };
+    if (withdrawStatus === "failed") return { ...funded.invalidated, operation_id };
+  }
   const confirmed = withdrawStatus === "source_confirmed" || withdrawStatus === "delivered";
   if (confirmed && balance >= amount + share) balance -= amount + share;
   return {
@@ -460,11 +525,16 @@ function Page({ active, control }: { active: Address; control: Control }) {
 
 function ConnectedPage({ control }: { control: Control }) {
   const [active, setActive] = useState(sender);
-  const [signer] = useState(() => passportWithdrawalSigner(kernel, sender));
+  const [signer] = useState(() => passportWithdrawalSigner(kernel, sender, pin));
   control.changeAccount = () => setActive(owner);
   return (
     <PassportSession.Provider
-      value={{ ...session, subject: active, signer: active === sender ? signer : undefined }}
+      value={{
+        ...session,
+        funded: !!pin,
+        subject: active,
+        signer: active === sender ? signer : undefined,
+      }}
     >
       <Page active={active} control={control} />
     </PassportSession.Provider>
@@ -536,7 +606,7 @@ it("reviews the split and signs once with only the principal and the user's shar
     operation_id,
     authorization_id: "a1",
     user_op_hash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
-    signature,
+    signature: await sign.mock.results[0]?.value,
   });
 });
 
@@ -547,9 +617,15 @@ async function review() {
   return view;
 }
 
-it.each([23085040000n, 0n])(
-  "prices Max at the user's share of %s wei and requotes the principal",
-  async (userFee) => {
+it.each([
+  { safe: undefined, userFee: 23085040000n },
+  { safe: undefined, userFee: 0n },
+  { safe: proxy, userFee: 23085040000n },
+  { safe: proxy, userFee: 0n },
+])(
+  "prices Max at the user's share of $userFee wei with Safe $safe and requotes the principal",
+  async ({ safe, userFee }) => {
+    pin = safe;
     checkFunding = true;
     share = userFee;
     balance = amount + share;
@@ -560,9 +636,29 @@ it.each([23085040000n, 0n])(
     await screen.findByText("Estimated receipt 0.001 ETH");
     screen.getByDisplayValue("0.001");
     if (!userFee) screen.getByText("Your fee 0 ETH");
+    screen.getByText(/Quote expires/);
+    screen.getByText(/1 monthly use left/);
+    screen.getByText(/amount received can change/);
+    screen.getByText(`Sepolia recipient ${recipient}`);
     fireEvent.click(accept());
     await screen.findByText("Source pending");
     expect(sign).toHaveBeenCalledOnce();
+    expect(sendCalls).not.toHaveBeenCalled();
+    const submissions = requests.filter((r) => r.path === "execution/submit");
+    expect(submissions).toHaveLength(1);
+    expect(
+      requests.every((r) => r.path.startsWith("execution/") && r.auth === "Bearer session"),
+    ).toBe(true);
+    const body = submissions[0]?.body;
+    if (!body || typeof body !== "object" || !("signature" in body) || !isHex(body.signature))
+      throw new Error("Missing signature");
+    expect(
+      await verifyMessage({
+        address: owner,
+        message: { raw: lastHash },
+        signature: body.signature,
+      }),
+    ).toBe(true);
     expect(requests.find((r) => r.path === "execution/confirm")?.body).toMatchObject({
       sender,
       recipient,
@@ -708,14 +804,16 @@ it("preserves an edit made while Max waits for coverage, even for the same wei a
   expect(accept().hasAttribute("disabled")).toBe(true);
 });
 
-it("blocks a balance one wei short of the net cost", async () => {
+it.each(modes)("blocks a balance one wei short of the net cost ($mode)", async ({ safe }) => {
+  pin = safe;
   balance--;
   await review();
   expect(accept().hasAttribute("disabled")).toBe(true);
   expect(requests.map((r) => r.path)).toEqual(["execution/quote"]);
 });
 
-it("rechecks the net balance after confirmation", async () => {
+it.each(modes)("rechecks the net balance after confirmation ($mode)", async ({ safe }) => {
+  pin = safe;
   changeAtConfirm = () => {
     balance--;
   };
@@ -723,6 +821,55 @@ it("rechecks the net balance after confirmation", async () => {
   fireEvent.click(accept());
   await screen.findByText("Insufficient balance for this withdrawal.");
   expect(sign).not.toHaveBeenCalled();
+});
+
+it.each(["missing endpoint", "ineligible quote", "no Web Locks", "silent Signer", "session key"])(
+  "keeps ordinary pricing without reimbursement for a funded session with %s",
+  async (reason) => {
+    pin = proxy;
+    balance = amount * 2n;
+    if (reason === "missing endpoint") refuse = 404;
+    if (reason === "ineligible quote") quoteOverride = { eligible: false, reason: "disabled" };
+    if (reason === "no Web Locks") Reflect.deleteProperty(navigator, "locks");
+    if (reason === "silent Signer") kernel.signerMode = "silent";
+    if (reason === "session key") kernel.signerSource = "session";
+    await mount();
+    enter();
+    const quoted = reason === "missing endpoint" || reason === "ineligible quote";
+    const button = await screen.findByRole("button", {
+      name: quoted ? "Withdraw at full fee" : "Withdraw to Sepolia",
+    });
+    await vi.waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    expect(requests.map((r) => r.path)).toEqual(quoted ? ["execution/quote"] : []);
+    expect(sign).not.toHaveBeenCalled();
+    expect(sendCalls).not.toHaveBeenCalled();
+  },
+);
+
+it("requires a fresh funded Review when coverage disappears after acceptance", async () => {
+  pin = proxy;
+  balance = amount * 2n;
+  await review();
+  refuse = 409;
+  quoteOverride = { eligible: false, reason: "disabled" };
+  fireEvent.click(accept());
+  const retry = await screen.findByText("Check coverage again");
+  expect(screen.queryByText("Withdraw at full fee")).toBeNull();
+  expect(screen.queryByText("Review full fee")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Passport coverage unavailable" }).hasAttribute("disabled"),
+  ).toBe(true);
+  refuse = undefined;
+  quoteOverride = {};
+  fireEvent.click(retry);
+  await screen.findByText("Passport subsidy at execution");
+  expect(sign).not.toHaveBeenCalled();
+  expect(sendCalls).not.toHaveBeenCalled();
+  fireEvent.click(accept());
+  await screen.findByText("Source pending");
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(requests.every((r) => r.path.startsWith("execution/"))).toBe(true);
 });
 
 it("leaves reimbursement available when the execution API is missing", async () => {
@@ -738,6 +885,8 @@ it("leaves reimbursement available when the execution API is missing", async () 
 it.each([
   { mode: "reimbursement" },
   { covered_atomic: "01" },
+  { user_gas_atomic: "1" },
+  { covered_atomic: "0", user_fee_atomic: fee.toString() },
   { user_fee_atomic: 23085040000 },
   { user_fee_atomic: "-1" },
   { expected_output_atomic: "999999999999999" },
@@ -785,7 +934,7 @@ it("clears the failed full-fee Withdrawal and its draft when accepting Passport 
   expect(sign).toHaveBeenCalledOnce();
 });
 
-it.each<Fault>([
+const invalidOperations: Fault[] = [
   "wrong hash",
   "wrong nonce",
   "extra call",
@@ -799,7 +948,31 @@ it.each<Fault>([
   "policy change",
   "wrong implementation",
   "wrong chain",
-])("rejects a prepared operation with %s before signing", async (problem) => {
+  "wrong RPC chain",
+  "wrong spender",
+];
+const invalidSafes: Fault[] = [
+  "wrong Safe",
+  "wrong transfer source",
+  "failed Safe read",
+  "undeployed proxy",
+  "wrong proxy code",
+  "wrong singleton code",
+  "wrong singleton",
+  "zero threshold",
+  "impossible threshold",
+  "duplicate owners",
+];
+it.each(
+  modes.flatMap(({ mode, safe }) =>
+    (safe ? [...invalidOperations, ...invalidSafes] : invalidOperations).map((problem) => ({
+      mode,
+      safe,
+      problem,
+    })),
+  ),
+)("rejects a $mode operation with $problem before signing", async ({ safe, problem }) => {
+  pin = safe;
   fault = problem;
   await review();
   fireEvent.click(accept());
@@ -809,23 +982,28 @@ it.each<Fault>([
   expect(requests.some((r) => r.path === "execution/submit")).toBe(false);
 });
 
-it("requires fresh consent when the native quote is one wei low just before signing", async () => {
-  changeAtConfirm = () => {
-    currentFee++;
-  };
-  await review();
-  fireEvent.click(accept());
-  await vi.waitFor(() =>
-    expect(requests.filter((r) => r.path === "execution/quote").at(-1)?.body).toMatchObject({
-      fee_atomic: (fee + 1n).toString(),
-    }),
-  );
-  await screen.findByText(/Terms changed/);
-  expect(sign).not.toHaveBeenCalled();
-  expect(sendCalls).not.toHaveBeenCalled();
-});
+it.each(modes)(
+  "requires fresh consent when the native quote is one wei low just before signing ($mode)",
+  async ({ safe }) => {
+    pin = safe;
+    changeAtConfirm = () => {
+      currentFee++;
+    };
+    await review();
+    fireEvent.click(accept());
+    await vi.waitFor(() =>
+      expect(requests.filter((r) => r.path === "execution/quote").at(-1)?.body).toMatchObject({
+        fee_atomic: (fee + 1n).toString(),
+      }),
+    );
+    await screen.findByText(/Terms changed/);
+    expect(sign).not.toHaveBeenCalled();
+    expect(sendCalls).not.toHaveBeenCalled();
+  },
+);
 
-it("discards expired terms before confirming", async () => {
+it.each(modes)("discards expired terms before confirming ($mode)", async ({ safe }) => {
+  pin = safe;
   await review();
   vi.setSystemTime(new Date("2027-01-15T12:01:00Z"));
   fireEvent.click(accept());
@@ -855,25 +1033,30 @@ it("requests fresh consent and a new operation after an explicit requote", async
   expect(sign).toHaveBeenCalledOnce();
 });
 
-it("does not execute at the full price when the server pauses", async () => {
-  refuse = 503;
-  balance = 2n * amount;
-  await review();
-  fireEvent.click(accept());
-  await screen.findByText(/Withdrawal not submitted/);
-  expect(sendCalls).not.toHaveBeenCalled();
-  expect(sign).not.toHaveBeenCalled();
-  refuse = undefined;
-  fireEvent.click(accept());
-  await screen.findByText("Source pending");
-  const confirmations = requests.filter((r) => r.path === "execution/confirm");
-  expect(confirmations).toHaveLength(2);
-  expect(confirmations[0]?.body).toEqual(confirmations[1]?.body);
-});
+it.each(modes)(
+  "does not execute at the full price when the server pauses ($mode)",
+  async ({ safe }) => {
+    pin = safe;
+    refuse = 503;
+    balance = 2n * amount;
+    await review();
+    fireEvent.click(accept());
+    await screen.findByText(/Withdrawal not submitted/);
+    expect(sendCalls).not.toHaveBeenCalled();
+    expect(sign).not.toHaveBeenCalled();
+    refuse = undefined;
+    fireEvent.click(accept());
+    await screen.findByText("Source pending");
+    const confirmations = requests.filter((r) => r.path === "execution/confirm");
+    expect(confirmations).toHaveLength(2);
+    expect(confirmations[0]?.body).toEqual(confirmations[1]?.body);
+  },
+);
 
 it.each(["account", "recipient", "amount", "cancellation"])(
   "discards a late authorization after a change of %s",
   async (change) => {
+    pin = proxy;
     const view = await review();
     let release: () => void = () => {};
     hold = new Promise<void>((resolve) => {
@@ -949,7 +1132,7 @@ it("resumes a lost submit response by ID and distinguishes source confirmation f
   await screen.findByText("Source pending");
   view.unmount();
   expect(refreshBalances).not.toHaveBeenCalled();
-  expect(JSON.stringify(localStorage)).not.toContain(signature);
+  expect(JSON.stringify(localStorage)).not.toContain(await sign.mock.results[0]?.value);
   expect(JSON.stringify(localStorage)).not.toContain("session");
   withdrawStatus = "source_confirmed";
   const resumed = await mount();
@@ -965,6 +1148,218 @@ it("resumes a lost submit response by ID and distinguishes source confirmation f
   expect(requests.find((r) => r.path === "execution/submit")?.body).toMatchObject({
     operation_id: statusRequest?.split("/").at(-1),
   });
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
+it.each(["submit", "status"])(
+  "offers a new Review only after the funded Safe cancellation is proven by %s",
+  async (source) => {
+    pin = proxy;
+    lost = source === "status";
+    withdrawStatus = "failed";
+    await review();
+    fireEvent.click(accept());
+    await screen.findByText(/Withdrawal failed/);
+    expect(requests[0]?.body).toEqual(funded.request);
+    expect(requests[2]?.body).toEqual({
+      operation_id: expect.any(String),
+      authorization_id: funded.confirm.authorization_id,
+      user_op_hash: funded.confirm.user_op_hash,
+      signature: await sign.mock.results[0]?.value,
+    });
+    expect(requests.at(-1)?.path).toContain(`execution/${source}`);
+    expect(refreshBalances).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Review new terms"));
+    await screen.findByText("Passport subsidy at execution");
+    expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+    expect(sign).toHaveBeenCalledOnce();
+    expect(sendCalls).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { reason: null },
+  { reason: "execution_failed" },
+  { user_op_hash: null },
+  { user_op_hash: padHex("0x07") },
+  { tx_hash: padHex("0x08") },
+  { message_hash: padHex("0x09") },
+  { actual_output_atomic: "0" },
+  { actual_output_atomic: amount.toString() },
+])("keeps a contradictory funded cancellation under review with %j", async (evidence) => {
+  pin = proxy;
+  lost = true;
+  withdrawStatus = "failed";
+  statusOverride = evidence;
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  expect(screen.queryByText("Review new terms")).toBeNull();
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
+it("keeps a failure without a transaction under review in simulation", async () => {
+  lost = true;
+  withdrawStatus = "failed";
+  statusOverride = { reason: "authorization_invalidated" };
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  expect(screen.queryByText("Check status")).toBeNull();
+  expect(screen.queryByText("Review new terms")).toBeNull();
+});
+
+it.each(modes)(
+  "accepts a proven inner failure with a source transaction ($mode)",
+  async ({ safe }) => {
+    pin = safe;
+    lost = true;
+    withdrawStatus = "failed";
+    statusOverride = { reason: "execution_failed", tx_hash: padHex("0x08") };
+    await review();
+    fireEvent.click(accept());
+    await screen.findByText(/Withdrawal failed/);
+    screen.getByText("Review new terms");
+    expect(refreshBalances).toHaveBeenCalledOnce();
+    expect(sign).toHaveBeenCalledOnce();
+    expect(sendCalls).not.toHaveBeenCalled();
+  },
+);
+
+it("checks only the original funded operation after closing Withdraw, reloading and rotating the Safe", async () => {
+  pin = proxy;
+  lost = true;
+  withdrawStatus = "review_required";
+  const first = await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  const path = requests.at(-1)?.path;
+  expect(path).toMatch(/^execution\/status\//);
+  const count = requests.length;
+  first.close();
+  first.reopen();
+  await screen.findByText(/review_required/);
+  first.changeAccount();
+  expect(screen.queryByText(/review_required/)).toBeNull();
+  first.unmount();
+
+  pin = getAddress("0x0123456789012345678901234567890123456789");
+  const wallet = await mount();
+  await screen.findByText(/review_required/);
+  expect(requests).toHaveLength(count);
+  expect(screen.queryByText("Review new terms")).toBeNull();
+  withdrawStatus = "failed";
+  let release = () => {};
+  holdReceipt = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fireEvent.click(screen.getByText("Check status"));
+  await vi.waitFor(() => expect(requests).toHaveLength(count + 1));
+  expect(requests.at(-1)).toEqual({ path, body: null, auth: "Bearer session" });
+  expect(screen.getByRole("button", { name: "Checking status…" }).hasAttribute("disabled")).toBe(
+    true,
+  );
+  wallet.close();
+  await act(async () => {
+    release();
+    await holdReceipt;
+  });
+  wallet.unmount();
+  await mount();
+  await screen.findByText(/Withdrawal failed/);
+  screen.getByText("Review new terms");
+  expect(requests).toHaveLength(count + 1);
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
+it("keeps a funded review locked until a matching final status arrives", async () => {
+  pin = proxy;
+  withdrawStatus = "review_required";
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/review_required/);
+  withdrawStatus = "failed";
+  for (const response of [
+    { status: "review_required" },
+    { status: "pending", reason: null },
+    { status: "expired", reason: null },
+    { operation_id: "different" },
+    { tx_hash: undefined },
+    { actual_output_atomic: undefined },
+    { message_hash: undefined },
+    { user_op_hash: padHex("0x07") },
+    { user_op_hash: null },
+    { reason: "execution_failed" },
+  ]) {
+    statusOverride = response;
+    const count = requests.length;
+    await act(async () => {
+      fireEvent.click(screen.getByText("Check status"));
+    });
+    await vi.waitFor(() => expect(requests).toHaveLength(count + 1));
+    await screen.findByText("Check status");
+    screen.getByText(/review_required/);
+    expect(screen.queryByText("Review new terms")).toBeNull();
+    expect(requests.at(-1)?.path).toMatch(/^execution\/status\//);
+  }
+  statusOverride = {};
+  fireEvent.click(screen.getByText("Check status"));
+  await screen.findByText(/Withdrawal failed/);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  expect(sendCalls).not.toHaveBeenCalled();
+});
+
+it("recovers a lost funded submit across Safe rotation without exposing it in simulation", async () => {
+  pin = proxy;
+  lost = true;
+  const first = await review();
+  fireEvent.click(accept());
+  await vi.waitFor(() => expect(requests.at(-1)?.path).toMatch(/^execution\/status\//));
+  first.unmount();
+  const statusPath = requests.at(-1)?.path;
+  const keys = Object.keys(localStorage).filter((key) =>
+    key.startsWith("fluent.passport.withdrawal."),
+  );
+  expect(keys).toHaveLength(1);
+  expect(JSON.parse(localStorage.getItem(keys[0] ?? "") ?? "null")).toEqual({
+    status: "pending",
+    amount: amount.toString(),
+    user_op_hash: lastHash,
+    operation_id: statusPath?.split("/").at(-1),
+  });
+
+  pin = undefined;
+  const simulated = await review();
+  expect(screen.queryByText("Source pending")).toBeNull();
+  simulated.unmount();
+
+  pin = getAddress("0x0123456789012345678901234567890123456789");
+  withdrawStatus = "source_confirmed";
+  const rotated = await mount();
+  await screen.findByText("Source confirmed");
+  screen.getByText("Sepolia delivery pending");
+  expect(requests.at(-1)?.path).toBe(statusPath);
+  rotated.unmount();
+
+  withdrawStatus = "review_required";
+  const stopped = await mount();
+  await screen.findByText(/review_required/);
+  stopped.unmount();
+  const count = requests.length;
+  await mount();
+  await screen.findByText(/review_required/);
+  expect(requests).toHaveLength(count);
+  withdrawStatus = "failed";
+  fireEvent.click(screen.getByText("Check status"));
+  await vi.waitFor(() => expect(requests).toHaveLength(count + 1));
+  await screen.findByText("Check status");
+  screen.getByText(/review_required/);
+  expect(screen.queryByText("Review new terms")).toBeNull();
   expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
   expect(sign).toHaveBeenCalledOnce();
   expect(sendCalls).not.toHaveBeenCalled();
@@ -1049,19 +1444,23 @@ it("refreshes balances and stops for review when a reservation already has a sou
   expect(refreshBalances).toHaveBeenCalledOnce();
 });
 
-it("follows a conflicting submit through delivery without another signature", async () => {
-  submitConflict = true;
-  const view = await review();
-  fireEvent.click(accept());
-  await vi.waitFor(() => expect(requests.at(-1)?.path).toMatch(/^execution\/status\//));
-  screen.getByText("Source pending");
-  expect(screen.queryByText("Review new terms")).toBeNull();
-  withdrawStatus = "delivered";
-  view.reopen();
-  await screen.findByText("Delivered on Sepolia");
-  expect(sign).toHaveBeenCalledOnce();
-  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
-});
+it.each(modes)(
+  "follows a conflicting submit through delivery without another signature ($mode)",
+  async ({ safe }) => {
+    pin = safe;
+    submitConflict = true;
+    const view = await review();
+    fireEvent.click(accept());
+    await vi.waitFor(() => expect(requests.at(-1)?.path).toMatch(/^execution\/status\//));
+    screen.getByText("Source pending");
+    expect(screen.queryByText("Review new terms")).toBeNull();
+    withdrawStatus = "delivered";
+    view.reopen();
+    await screen.findByText("Delivered on Sepolia");
+    expect(sign).toHaveBeenCalledOnce();
+    expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  },
+);
 
 it("blocks another withdrawal if an already pending operation is later reported expired", async () => {
   const view = await review();
@@ -1073,48 +1472,56 @@ it("blocks another withdrawal if an already pending operation is later reported 
   expect(screen.queryByText("Review new terms")).toBeNull();
 });
 
-it("allows only one Passport confirmation and signature across two open forms", async () => {
-  let release: () => void = () => {};
-  hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const first = await review();
-  const second = await mount();
-  fireEvent.change(second.form.getByLabelText("Amount to withdraw in ETH"), {
-    target: { value: "0.001" },
-  });
-  await second.form.findByText("Passport subsidy at execution");
-  fireEvent.click(first.form.getByText("Accept and sign withdrawal"));
-  await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/confirm"));
-  try {
-    const waiting = await second.form.findByRole("button", {
-      name: "Waiting for previous withdrawal…",
+it.each(modes)(
+  "allows only one Passport confirmation and signature across two open forms ($mode)",
+  async ({ safe }) => {
+    pin = safe;
+    let release: () => void = () => {};
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    expect(waiting.hasAttribute("disabled")).toBe(true);
-    fireEvent.click(waiting);
-    expect(second.form.queryByText(/another window/)).toBeNull();
-  } finally {
-    release();
-  }
-  await first.form.findByText("Source pending");
-  await second.form.findByText("Source pending");
-  expect(requests.filter((r) => r.path === "execution/confirm")).toHaveLength(1);
-  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
-  expect(sign).toHaveBeenCalledOnce();
-});
+    const first = await review();
+    const second = await mount();
+    fireEvent.change(second.form.getByLabelText("Amount to withdraw in ETH"), {
+      target: { value: "0.001" },
+    });
+    await second.form.findByText("Passport subsidy at execution");
+    fireEvent.click(first.form.getByText("Accept and sign withdrawal"));
+    await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/confirm"));
+    try {
+      const waiting = await second.form.findByRole("button", {
+        name: "Waiting for previous withdrawal…",
+      });
+      expect(waiting.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(waiting);
+      expect(second.form.queryByText(/another window/)).toBeNull();
+    } finally {
+      release();
+    }
+    await first.form.findByText("Source pending");
+    await second.form.findByText("Source pending");
+    expect(requests.filter((r) => r.path === "execution/confirm")).toHaveLength(1);
+    expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+    expect(sign).toHaveBeenCalledOnce();
+  },
+);
 
-it("reports another window when the browser refuses the lock held by that window", async () => {
-  lockedInAnotherTab = true;
-  await review();
-  fireEvent.click(accept());
-  await screen.findByText(/another window/);
-  expect(requests.map((r) => r.path)).toEqual(["execution/quote"]);
-  expect(sign).not.toHaveBeenCalled();
-  lockedInAnotherTab = false;
-  fireEvent.click(accept());
-  await screen.findByText("Source pending");
-  expect(sign).toHaveBeenCalledOnce();
-});
+it.each(modes)(
+  "reports another window when the browser refuses the lock held by that window ($mode)",
+  async ({ safe }) => {
+    pin = safe;
+    lockedInAnotherTab = true;
+    await review();
+    fireEvent.click(accept());
+    await screen.findByText(/another window/);
+    expect(requests.map((r) => r.path)).toEqual(["execution/quote"]);
+    expect(sign).not.toHaveBeenCalled();
+    lockedInAnotherTab = false;
+    fireEvent.click(accept());
+    await screen.findByText("Source pending");
+    expect(sign).toHaveBeenCalledOnce();
+  },
+);
 
 it("offers the ordinary Max before a receiving wallet connects without Web Locks", async () => {
   Reflect.deleteProperty(navigator, "locks");
@@ -1141,37 +1548,41 @@ it("keeps ordinary pricing available without Web Locks", async () => {
   expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
 });
 
-it("waits for the cancelled confirmation to release its lock before offering a retry", async () => {
-  let release = () => {};
-  hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await review();
-  fireEvent.click(accept());
-  await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/confirm"));
-  fireEvent.click(screen.getByText("Cancel withdrawal"));
-  try {
-    expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
-    const cancelling = screen.getByRole("button", { name: "Cancelling withdrawal…" });
-    expect(cancelling.hasAttribute("disabled")).toBe(true);
-    fireEvent.click(cancelling);
-  } finally {
-    await act(async () => {
-      release();
-      await hold;
+it.each(modes)(
+  "waits for the cancelled confirmation to release its lock before offering a retry ($mode)",
+  async ({ safe }) => {
+    pin = safe;
+    let release = () => {};
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
     });
-  }
-  await screen.findByText("Withdrawal cancelled.");
-  expect(screen.queryByText(/another window/)).toBeNull();
-  expect(sign).not.toHaveBeenCalled();
-  fireEvent.click(accept());
-  await screen.findByText("Source pending");
-  const confirmations = requests.filter((r) => r.path === "execution/confirm");
-  expect(confirmations).toHaveLength(2);
-  expect(confirmations[0]?.body).toEqual(confirmations[1]?.body);
-  expect(sign).toHaveBeenCalledOnce();
-  expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
-});
+    await review();
+    fireEvent.click(accept());
+    await vi.waitFor(() => expect(requests.at(-1)?.path).toBe("execution/confirm"));
+    fireEvent.click(screen.getByText("Cancel withdrawal"));
+    try {
+      expect(screen.queryByText("Accept and sign withdrawal")).toBeNull();
+      const cancelling = screen.getByRole("button", { name: "Cancelling withdrawal…" });
+      expect(cancelling.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(cancelling);
+    } finally {
+      await act(async () => {
+        release();
+        await hold;
+      });
+    }
+    await screen.findByText("Withdrawal cancelled.");
+    expect(screen.queryByText(/another window/)).toBeNull();
+    expect(sign).not.toHaveBeenCalled();
+    fireEvent.click(accept());
+    await screen.findByText("Source pending");
+    const confirmations = requests.filter((r) => r.path === "execution/confirm");
+    expect(confirmations).toHaveLength(2);
+    expect(confirmations[0]?.body).toEqual(confirmations[1]?.body);
+    expect(sign).toHaveBeenCalledOnce();
+    expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+  },
+);
 
 it.each(["edit", "cancel and edit", "reopen"])(
   "keeps the local confirmation locked across a preview change (%s)",
@@ -1219,6 +1630,18 @@ it("keeps a second press from signing or submitting the same operation twice", a
   expect(requests.filter((r) => r.path === "execution/confirm")).toHaveLength(1);
   expect(sign).toHaveBeenCalledOnce();
   expect(requests.filter((r) => r.path === "execution/submit")).toHaveLength(1);
+});
+
+it("withholds a funded signature from a different Signer", async () => {
+  pin = proxy;
+  const other = privateKeyToAccount(keccak256(stringToHex("Different test Signer")));
+  sign.mockImplementationOnce(other.signMessage);
+  await review();
+  fireEvent.click(accept());
+  await screen.findByText(/Withdrawal not submitted/);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(requests.some((r) => r.path === "execution/submit")).toBe(false);
+  expect(sendCalls).not.toHaveBeenCalled();
 });
 
 it("discards a signature refused by the Signer without an ordinary withdrawal", async () => {

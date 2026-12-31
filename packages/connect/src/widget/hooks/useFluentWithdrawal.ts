@@ -198,7 +198,7 @@ export function useFluentWithdrawal({
 }: {
   widget: FluentBatchApi;
   network: FluentWidgetNetwork;
-  passport?: Pick<Session, "api" | "subject">;
+  passport?: Pick<Session, "api" | "subject" | "funded">;
   /** The widget's resolved `orderDepositUrl`, which follows an Order withdrawal; the Network's own when absent. */
   orderDepositUrl?: string;
   /** The Gas token from User settings, as it stands at the press. */

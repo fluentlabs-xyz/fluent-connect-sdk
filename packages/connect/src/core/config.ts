@@ -1,6 +1,7 @@
 import { fluent, fluentTestnet, type FluentSession } from "@fluent.xyz/connect-sdk";
 import type { PrivyClientConfig } from "@privy-io/react-auth";
 import { isAddress, type Address } from "viem";
+import { isPassportTestnetSafe } from "./passportSafe";
 import { FLUENT_CONNECT_BUNDLED_ASSETS } from "../assets/brandAssets";
 import {
   resolveDefaultGasToken,
@@ -546,8 +547,13 @@ export type FluentWidgetConfig = {
    * it and has no default.
    */
   network: FluentWidgetNetwork;
-  /** Requests Passport subsidies for this App's authorized sessions. Defaults to false. */
+  /** Enables Passport reimbursement and testnet execution simulation. Defaults to false. */
   passportSubsidies?: boolean;
+  /**
+   * The operator-approved Safe proxy for funded Passport ETH Withdrawals on testnet.
+   * Funding is off when omitted. Leave `passportSubsidies` unset with this option.
+   */
+  passportTestnetSafe?: Address;
   /** The App's name, shown in the connect dialog and on the Review. */
   appName?: string;
   /**
@@ -754,6 +760,7 @@ export type ResolvedFluentWidgetConfig = {
   sessionKeys: ResolvedFluentSessionKeys | null;
   network: FluentWidgetNetwork;
   passportSubsidies: boolean;
+  passportTestnetSafe?: Address;
   appName: string;
   customOAuthRedirectUrl: string | undefined;
   /** What the dialog shows beside X, defaults applied. */
@@ -1244,11 +1251,25 @@ export function resolveFluentWidgetConfig(config: FluentWidgetConfig): ResolvedF
       "FluentWidgetConfig.passportSubsidies must be a boolean",
     );
   }
+  const passportTestnetSafe: unknown = config.passportTestnetSafe;
+  if (passportTestnetSafe !== undefined) {
+    if (config.passportSubsidies !== undefined)
+      throw new FluentWidgetConfigError(
+        "invalid_option",
+        "Leave FluentWidgetConfig.passportSubsidies unset with passportTestnetSafe.",
+      );
+    if (network !== "testnet" || !isPassportTestnetSafe(passportTestnetSafe))
+      throw new FluentWidgetConfigError(
+        "invalid_option",
+        "FluentWidgetConfig.passportTestnetSafe requires the approved Safe proxy address on testnet.",
+      );
+  }
   const endpoints = getFluentWidgetNetworkEndpoints(network);
 
   return {
     network,
     passportSubsidies: config.passportSubsidies ?? false,
+    passportTestnetSafe,
     appName: config.appName ?? "Fluent Connect Demo",
     appId,
     privyClientId,

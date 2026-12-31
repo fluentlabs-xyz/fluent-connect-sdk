@@ -632,6 +632,7 @@ export function BridgeWithdrawForm({
   const canSubmit =
     !subsidy.loading &&
     !execution.loading &&
+    !execution.unavailable &&
     execution.phase === "idle" &&
     !maxProbe &&
     (!execution.handles || sourceBalance !== undefined) &&
@@ -986,6 +987,8 @@ export function BridgeWithdrawForm({
               "Preparing withdrawal…"
             ) : execution.loading || maxProbe ? (
               "Checking Passport coverage…"
+            ) : execution.unavailable ? (
+              "Passport coverage unavailable"
             ) : execution.quote ? (
               "Accept and sign withdrawal"
             ) : execution.confirmStandard ? (
