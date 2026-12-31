@@ -380,7 +380,7 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     key: string;
     rules: SessionGrantRule[] | null;
     revision: number | null;
-    /** The `metadataRequests` number of the read these came from. */
+    /** The `metadataRequests` number of the read these came from, `0` for a read that failed. */
     request: number;
   } | null>(null);
   /** Numbers each read of the App's metadata as it starts, so that an older answer never wins. */
@@ -486,14 +486,15 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
       const request = ++metadataRequests.current;
       void fetchAppSessionMetadata({ publicApiUrl, appId, chainId }).then((metadata) => {
         if (!live) return;
+        // A failed read neither replaces an answer nor outranks one that started before it.
         setRules((known) =>
-          known?.key === rulesKey && known.request > request
+          known?.key === rulesKey && (metadata === null || known.request > request)
             ? known
             : {
                 key: rulesKey,
                 rules: readActiveSessionRules(metadata, appId, chainId),
                 revision: readActiveRevision(metadata, appId, chainId),
-                request,
+                request: metadata === null ? 0 : request,
               },
         );
         if (metadata === null) {

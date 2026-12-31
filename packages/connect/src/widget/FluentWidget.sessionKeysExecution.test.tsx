@@ -3822,6 +3822,51 @@ describe("the App's metadata during a session key operation", () => {
     expect(window.open).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the failed retry answers first", ["retry", "operation"]],
+    ["the operation's read answers first", ["operation", "retry"]],
+  ] as const)(
+    "publishes the revision an operation read while a retry fails, when %s",
+    async (_, order) => {
+      // Each read of the App's metadata is answered as it was asked, once the case releases it.
+      const reads: Array<(ok: boolean) => void> = [];
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), ORIGIN);
+        if (!url.pathname.endsWith(`/wallet/apps/${APP_ID}`)) return fakeFetch(input, init);
+        const response = await fakeFetch(input, init);
+        const ok = await new Promise<boolean>((answer) => reads.push(answer));
+        if (!ok) throw new TypeError("Failed to fetch");
+        return response;
+      });
+      await openApp("installed");
+      // The App activates revision 2 before the operation reads its metadata.
+      world.metadata.policy_revision.revision = 2;
+      const operation = refusalOf(execute());
+      await waitFor(() => expect(reads).toHaveLength(2));
+      // The first read fails once the clock is fake, so its retry starts after the operation's.
+      fakeClock("Date", "setTimeout", "clearTimeout");
+      try {
+        reads[0]?.(false);
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        await act(() => vi.advanceTimersByTimeAsync(SESSION_POLICY_RETRY_DELAY_MS));
+      } finally {
+        fakeClock("Date");
+      }
+      await waitFor(() => expect(reads).toHaveLength(3));
+      for (const read of order) {
+        (read === "operation" ? reads[1] : reads[2])?.(read === "operation");
+        await settle();
+      }
+      expect(await operation).toMatchObject({ code: "consent_required" });
+      await settle();
+      // Revision 2 is the active one, so the kept revision-1 grant asks for consent.
+      walletWindow("refuse");
+      const next = refusalOf(execute());
+      await waitFor(() => expect(window.open).toHaveBeenCalledTimes(1));
+      await next;
+    },
+  );
+
   it("rejects an operation whose metadata read fails, asking no Sponsorship", async () => {
     await openApp("installed");
     world.outage = (request) =>
