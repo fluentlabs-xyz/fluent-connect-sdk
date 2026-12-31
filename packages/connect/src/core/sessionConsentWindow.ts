@@ -45,6 +45,40 @@ export type SessionConsent = {
   invalidate: () => void;
 };
 
+/** The wallet window's size, the wallet's own design frame. */
+const WALLET_WINDOW_WIDTH = 440;
+const WALLET_WINDOW_HEIGHT = 720;
+/** How far the wallet window stands in from the opener's right and top edges. */
+const WALLET_WINDOW_INSET = 16;
+
+/**
+ * Returns where the wallet window opens, in screen pixels: at the top-right of the opener's
+ * window, `WALLET_WINDOW_INSET` in from its right and top edges, moved back onto the screen's
+ * available area where it would leave it. On a screen smaller than the window, its left and top
+ * edges are kept on the screen. A missing `availLeft` or `availTop`, which only some browsers
+ * expose, counts as 0.
+ */
+export function walletWindowPosition(
+  opener: { screenX: number; screenY: number; outerWidth: number },
+  screen: { availLeft?: number; availTop?: number; availWidth: number; availHeight: number },
+): { left: number; top: number } {
+  const availLeft = screen.availLeft ?? 0;
+  const availTop = screen.availTop ?? 0;
+  const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
+  return {
+    left: clamp(
+      opener.screenX + opener.outerWidth - WALLET_WINDOW_WIDTH - WALLET_WINDOW_INSET,
+      availLeft,
+      availLeft + screen.availWidth - WALLET_WINDOW_WIDTH,
+    ),
+    top: clamp(
+      opener.screenY + WALLET_WINDOW_INSET,
+      availTop,
+      availTop + screen.availHeight - WALLET_WINDOW_HEIGHT,
+    ),
+  };
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -75,10 +109,14 @@ function openWalletWindow<T>(params: {
   // Its rejection is the caller's to handle; it must not also surface as an unhandled one here.
   if (request instanceof Promise) request.catch(() => {});
   // Window features make it a popup; no `noopener`, which would leave no handle to message.
+  const { left, top } = walletWindowPosition(
+    window,
+    window.screen as Screen & { availLeft?: number; availTop?: number },
+  );
   const popup = window.open(
     `${walletOrigin}${params.path}`,
     "_blank",
-    "popup,width=440,height=720",
+    `popup,width=${WALLET_WINDOW_WIDTH},height=${WALLET_WINDOW_HEIGHT},left=${left},top=${top}`,
   );
   if (!popup) {
     return {

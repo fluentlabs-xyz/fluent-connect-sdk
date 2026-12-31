@@ -292,6 +292,74 @@ describe("requestSessionSponsorship", () => {
     });
   });
 
+  /** Answers the request with HTTP `status` and `error` under `id`, the request's own by default. */
+  function answerWith(status: number, error: unknown, id?: number) {
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const sent = JSON.parse(String(init.body)) as { id: number };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? sent.id, error }), {
+        status,
+        headers: { "Content-Type": "application/json", "Retry-After": "1" },
+      });
+    });
+    return requestSessionSponsorship({
+      sponsorshipUrl: "https://service.test",
+      appId: "app_test",
+      authToken: "token",
+      chainId: 20994,
+      userOperation: {},
+      paymaster: PAYMASTER,
+    });
+  }
+  const SLOW = "The network was slow to estimate the operation, so it was not sent. Try again.";
+
+  it.each(["call gas estimate timed out, retry", "connect is busy"])(
+    "reads HTTP 503 with -32603 %s as a slow estimate, keeping its cause",
+    async (message) => {
+      const error = await answerWith(503, { code: -32603, message }).catch((thrown) => thrown);
+      expect(error).toMatchObject({
+        name: "FluentAuthError",
+        code: "request_failed",
+        status: 503,
+        message: SLOW,
+        cause: { status: 503, rpcCode: -32603, message, retryAfter: "1" },
+      });
+      expect(error.message).not.toContain("did not approve");
+    },
+  );
+
+  it("words an unavailable estimate under HTTP 200 as a slow one", async () => {
+    await expect(answerWith(200, { code: -32000, message: UNAVAILABLE })).rejects.toMatchObject({
+      code: "request_failed",
+      message: SLOW,
+      cause: { status: 200, rpcCode: -32000, message: UNAVAILABLE },
+    });
+  });
+
+  it.each([
+    ["HTTP 502", 502, -32603, undefined],
+    ["HTTP 504", 504, -32603, undefined],
+    ["HTTP 503 with another code", 503, -32000, undefined],
+    ["HTTP 503 under another request's id", 503, -32603, 0],
+  ])("reads %s as a bare request_failed", async (_name, status, code, id) => {
+    const error = await answerWith(status, { code, message: "connect is busy" }, id).catch(
+      (thrown) => thrown,
+    );
+    expect(error).toMatchObject({ code: "request_failed", status, cause: { status } });
+    expect(error.cause).not.toHaveProperty("rpcCode");
+    expect(error.message).toBe(
+      `The App's Sponsorship did not approve the operation (HTTP ${status})`,
+    );
+  });
+
+  it("keeps the refusal's own words for any other refusal", async () => {
+    await expect(
+      answerWith(200, { code: -32000, message: "session_nonce_conflict" }),
+    ).rejects.toMatchObject({
+      code: "request_failed",
+      message: "The App's Sponsorship did not approve the operation: session_nonce_conflict",
+    });
+  });
+
   it("takes an answer that is not JSON-RPC 2.0 for no refusal it knows", async () => {
     const error = { code: -32000, message: "grant_ended" };
     await expect(ask(({ id }) => ({ id, error }))).rejects.toMatchObject({

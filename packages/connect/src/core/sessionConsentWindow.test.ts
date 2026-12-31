@@ -571,3 +571,86 @@ describe("Wallet Review request values", () => {
     ).toEqual({ domain: { chainId: "20994" }, message: { a: ["1", "x", true] } });
   });
 });
+
+describe("walletWindowPosition", () => {
+  const SCREEN = { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1080 };
+
+  it("docks the window 16 px in from the opener's right and top edges", () => {
+    expect(
+      consent.walletWindowPosition({ screenX: 100, screenY: 50, outerWidth: 1400 }, SCREEN),
+    ).toEqual({ left: 1044, top: 66 });
+  });
+
+  it("keeps the window inside the right edge of the screen", () => {
+    expect(
+      consent.walletWindowPosition({ screenX: 1000, screenY: 50, outerWidth: 1400 }, SCREEN).left,
+    ).toBe(1480);
+  });
+
+  it("keeps the window above the bottom edge of the screen", () => {
+    expect(
+      consent.walletWindowPosition({ screenX: 100, screenY: 500, outerWidth: 1400 }, SCREEN).top,
+    ).toBe(360);
+  });
+
+  it("places the window on a second screen left of the first", () => {
+    expect(
+      consent.walletWindowPosition(
+        { screenX: -1800, screenY: 0, outerWidth: 1200 },
+        { availLeft: -1920, availTop: 0, availWidth: 1920, availHeight: 1080 },
+      ),
+    ).toEqual({ left: -1056, top: 16 });
+  });
+
+  it("keeps the top edge on a screen lower than the window", () => {
+    expect(
+      consent.walletWindowPosition(
+        { screenX: 100, screenY: 50, outerWidth: 1400 },
+        { availLeft: 0, availTop: 30, availWidth: 1920, availHeight: 600 },
+      ).top,
+    ).toBe(30);
+  });
+
+  it("counts a missing availLeft and availTop as 0", () => {
+    expect(
+      consent.walletWindowPosition(
+        { screenX: 100, screenY: 50, outerWidth: 1400 },
+        { availWidth: 1920, availHeight: 1080 },
+      ),
+    ).toEqual({ left: 1044, top: 66 });
+  });
+});
+
+describe("the wallet window's place", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "screenX", "get").mockReturnValue(100);
+    vi.spyOn(window, "screenY", "get").mockReturnValue(50);
+    vi.spyOn(window, "outerWidth", "get").mockReturnValue(1400);
+    vi.spyOn(window, "screen", "get").mockReturnValue({
+      availLeft: 0,
+      availTop: 0,
+      availWidth: 1920,
+      availHeight: 1080,
+    } as unknown as Screen);
+  });
+
+  const FEATURES = "popup,width=440,height=720,left=1044,top=66";
+
+  it("opens consent at the top-right of the App's window", () => {
+    consent.openSessionConsent({ walletOrigin: WALLET, request: REQUEST });
+    expect(openCalls[0]?.[2]).toBe(FEATURES);
+  });
+
+  it("opens the Review at the top-right of the App's window", () => {
+    consent.openWalletReview({
+      walletOrigin: WALLET,
+      request: {
+        app_id: REQUEST.app_id,
+        chain_id: REQUEST.chain_id,
+        account: ACCOUNT,
+        calls: [{ to: ACCOUNT, value: "0x0", data: "0x" }],
+      },
+    });
+    expect(openCalls[0]?.[2]).toBe(FEATURES);
+  });
+});

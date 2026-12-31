@@ -173,7 +173,10 @@ refresh credential, and rejects with `unsupported_host`.
 
 A `createBatchOp(...).execute()` of the App account executes with the session key when all of these
 hold, read again before each Sponsorship request, before the signature and before the operation is
-sent:
+sent. The App's metadata, its active policy revision and its `module_manifest`, is read once per
+operation, when it starts: a change made while the operation runs is seen by the next operation,
+and the service still refuses a grant of a revision it no longer takes on every Sponsorship
+request:
 
 - the App's session, its account and its Session key are the ones the operation started with;
 - a Session grant is kept for that key, is valid now and verifies as in [the Session
@@ -375,8 +378,10 @@ Each refusal rejects `execute()` with a `FluentAuthError`, and nothing is sent a
 
 Four reasons behind `request_failed` behave differently:
 
-- `call gas estimate unavailable`: the service could not estimate the operation. The SDK asks twice
-  more, while the context is still current, and then rejects.
+- `call gas estimate unavailable`, or HTTP 503 with JSON-RPC `-32603` (an estimate that timed out,
+  or a busy service): the service could not estimate the operation in time. The SDK asks twice
+  more, 500 ms apart, while the context is still current, and then rejects with the message "The
+  network was slow to estimate the operation, so it was not sent. Try again." Nothing was sent.
 - `session_nonce_conflict`: the nonce will never be sponsored again. The call rejects, and the next
   `execute()` uses a fresh nonce key, after a reload too.
 - The `cause` of a session key operation has a `transactionHash`: the operation was included and
@@ -402,9 +407,11 @@ Once the App account is connected, the widget reads the App's policy from
 A `createBatchOp(...).execute()` whose every call that policy covers, or a `requestConsent()`,
 while no Session grant is kept for the session key, opens the wallet's consent page, the `/consent`
 path of the origin of `walletLoginUrl`, with `window.open` before it returns: call it inside the
-person's click, before any `await`, or the browser blocks the window. One window serves every
-call made while it is open, in this page; another tab opens its own. No URL of the window names
-the session key or the account. A login opens no window; a call the policy does not cover,
+person's click, before any `await`, or the browser blocks the window. The window, as the Wallet
+Review's, is 440 × 720 and asks the browser for the top-right of the App's window, 16 px in from
+its right and top edges and kept on the screen; a browser or a phone may place it elsewhere. One
+window serves every call made while it is open, in this page; another tab opens its own. No URL of
+the window names the session key or the account. A login opens no window; a call the policy does not cover,
 `signMessage()` and `signTypedData()` open [the Wallet Review](#the-wallet-review) instead.
 
 A new session key is generated for each Session grant: the service grants a key once, live or

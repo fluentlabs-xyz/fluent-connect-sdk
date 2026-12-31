@@ -545,6 +545,27 @@ const SPONSORSHIP_REFUSALS: ReadonlyMap<string, FluentAuthErrorCode> = new Map([
 /** The JSON-RPC code of every refusal the two tables name: under another one it is none of them. */
 const REFUSAL_RPC_CODE = -32000;
 
+/** The JSON-RPC code of a busy service and of an estimate that timed out, under HTTP 503. */
+const BUSY_RPC_CODE = -32603;
+
+/**
+ * Whether the service answered that it could not estimate the operation in time, or was busy:
+ * `call gas estimate unavailable` under HTTP 200 and `-32000` with no data, or `-32603` under
+ * HTTP 503. The service keeps nothing of such a request, so the same one may be sent again.
+ */
+const isSlowEstimate = ({
+  status,
+  rpcCode,
+  message,
+  dataCode,
+}: Partial<SessionSponsorshipCause>) =>
+  status === 503
+    ? rpcCode === BUSY_RPC_CODE
+    : status === 200 &&
+      rpcCode === REFUSAL_RPC_CODE &&
+      dataCode === undefined &&
+      message === "call gas estimate unavailable";
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -596,7 +617,9 @@ export function toSessionSponsorshipError(answer: {
     const reason = told.dataCode ?? told.message;
     const error = new FluentAuthError(
       code,
-      `The App's Sponsorship did not approve the operation${reason ? `: ${reason}` : ` (HTTP ${status})`}`,
+      isSlowEstimate({ status, ...told })
+        ? "The network was slow to estimate the operation, so it was not sent. Try again."
+        : `The App's Sponsorship did not approve the operation${reason ? `: ${reason}` : ` (HTTP ${status})`}`,
       status,
     );
     error.cause = {
@@ -610,6 +633,21 @@ export function toSessionSponsorshipError(answer: {
 
   if (status === 429) return refused("rate_limited");
   if (status === 500) return refused("internal");
+  if (
+    status === 503 &&
+    isObject(body) &&
+    body.jsonrpc === "2.0" &&
+    body.id === requestId &&
+    isObject(body.error) &&
+    body.error.code === BUSY_RPC_CODE &&
+    typeof body.error.message === "string"
+  ) {
+    const { message } = body.error;
+    return refused("request_failed", {
+      rpcCode: BUSY_RPC_CODE,
+      ...(isPlainSentence(message) ? { message } : {}),
+    });
+  }
   if (status > 500 || !isObject(body)) return refused("request_failed");
   if (status !== 200) {
     if (!isRefusalName(body.code)) return refused("request_failed");
@@ -647,4 +685,16 @@ export function readSessionRefusal(error: unknown): string | undefined {
   if (!(error instanceof FluentAuthError)) return undefined;
   const { rpcCode, message, dataCode } = (error.cause ?? {}) as Partial<SessionSponsorshipCause>;
   return rpcCode === REFUSAL_RPC_CODE && dataCode === undefined ? message : undefined;
+}
+
+/**
+ * Reports whether a session key operation's Sponsorship request failed only because the service
+ * could not estimate the operation in time or was busy, so that the same request may be sent again.
+ */
+export function isSlowEstimateRefusal(error: unknown): boolean {
+  return (
+    error instanceof FluentAuthError &&
+    error.code === "request_failed" &&
+    isSlowEstimate((error.cause ?? {}) as Partial<SessionSponsorshipCause>)
+  );
 }

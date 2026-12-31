@@ -380,7 +380,11 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     key: string;
     rules: SessionGrantRule[] | null;
     revision: number | null;
+    /** The `metadataRequests` number of the read these came from, `0` for a read that failed. */
+    request: number;
   } | null>(null);
+  /** Numbers each read of the App's metadata as it starts, so that an older answer never wins. */
+  const metadataRequests = useRef(0);
   const consent = useRef<PendingConsent | null>(null);
   /** The "Click to continue" notice of a blocked window, while it is offered. */
   const blockedNotice = useRef<string | null>(null);
@@ -479,13 +483,20 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const read = (delay: number) => {
+      const request = ++metadataRequests.current;
       void fetchAppSessionMetadata({ publicApiUrl, appId, chainId }).then((metadata) => {
         if (!live) return;
-        setRules({
-          key: rulesKey,
-          rules: readActiveSessionRules(metadata, appId, chainId),
-          revision: readActiveRevision(metadata, appId, chainId),
-        });
+        // A failed read neither replaces an answer nor outranks one that started before it.
+        setRules((known) =>
+          known?.key === rulesKey && (metadata === null || known.request > request)
+            ? known
+            : {
+                key: rulesKey,
+                rules: readActiveSessionRules(metadata, appId, chainId),
+                revision: readActiveRevision(metadata, appId, chainId),
+                request: metadata === null ? 0 : request,
+              },
+        );
         if (metadata === null) {
           retry = setTimeout(
             () => read(Math.min(delay * 2, SESSION_POLICY_RETRY_MAX_DELAY_MS)),
@@ -860,25 +871,44 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
   /**
    * Builds the `current` of `executeSessionCalls`: all an operation of the session may act with,
    * read at one moment, while the session `generation` and `epoch` name is current and `wanted`
-   * holds; otherwise it rejects with `consent_required`. The App's active revision it reads is kept
-   * for the next consent, which a grant of another revision then asks for.
+   * holds; otherwise it rejects with `consent_required`. The session, the key and the grant are read
+   * again on every call; the App's metadata, its active revision and module manifest, is read once
+   * per built context, on its first call, so one operation asks the service for it once, and the
+   * service still checks the grant's revision on every Sponsorship request. The App's active
+   * revision that first call reads is kept for the next consent, which a grant of another revision
+   * then asks for.
    */
   const sessionContext = useCallback(
-    (generation: ScopeGeneration | null, epoch: string, wanted: () => boolean) =>
-      async (): Promise<SessionExecutionContext> => {
+    (generation: ScopeGeneration | null, epoch: string, wanted: () => boolean) => {
+      let metadataRead: Promise<unknown> | undefined;
+      let request = 0;
+      return async (): Promise<SessionExecutionContext> => {
         // Read when the context is built: a consent kept for a new key has moved it there.
         const pubkey = generation?.pubkey;
         if (!appId || !connected || !pubkey) throw consentRequired();
         const heldGrant = () =>
           readSessionGrant({ appId, account: connected, chainId, pubkey, now: nowSeconds() });
-        const metadata = await fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
+        const reads = metadataRead === undefined;
+        if (reads) {
+          request = ++metadataRequests.current;
+          metadataRead = fetchAppSessionMetadata({ publicApiUrl, appId, chainId });
+        }
+        const metadata = await metadataRead;
         const revision = readActiveRevision(metadata, appId, chainId);
-        if (metadata !== null && stillCurrent(generation, epoch)) {
-          setRules((known) =>
-            known?.key === rulesKey && known.revision !== revision
-              ? { key: rulesKey, rules: readActiveSessionRules(metadata, appId, chainId), revision }
-              : known,
-          );
+        // Published by the call that read it only, and only over an older read's answer: a read
+        // that started earlier and answered later would put back a revision since replaced.
+        if (reads && metadata !== null && stillCurrent(generation, epoch)) {
+          setRules((known) => {
+            if (known?.key !== rulesKey || known.request > request) return known;
+            return known.revision === revision
+              ? { ...known, request }
+              : {
+                  key: rulesKey,
+                  rules: readActiveSessionRules(metadata, appId, chainId),
+                  revision,
+                  request,
+                };
+          });
         }
         const key = await loadSessionKey(sessionKeySlot(appId, chainId));
         const grant = await verifySessionGrant(heldGrant(), {
@@ -915,7 +945,8 @@ export function useSessionKeyAuthState(settings: SessionKeySettings | null): Ses
           authToken,
           operationGasCeiling: readActiveOperationGasCeiling(metadata, appId, chainId),
         };
-      },
+      };
+    },
     [appId, chainId, connected, publicApiUrl, renewalOffsetSeconds, rulesKey, stillCurrent],
   );
 
